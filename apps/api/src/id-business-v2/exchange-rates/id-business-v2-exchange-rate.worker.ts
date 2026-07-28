@@ -32,6 +32,10 @@ export class IdBusinessV2ExchangeRateWorker implements OnModuleInit, OnModuleDes
   ) {}
 
   onModuleInit() {
+    if (process.env.CLOUDFLARE_WORKER === 'true') {
+      this.logger.warn('V2 汇率定时采集在 Cloudflare Worker 中禁用，请使用手工采集或 Cron');
+      return;
+    }
     if (!this.settingsService.isNetworkEnabled()) {
       this.logger.warn('V2 汇率网络采集已被环境紧急开关关闭');
       return;

@@ -35,6 +35,7 @@ describe('IdBusinessV2ExchangeRateWorker', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    delete process.env.CLOUDFLARE_WORKER;
     process.env.DATABASE_URL = 'postgresql://local-test';
     settings.isNetworkEnabled.mockReturnValue(true);
     settings.claimDueSchedule.mockResolvedValue(null);
@@ -51,6 +52,18 @@ describe('IdBusinessV2ExchangeRateWorker', () => {
     prisma.idBusinessV2ExchangeRateRun.findFirst.mockResolvedValue(null);
     prisma.idBusinessV2ExchangeRateRun.updateMany.mockResolvedValue({ count: 1 });
     persistence.collectAndPersist.mockResolvedValue({ status: 'success' });
+  });
+
+  it('does not start a persistent timer inside Cloudflare Workers', () => {
+    process.env.CLOUDFLARE_WORKER = 'true';
+    const setIntervalSpy = vi.spyOn(global, 'setInterval');
+
+    worker.onModuleInit();
+
+    expect(setIntervalSpy).not.toHaveBeenCalled();
+    expect(settings.isNetworkEnabled).not.toHaveBeenCalled();
+    expect(persistence.collectAndPersist).not.toHaveBeenCalled();
+    setIntervalSpy.mockRestore();
   });
 
   it('runs a claimed scheduled collection with the database target amount', async () => {

@@ -1,5 +1,5 @@
 import type { ApiResponse } from '@apple-business/shared';
-import axios, { AxiosError, type GenericAbortSignal } from 'axios';
+import axios, { AxiosError, type GenericAbortSignal, type InternalAxiosRequestConfig } from 'axios';
 import {
   AuthSessionExpiredError,
   getAuthSessionAbortSignal,
@@ -8,6 +8,7 @@ import {
   notifyAuthSessionExpired,
   TOKEN_STORAGE_KEY
 } from '@/auth/session';
+import { getTransientReadRetryDelay } from './transientReadRetry';
 
 export { TOKEN_STORAGE_KEY };
 
@@ -18,6 +19,10 @@ export const http = axios.create({
 
 export interface ApiRequestOptions {
   signal?: AbortSignal;
+}
+
+interface RetryableReadRequestConfig extends InternalAxiosRequestConfig {
+  __transientReadRetryCount?: number;
 }
 
 const serverMessageMap: Record<string, string> = {
@@ -106,6 +111,35 @@ http.interceptors.request.use((config) => {
   }
 
   return config;
+});
+
+http.interceptors.response.use(undefined, async (error: unknown) => {
+  if (!axios.isAxiosError(error)) {
+    throw error;
+  }
+
+  const config = error.config as RetryableReadRequestConfig | undefined;
+  const retryCount = config?.__transientReadRetryCount ?? 0;
+  const delayMs = getTransientReadRetryDelay({
+    aborted: config?.signal?.aborted,
+    method: config?.method,
+    retryCount,
+    status: error.response?.status,
+    url: config?.url
+  });
+
+  if (!config || delayMs === null) {
+    throw error;
+  }
+
+  config.__transientReadRetryCount = retryCount + 1;
+  await new Promise((resolve) => setTimeout(resolve, delayMs));
+
+  if (config.signal?.aborted || isAuthSessionExpired()) {
+    throw error;
+  }
+
+  return http.request(config);
 });
 
 export function getApiErrorMessage(error: unknown) {
