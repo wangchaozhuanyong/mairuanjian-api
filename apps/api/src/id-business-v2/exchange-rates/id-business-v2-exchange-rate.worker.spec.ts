@@ -36,6 +36,8 @@ describe('IdBusinessV2ExchangeRateWorker', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     delete process.env.CLOUDFLARE_WORKER;
+    delete process.env.SUPABASE_EDGE_FUNCTION;
+    delete process.env.ID_BUSINESS_V2_EXCHANGE_RATE_RUN_ON_STARTUP;
     process.env.DATABASE_URL = 'postgresql://local-test';
     settings.isNetworkEnabled.mockReturnValue(true);
     settings.claimDueSchedule.mockResolvedValue(null);
@@ -44,7 +46,7 @@ describe('IdBusinessV2ExchangeRateWorker', () => {
     });
     settings.get.mockResolvedValue({
       autoEnabled: true,
-      intervalMinutes: 15,
+      intervalMinutes: 30,
       targetAmountRmb: '5000',
       nextRunAt: new Date()
     });
@@ -66,6 +68,17 @@ describe('IdBusinessV2ExchangeRateWorker', () => {
     setIntervalSpy.mockRestore();
   });
 
+  it('does not start a persistent timer inside Supabase Edge Functions', () => {
+    process.env.SUPABASE_EDGE_FUNCTION = 'true';
+    const setIntervalSpy = vi.spyOn(global, 'setInterval');
+
+    worker.onModuleInit();
+
+    expect(setIntervalSpy).not.toHaveBeenCalled();
+    expect(settings.isNetworkEnabled).not.toHaveBeenCalled();
+    setIntervalSpy.mockRestore();
+  });
+
   it('runs a claimed scheduled collection with the database target amount', async () => {
     const targetAmountRmb = new Prisma.Decimal('8000');
     settings.claimDueSchedule.mockResolvedValue({
@@ -79,6 +92,27 @@ describe('IdBusinessV2ExchangeRateWorker', () => {
     expect(persistence.collectAndPersist).toHaveBeenCalledWith({
       triggerType: 'scheduled',
       targetAmountRmb
+    });
+  });
+
+  it('returns a structured result for a database Cron collection', async () => {
+    const targetAmountRmb = new Prisma.Decimal('5000');
+    settings.claimDueSchedule.mockResolvedValue({
+      targetAmountRmb,
+      intervalMinutes: 30,
+      nextRunAt: new Date()
+    });
+    persistence.collectAndPersist.mockResolvedValue({
+      runId: '33333333-3333-4333-8333-333333333333',
+      midRateToRmb: '6.81234567',
+      validSampleCount: 96
+    });
+
+    await expect(worker.runScheduled()).resolves.toEqual({
+      status: 'collected',
+      runId: '33333333-3333-4333-8333-333333333333',
+      midRateToRmb: '6.81234567',
+      validSampleCount: 96
     });
   });
 

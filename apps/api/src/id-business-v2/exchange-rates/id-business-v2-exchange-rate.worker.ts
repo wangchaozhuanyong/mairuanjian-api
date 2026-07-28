@@ -32,8 +32,8 @@ export class IdBusinessV2ExchangeRateWorker implements OnModuleInit, OnModuleDes
   ) {}
 
   onModuleInit() {
-    if (process.env.CLOUDFLARE_WORKER === 'true') {
-      this.logger.warn('V2 汇率定时采集在 Cloudflare Worker 中禁用，请使用手工采集或 Cron');
+    if (process.env.CLOUDFLARE_WORKER === 'true' || process.env.SUPABASE_EDGE_FUNCTION === 'true') {
+      this.logger.warn('V2 汇率进程内定时器在 Edge Runtime 中禁用，请使用数据库 Cron');
       return;
     }
     if (!this.settingsService.isNetworkEnabled()) {
@@ -42,7 +42,9 @@ export class IdBusinessV2ExchangeRateWorker implements OnModuleInit, OnModuleDes
     }
     this.timer = setInterval(() => void this.tick(), TICK_MS);
     this.timer.unref?.();
-    void this.tick();
+    if (process.env.ID_BUSINESS_V2_EXCHANGE_RATE_RUN_ON_STARTUP !== 'false') {
+      void this.tick();
+    }
   }
 
   onModuleDestroy() {
@@ -110,30 +112,59 @@ export class IdBusinessV2ExchangeRateWorker implements OnModuleInit, OnModuleDes
           contract: 'okx-public-trading-orders-books-v3'
         }
       ],
-      successBoundary: '只有 Binance 与 OKX 四个方向都达到有效样本要求并原子保存，才会生成成功快照'
+      successBoundary: '只有 Binance 与 OKX 四个方向都达到有效样本要求并原子保存，才会生成成功快照',
+      retention: {
+        days: 30,
+        preservesReferencedSnapshots: true
+      }
     };
   }
 
   async tick() {
-    this.lastTickAt = new Date();
-    if (this.running || !this.settingsService.isNetworkEnabled() || !process.env.DATABASE_URL) {
-      return;
-    }
-    this.running = true;
     try {
-      await this.recoverStaleRuns();
-      const claimed = await this.settingsService.claimDueSchedule();
-      if (!claimed) return;
-      await this.persistenceService.collectAndPersist({
-        triggerType: 'scheduled',
-        targetAmountRmb: claimed.targetAmountRmb
-      });
+      await this.runScheduled();
     } catch (error) {
       if (error instanceof IdBusinessV2ExchangeRateRunError) {
         this.logger.warn(`定时汇率采集失败：${error.code}`);
       } else {
         this.logger.warn('定时汇率采集未执行或发生未分类错误');
       }
+    }
+  }
+
+  async runScheduled() {
+    this.lastTickAt = new Date();
+    if (this.running) {
+      return {
+        status: 'skipped' as const,
+        reason: 'local_run_active' as const
+      };
+    }
+    this.assertNetworkEnabled();
+    if (!process.env.DATABASE_URL) {
+      throw new ServiceUnavailableException('汇率采集缺少数据库连接');
+    }
+
+    this.running = true;
+    try {
+      await this.recoverStaleRuns();
+      const claimed = await this.settingsService.claimDueSchedule();
+      if (!claimed) {
+        return {
+          status: 'skipped' as const,
+          reason: 'not_due' as const
+        };
+      }
+      const result = await this.persistenceService.collectAndPersist({
+        triggerType: 'scheduled',
+        targetAmountRmb: claimed.targetAmountRmb
+      });
+      return {
+        status: 'collected' as const,
+        runId: result.runId,
+        midRateToRmb: result.midRateToRmb,
+        validSampleCount: result.validSampleCount
+      };
     } finally {
       this.running = false;
     }
@@ -167,7 +198,7 @@ export class IdBusinessV2ExchangeRateWorker implements OnModuleInit, OnModuleDes
 
   private assertNetworkEnabled() {
     if (process.env.ID_BUSINESS_V2_FREE_MANUAL_MODE === 'true') {
-      throw new ServiceUnavailableException('免费手工版暂未启用自动汇率采集');
+      throw new ServiceUnavailableException('当前运行模式未启用自动汇率采集');
     }
     if (!this.settingsService.isNetworkEnabled()) {
       throw new ServiceUnavailableException('汇率网络采集已被环境紧急开关关闭');

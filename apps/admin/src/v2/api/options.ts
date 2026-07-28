@@ -2,6 +2,7 @@ import { http, request } from '@/api/client';
 import {
   fetchV2Query,
   invalidateV2Queries,
+  primeV2Query,
   type V2QueryContext
 } from '@/v2/composables/useV2Query';
 import { latestV2Request } from '@/v2/api/requestControl';
@@ -9,6 +10,7 @@ import type {
   CreateV2OptionInput,
   UpdateV2OptionInput,
   V2Option,
+  V2OptionBootstrapResult,
   V2OptionListQuery,
   V2OptionListResult,
   V2OptionSelector,
@@ -16,20 +18,51 @@ import type {
   V2OptionTypesResult
 } from '@/v2/types/options';
 
+interface V2OptionListRequestOptions {
+  force?: boolean;
+}
+
 export const idBusinessV2OptionsApi = {
-  list(params: V2OptionListQuery) {
-    return latestV2Request('options:list', (signal) =>
-      request<V2OptionListResult>(http.get('/id-business-v2/options', { params, signal }))
+  list(params: V2OptionListQuery, options: V2OptionListRequestOptions = {}) {
+    return fetchV2Query(
+      {
+        scope: 'options',
+        key: getOptionListCacheKey(params),
+        tier: 'reference',
+        query: ({ signal }: V2QueryContext) =>
+          request<V2OptionListResult>(http.get('/id-business-v2/options', { params, signal }))
+      },
+      { force: options.force }
     );
   },
-  bootstrap(params: V2OptionListQuery) {
-    return latestV2Request('options:bootstrap', (signal) =>
-      request<{
-        types: V2OptionTypesResult;
-        list: V2OptionListResult;
-        generatedAt: string;
-      }>(http.get('/id-business-v2/options/bootstrap', { params, signal }))
+  async bootstrap(params: V2OptionListQuery) {
+    const result = await latestV2Request('options:bootstrap', (signal) =>
+      request<V2OptionBootstrapResult>(
+        http.get('/id-business-v2/options/bootstrap', { params, signal })
+      )
     );
+    const updatedAt = Date.now();
+    primeV2Query({
+      scope: 'options-reference',
+      key: 'types',
+      data: result.types,
+      updatedAt
+    });
+    for (const definition of result.types.items) {
+      primeV2Query({
+        scope: 'options',
+        key: getOptionListCacheKey(getDefaultOptionListQuery(definition.type)),
+        data: result.listsByType[definition.type],
+        updatedAt
+      });
+    }
+    primeV2Query({
+      scope: 'options',
+      key: getOptionListCacheKey(params),
+      data: result.list,
+      updatedAt
+    });
+    return result;
   },
   listTypes() {
     return fetchV2Query({
@@ -85,3 +118,29 @@ const OPTION_MUTATION_SCOPES = [
   'balance-records',
   'renewals'
 ];
+
+const DEFAULT_OPTION_PAGE_SIZE = 20;
+
+function getDefaultOptionListQuery(type: V2OptionType): V2OptionListQuery {
+  return {
+    page: 1,
+    pageSize: DEFAULT_OPTION_PAGE_SIZE,
+    type,
+    status: '',
+    sortBy: 'sortOrder',
+    sortOrder: 'asc'
+  };
+}
+
+function getOptionListCacheKey(params: V2OptionListQuery) {
+  return JSON.stringify({
+    page: params.page ?? 1,
+    pageSize: params.pageSize ?? DEFAULT_OPTION_PAGE_SIZE,
+    keyword: params.keyword?.trim() ?? '',
+    type: params.type ?? '',
+    status: params.status ?? '',
+    parentId: params.parentId ?? '',
+    sortBy: params.sortBy ?? '',
+    sortOrder: params.sortOrder ?? ''
+  });
+}

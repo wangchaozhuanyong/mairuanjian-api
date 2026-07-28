@@ -10,6 +10,7 @@ import {
   type Ref
 } from 'vue';
 import { abortAllV2Requests } from '@/v2/api/requestControl';
+import { getV2ModuleDefinition, type V2ModuleKey } from '@/v2/config/modules';
 
 export type V2QueryTier = 'critical' | 'operational' | 'reference' | 'live';
 
@@ -22,6 +23,13 @@ export interface UseV2QueryOptions<T> {
   key: string | (() => string);
   tier: V2QueryTier;
   query: (context: V2QueryContext) => Promise<T>;
+}
+
+export interface PrimeV2QueryOptions<T> {
+  scope: string;
+  key: string | (() => string);
+  data: T;
+  updatedAt?: number;
 }
 
 export interface UseV2QueryResult<T> {
@@ -224,9 +232,26 @@ export function useV2ActivationRefresh(options: {
     hasLoadedOnce: query.hasData,
     isInitialLoading: query.isInitialLoading,
     isRefreshing: query.isRefreshing,
+    error: query.error,
     refreshedAt: query.refreshedAt,
     refreshActivationData: query.refresh
   };
+}
+
+export function useV2ModuleRefresh(options: {
+  moduleKey: V2ModuleKey;
+  scope: string;
+  load: () => Promise<unknown>;
+}) {
+  const moduleDefinition = getV2ModuleDefinition(options.moduleKey);
+  if (!moduleDefinition) {
+    throw new Error(`未配置的 V2 模块：${options.moduleKey}`);
+  }
+  return useV2ActivationRefresh({
+    scope: options.scope,
+    tier: moduleDefinition.loadingTier,
+    load: options.load
+  });
 }
 
 export function invalidateV2Queries(scopes: string | string[]) {
@@ -244,10 +269,13 @@ export async function withV2QueryInvalidation<T>(request: Promise<T>, scopes: st
   return result;
 }
 
-export async function fetchV2Query<T>(options: UseV2QueryOptions<T>) {
+export async function fetchV2Query<T>(
+  options: UseV2QueryOptions<T>,
+  controls: { force?: boolean } = {}
+) {
   const cacheKey = resolveKey(options.scope, options.key);
   const entry = getEntry<T>(cacheKey, options.scope);
-  if (isFresh(entry, options.tier)) return entry.data as T;
+  if (!controls.force && isFresh(entry, options.tier)) return entry.data as T;
   if (entry.inFlight) return entry.inFlight;
 
   const controller = new AbortController();
@@ -269,6 +297,16 @@ export async function fetchV2Query<T>(options: UseV2QueryOptions<T>) {
       entry.inFlight = undefined;
     }
   }
+}
+
+export function primeV2Query<T>(options: PrimeV2QueryOptions<T>) {
+  const cacheKey = resolveKey(options.scope, options.key);
+  const entry = getEntry<T>(cacheKey, options.scope);
+  entry.data = options.data;
+  entry.hasData = true;
+  entry.updatedAt = options.updatedAt ?? Date.now();
+  entry.invalidated = false;
+  notify(entry);
 }
 
 export function clearV2QueryCache() {

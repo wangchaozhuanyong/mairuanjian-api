@@ -23,6 +23,9 @@ import 'element-plus/es/components/table/style/css.mjs';
 import 'element-plus/es/components/tag/style/css.mjs';
 import 'element-plus/es/components/tooltip/style/css.mjs';
 import './v2/styles/base.css';
+import { initializeV2Theme } from './v2/theme';
+
+initializeV2Theme();
 
 async function bootstrapV2() {
   try {

@@ -57,12 +57,13 @@ const checks = [
     name: 'v2-gift-card-credit-ui-requires-manual-confirmation',
     file: 'apps/admin/src/v2/views/V2TopupWorkbenchView.vue',
     includes: [
-      '人工确认入账',
+      'openCreditDrawer(row)',
       '请手工核对卡号、面值、汇率和供应商',
       'placeholder="手工输入礼品卡号"',
       'confirm-text="确认入账"',
       ':confirm-disabled="!canConfirmCredit"',
       '<V2ConfirmDialog',
+      'openCreditConfirmation',
       'idBusinessV2BalancesApi.confirmGiftCardCredit'
     ],
     excludes: ['OCR', 'ocr', 'el-upload', 'recognizeGiftCard']
@@ -164,7 +165,7 @@ const checks = [
     name: 'v2-gift-card-records-api-and-ui-use-real-query-and-reversal-paths',
     file: 'apps/admin/src/v2/views/V2TopupRecordsView.vue',
     includes: [
-      '加卡与余额流水',
+      '完整加卡和余额流水均按该 ID 筛选',
       'idBusinessV2BalancesApi.listGiftCardRecords',
       'idBusinessV2BalancesApi.listBalanceLedger',
       'idBusinessV2BalancesApi.updateGiftCardMetadata',
@@ -180,7 +181,7 @@ const checks = [
     includes: [
       "import('@/v2/views/V2TopupRecordsView.vue')",
       "'topup-records'",
-      "if (key === 'topup-records') return V2TopupRecordsView"
+      'component: getModuleView(module.key)'
     ]
   },
   {
@@ -270,8 +271,9 @@ const checks = [
       'idBusinessV2OrdersApi.refund',
       'idBusinessV2OrdersApi.cancel',
       'idBusinessV2OrdersApi.remove',
-      '订单管理',
-      '真实数据',
+      'idBusinessV2OrdersApi.bootstrap',
+      'V2AsyncRegion',
+      '订单详情',
       'maskedWebsiteAccount',
       'handleSortChange',
       'el-pagination'
@@ -284,7 +286,7 @@ const checks = [
     includes: [
       "import('@/v2/views/V2OrdersView.vue')",
       "'orders'",
-      "if (key === 'orders') return V2OrdersView"
+      'component: getModuleView(module.key)'
     ]
   },
   {
@@ -710,12 +712,13 @@ const checks = [
     file: 'apps/admin/src/v2/views/V2RenewalsView.vue',
     includes: [
       'idBusinessV2RenewalsApi.listWorkbench',
-      'idBusinessV2RenewalsApi.listFilterOptions',
-      '手工录单',
+      'idBusinessV2RenewalsApi.bootstrapWorkbench',
+      'idBusinessV2RenewalsApi.listManualRenewalOptions',
+      '录入续费订单',
       'handleFilterChange',
       'handleSortChange',
       'el-pagination',
-      'V2PageState'
+      'V2AsyncRegion'
     ],
     excludes: ['模拟数据', 'mockData', '人工标记成功', 'Apple Worker 运行状态', '一次性验证码']
   },
@@ -725,7 +728,7 @@ const checks = [
     includes: [
       "import('@/v2/views/V2RenewalsView.vue')",
       "'renewal-workbench'",
-      "if (key === 'renewal-workbench') return V2RenewalsView"
+      'component: getModuleView(module.key)'
     ]
   },
   {
@@ -1124,7 +1127,7 @@ const checks = [
   {
     name: 'v2-renewal-ui-keeps-apple-automation-out-of-the-manual-flow',
     file: 'apps/admin/src/v2/views/V2RenewalsView.vue',
-    includes: ['手工录单', '确认续费并扣减余额', 'apple.order.create'],
+    includes: ['录入续费订单', '确认续费并扣减余额', 'apple.order.create'],
     excludes: ['官网证据', 'workerRuntime', '一次性验证码', '设备确认', '默认验证通过']
   },
   {
@@ -1825,7 +1828,8 @@ const checks = [
       '到期状态',
       'handleSortChange',
       'el-pagination',
-      '订单完成证据'
+      'V2AsyncRegion',
+      '开通记录详情'
     ],
     excludes: ['模拟数据', 'mockData', '人工标记', '标记成功', 'createActivation']
   },
@@ -1835,7 +1839,7 @@ const checks = [
     includes: [
       "import('@/v2/views/V2ActivationsView.vue')",
       "'activation-records'",
-      "if (key === 'activation-records') return V2ActivationsView"
+      'component: getModuleView(module.key)'
     ]
   },
   {
@@ -1860,7 +1864,7 @@ const checks = [
     includes: [
       "import('@/v2/views/V2OrderEntryView.vue')",
       "'order-entry'",
-      "if (key === 'order-entry') return V2OrderEntryView"
+      'component: getModuleView(module.key)'
     ]
   },
   {
@@ -7360,14 +7364,20 @@ const checks = [
     file: 'apps/admin/src/v2/views/V2AccountsView.vue',
     includes: [
       'v-if="canRevealAppleId"',
-      'v-if="row.hasPassword && canRevealPassword"',
-      'v-if="row.hasPhone && canRevealPhone"',
-      'v-if="row.hasSecurityInfo && canRevealSecurity"',
+      '(row.hasPassword && canRevealPassword)',
+      '(row.hasPhone && canRevealPhone)',
+      '(row.hasSecurityInfo && canRevealSecurity)',
+      '@click="openSensitiveAccess(row)"',
+      'const revealFieldOptions',
+      'target.hasPassword && canRevealPassword.value',
+      'target.hasPhone && canRevealPhone.value',
+      'target.hasSecurityInfo && canRevealSecurity.value',
       "hasUserPermission(authStore.user, 'apple.account.view_full')",
       "hasUserPermission(authStore.user, 'apple.secret.view_password')",
       "hasUserPermission(authStore.user, 'apple.secret.view_phone')",
       "hasUserPermission(authStore.user, 'apple.secret.view_security')",
-      ':disabled="!revealForm.field || !revealForm.reason.trim()"'
+      ':disabled="!revealForm.field || !revealForm.reason.trim()"',
+      'idBusinessV2AccountsApi.revealSecret'
     ]
   },
   {

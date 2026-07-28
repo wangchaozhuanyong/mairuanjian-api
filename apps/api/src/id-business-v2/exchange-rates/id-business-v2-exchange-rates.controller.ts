@@ -1,8 +1,9 @@
-import { Body, Controller, Get, Param, Patch, Post, Query } from '@nestjs/common';
-import { CurrentUser, RequirePermissions } from '../../auth/auth.decorators';
+import { Body, Controller, Get, Headers, Param, Patch, Post, Query } from '@nestjs/common';
+import { CurrentUser, Public, RequirePermissions } from '../../auth/auth.decorators';
 import type { AuthenticatedUser } from '../../auth/auth.types';
 import type { CreateIdBusinessV2ExchangeRateEntryDto } from './dto/create-id-business-v2-exchange-rate-entry.dto';
 import type { UpdateIdBusinessV2ExchangeRateSettingsDto } from './dto/update-id-business-v2-exchange-rate-settings.dto';
+import { IdBusinessV2ExchangeRateCronService } from './id-business-v2-exchange-rate-cron.service';
 import { IdBusinessV2ExchangeRateQueryService } from './id-business-v2-exchange-rate-query.service';
 import { IdBusinessV2ExchangeRateSettingsService } from './id-business-v2-exchange-rate-settings.service';
 import { IdBusinessV2ExchangeRateWorker } from './id-business-v2-exchange-rate.worker';
@@ -15,8 +16,15 @@ export class IdBusinessV2ExchangeRatesController {
     private readonly exchangeRatesService: IdBusinessV2ExchangeRatesService,
     private readonly queryService: IdBusinessV2ExchangeRateQueryService,
     private readonly settingsService: IdBusinessV2ExchangeRateSettingsService,
-    private readonly worker: IdBusinessV2ExchangeRateWorker
+    private readonly worker: IdBusinessV2ExchangeRateWorker,
+    private readonly cronService: IdBusinessV2ExchangeRateCronService
   ) {}
+
+  @Post('cron')
+  @Public()
+  runCron(@Headers('authorization') authorization?: string) {
+    return this.cronService.run(authorization);
+  }
 
   @Get('bootstrap')
   async bootstrap(

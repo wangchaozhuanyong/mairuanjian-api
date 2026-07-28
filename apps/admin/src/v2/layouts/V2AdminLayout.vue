@@ -1,5 +1,5 @@
 <template>
-  <div class="v2-shell">
+  <div class="v2-shell" :class="{ 'is-sidebar-collapsed': sidebarCollapsed }">
     <a class="v2-skip-link" href="#v2-main">跳到主要内容</a>
 
     <button
@@ -21,23 +21,64 @@
           <strong>ID 业务管理</strong>
           <span>业务台账</span>
         </div>
+        <button
+          class="v2-sidebar-toggle"
+          type="button"
+          :aria-label="sidebarCollapsed ? '展开侧边栏' : '收起侧边栏'"
+          :title="sidebarCollapsed ? '展开侧边栏' : '收起侧边栏'"
+          @click="toggleSidebar"
+        >
+          <el-icon>
+            <Expand v-if="sidebarCollapsed" />
+            <Fold v-else />
+          </el-icon>
+        </button>
       </div>
 
       <nav class="v2-navigation" aria-label="新版业务导航">
-        <section v-for="section in visibleNavigationSections" :key="section.key">
-          <h2>{{ section.title }}</h2>
-          <RouterLink
-            v-for="item in section.items"
-            :key="item.key"
-            class="v2-navigation__item"
-            :to="item.route"
-            @pointerenter="prefetchNavigationItem(item.route)"
-            @focus="prefetchNavigationItem(item.route)"
-            @pointerdown="beginNavigation(item.route)"
-            @click="closeMobileMenu"
+        <section
+          v-for="section in visibleNavigationSections"
+          :key="section.key"
+          class="v2-navigation__section"
+          :class="{
+            'is-open': openSectionKey === section.key,
+            'is-active': sectionContainsCurrentRoute(section)
+          }"
+        >
+          <button
+            class="v2-navigation__parent"
+            type="button"
+            :aria-expanded="openSectionKey === section.key"
+            :aria-controls="`v2-navigation-section-${section.key}`"
+            :title="sidebarCollapsed ? section.title : undefined"
+            @click="toggleNavigationSection(section.key)"
           >
-            {{ item.title }}
-          </RouterLink>
+            <el-icon class="v2-navigation__parent-icon">
+              <component :is="navigationSectionIcons[section.key] ?? Collection" />
+            </el-icon>
+            <span class="v2-navigation__parent-label">{{ section.title }}</span>
+            <el-icon class="v2-navigation__chevron"><ArrowDown /></el-icon>
+          </button>
+
+          <div
+            v-show="openSectionKey === section.key && !sidebarCollapsed"
+            :id="`v2-navigation-section-${section.key}`"
+            class="v2-navigation__children"
+          >
+            <RouterLink
+              v-for="item in section.items"
+              :key="item.key"
+              class="v2-navigation__item"
+              :to="item.route"
+              @pointerenter="prefetchNavigationItem(item.route)"
+              @focus="prefetchNavigationItem(item.route)"
+              @pointerdown="beginNavigation(item.route)"
+              @click="closeMobileMenu"
+            >
+              <span class="v2-navigation__item-dot" aria-hidden="true" />
+              <span>{{ item.title }}</span>
+            </RouterLink>
+          </div>
         </section>
       </nav>
     </aside>
@@ -56,11 +97,10 @@
           >
             <el-icon><MenuIcon /></el-icon>
           </AppButton>
-          <strong>ID 业务管理</strong>
-          <span>手工业务台账</span>
+          <h1 ref="pageTitleElement" tabindex="-1">{{ currentPageTitle }}</h1>
         </div>
 
-        <div class="v2-topbar__account">
+        <div class="v2-topbar__utilities">
           <span
             v-if="queryActivityLabel"
             class="v2-query-activity"
@@ -68,10 +108,39 @@
           >
             {{ queryActivityLabel }}
           </span>
-          <span>{{ authStore.displayName }}</span>
-          <AppButton v-if="authStore.isAuthenticated" variant="ghost" size="small" @click="logout">
-            退出
-          </AppButton>
+          <div class="v2-theme-switcher" role="group" aria-label="界面主题">
+            <button
+              type="button"
+              :class="{ 'is-active': currentTheme === 'light' }"
+              :aria-pressed="currentTheme === 'light'"
+              title="切换为浅色主题"
+              @click="setTheme('light')"
+            >
+              <el-icon><Sunny /></el-icon>
+              <span>浅色</span>
+            </button>
+            <button
+              type="button"
+              :class="{ 'is-active': currentTheme === 'dark' }"
+              :aria-pressed="currentTheme === 'dark'"
+              title="切换为深色主题"
+              @click="setTheme('dark')"
+            >
+              <el-icon><Moon /></el-icon>
+              <span>深色</span>
+            </button>
+          </div>
+          <div class="v2-topbar__account">
+            <span>{{ authStore.displayName }}</span>
+            <AppButton
+              v-if="authStore.isAuthenticated"
+              variant="ghost"
+              size="small"
+              @click="logout"
+            >
+              退出
+            </AppButton>
+          </div>
         </div>
       </header>
 
@@ -109,13 +178,26 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch, type Component } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { Menu as MenuIcon } from '@element-plus/icons-vue';
+import {
+  ArrowDown,
+  Collection,
+  DataAnalysis,
+  Expand,
+  Files,
+  Fold,
+  Menu as MenuIcon,
+  Monitor,
+  Moon,
+  Setting,
+  Sunny
+} from '@element-plus/icons-vue';
 import AppButton from '@/components/ui/AppButton.vue';
 import { useAuthStore } from '@/stores/auth';
 import { hasUserPermission } from '@/utils/permissions';
 import { v2ModuleDefinitions, v2NavigationSections } from '@/v2/config/modules';
+import { getPreferredV2Theme, persistV2Theme, type V2Theme } from '@/v2/theme';
 import {
   prefetchV2Route,
   setV2RouteNavigationState,
@@ -129,8 +211,19 @@ const route = useRoute();
 const router = useRouter();
 const authStore = useAuthStore();
 const mobileMenuOpen = ref(false);
+const sidebarCollapsed = ref(false);
+const openSectionKey = ref<string | null>(null);
+const currentTheme = ref<V2Theme>(getPreferredV2Theme());
 const contentElement = ref<HTMLElement | null>(null);
+const pageTitleElement = ref<HTMLElement | null>(null);
 const liveMessage = ref('');
+const currentPageTitle = computed(() => String(route.meta.title ?? '工作台'));
+const navigationSectionIcons: Record<string, Component> = {
+  workspace: Monitor,
+  business: DataAnalysis,
+  records: Files,
+  system: Setting
+};
 const isRoutePending = computed(() => v2RouteNavigationState.state === 'pending');
 const isRouteError = computed(() => v2RouteNavigationState.state === 'error');
 const queryActivityLabel = computed(() => {
@@ -166,13 +259,22 @@ watch(
     await nextTick();
     if (contentElement.value) contentElement.value.scrollTop = targetScrollTop;
     if (keyboardNavigation) {
-      const heading = contentElement.value?.querySelector<HTMLElement>('h1');
-      heading?.setAttribute('tabindex', '-1');
-      heading?.focus({ preventScroll: true });
+      pageTitleElement.value?.focus({ preventScroll: true });
     }
     keyboardNavigation = false;
     liveMessage.value = `${String(route.meta.title ?? '页面')}已就绪`;
   }
+);
+
+watch(
+  () => route.path,
+  (path) => {
+    const activeSection = visibleNavigationSections.value.find((section) =>
+      section.items.some((item) => item.route === path)
+    );
+    if (activeSection) openSectionKey.value = activeSection.key;
+  },
+  { immediate: true }
 );
 
 watch(
@@ -184,6 +286,35 @@ watch(
 
 function closeMobileMenu() {
   mobileMenuOpen.value = false;
+}
+
+function toggleSidebar() {
+  sidebarCollapsed.value = !sidebarCollapsed.value;
+  if (!sidebarCollapsed.value && !openSectionKey.value) {
+    openSectionKey.value =
+      visibleNavigationSections.value.find((section) => sectionContainsCurrentRoute(section))
+        ?.key ??
+      visibleNavigationSections.value[0]?.key ??
+      null;
+  }
+}
+
+function toggleNavigationSection(sectionKey: string) {
+  if (sidebarCollapsed.value) {
+    sidebarCollapsed.value = false;
+    openSectionKey.value = sectionKey;
+    return;
+  }
+  openSectionKey.value = openSectionKey.value === sectionKey ? null : sectionKey;
+}
+
+function sectionContainsCurrentRoute(section: (typeof visibleNavigationSections.value)[number]) {
+  return section.items.some((item) => item.route === route.path);
+}
+
+function setTheme(theme: V2Theme) {
+  currentTheme.value = theme;
+  persistV2Theme(theme);
 }
 
 function handleKeydown(event: KeyboardEvent) {

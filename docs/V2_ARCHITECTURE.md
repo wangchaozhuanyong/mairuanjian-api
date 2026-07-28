@@ -99,6 +99,11 @@ V2 不是旧业务模块的换皮页面。第一阶段使用独立命名空间�
 - 未接入真实接口的控件保持禁用，并明确显示所需开发阶段。
 - 仪表盘继续暂缓，不增加 Excel 范围之外的入口。
 
+V2 路由页面的加载状态、缓存命中、后台刷新、失败保留、空状态和局部操作必须遵守
+[`V2_LOADING_STANDARD.md`](./V2_LOADING_STANDARD.md)。新增页面必须使用 `V2AsyncRegion`、
+`useV2ModuleRefresh` 和模块级 `loadingTier`，并通过 `npm run check:v2-loading-standard`；不允许
+重新引入页面专用骨架、遮罩或 `v-loading`。
+
 ## 7. 第三阶段选项设置
 
 第三阶段将选项设置从页面框架升级为独立、真实的 V2 业务能力：
@@ -1168,7 +1173,7 @@ V2 汇率默认设置为：
 
 ```text
 autoEnabled=true
-intervalMinutes=15
+intervalMinutes=30
 targetAmountRmb=5000
 nextRunAt=now()
 ```
@@ -1176,6 +1181,13 @@ nextRunAt=now()
 业务设置保存在单例数据库记录中；`ID_BUSINESS_V2_EXCHANGE_RATE_AUTO_ENABLED` 只作为紧急联网总
 开关。保存设置后立即安排一次到期采集。人工记录使用独立接口和列表，不会成为 `/effective` 的业务
 汇率；旧根列表和详情接口仅作为人工记录兼容别名保留。
+
+Supabase 免费运行时不依赖进程内 `setInterval`。数据库 `pg_cron` 每 30 分钟通过 `pg_net` 调用带
+独立 Bearer 密钥的汇率 Cron 接口，接口原子抢占 `nextRunAt` 后执行一次真实采集。每次 Cron 调用
+无论本次是否到期，都会运行固定保留策略：删除开始时间早于当前时间一个月、已经结束且未被加卡账务
+引用的联网采集批次、综合快照、平台方向快照和原始样本。人工汇率表不参与清理；被
+`id_business_v2_gift_cards.exchange_rate_snapshot_id` 引用的旧快照及其完整证据链继续保留。
+Edge Function 和 Vault 必须保存同一份至少 32 字符的独立 Cron 密钥，密钥不得进入前端或仓库。
 
 管理页面 `/v2/exchange-rates` 显示最后成功中间价、买卖综合平均价、有效样本数、最新失败、自动
 运行状态、下次执行、官方来源、自动/人工历史和批次详情。最新尝试失败或成功值过期时，

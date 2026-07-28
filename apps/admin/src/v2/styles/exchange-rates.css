@@ -46,7 +46,7 @@
 
 .v2-exchange-rate-primary strong {
   overflow-wrap: anywhere;
-  color: #183d82;
+  color: var(--v2-accent);
   font-size: 30px;
   font-weight: 750;
   letter-spacing: 0;
@@ -127,7 +127,7 @@
 }
 
 .v2-exchange-table-rate {
-  color: #183d82;
+  color: var(--v2-accent);
   font-weight: 700;
 }
 
@@ -184,7 +184,7 @@
 }
 
 .v2-exchange-detail__primary dd {
-  color: #183d82;
+  color: var(--v2-accent);
   font-size: 20px;
   font-weight: 750;
 }
@@ -316,7 +316,7 @@
   }
 
   .v2-exchange-mobile-item > header strong {
-    color: #183d82;
+    color: var(--v2-accent);
     font-size: 22px;
     letter-spacing: 0;
   }

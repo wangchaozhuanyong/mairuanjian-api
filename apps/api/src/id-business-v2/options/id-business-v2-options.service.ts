@@ -84,6 +84,7 @@ const OPTION_SORT_FIELDS: Record<string, keyof Prisma.IdBusinessV2OptionOrderByW
     updatedAt: 'updatedAt'
   };
 const OPTION_SELECTOR_CACHE_TTL_MS = 5 * 60_000;
+const DEFAULT_OPTION_PAGE_SIZE = 20;
 
 @Injectable()
 export class IdBusinessV2OptionsService {
@@ -133,6 +134,56 @@ export class IdBusinessV2OptionsService {
       page: pagination.page,
       pageSize: pagination.pageSize
     };
+  }
+
+  async listDefaultPages() {
+    const pageQueries = ID_BUSINESS_V2_OPTION_TYPES.map((definition) =>
+      this.prisma.idBusinessV2Option.findMany({
+        where: {
+          type: definition.type,
+          deletedAt: null
+        },
+        include: OPTION_INCLUDE,
+        take: DEFAULT_OPTION_PAGE_SIZE,
+        orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }]
+      })
+    );
+    const countQuery = this.prisma.idBusinessV2Option.groupBy({
+      by: ['type'],
+      where: {
+        deletedAt: null
+      },
+      _count: {
+        _all: true
+      }
+    });
+    const results = await this.prisma.$transaction([...pageQueries, countQuery]);
+    const pages = results.slice(0, ID_BUSINESS_V2_OPTION_TYPES.length) as OptionWithRelations[][];
+    const counts = results.at(-1) as Array<{
+      type: IdBusinessV2OptionType;
+      _count: { _all: number };
+    }>;
+    const countByType = new Map(counts.map((item) => [item.type, item._count._all]));
+
+    return Object.fromEntries(
+      ID_BUSINESS_V2_OPTION_TYPES.map((definition, index) => [
+        definition.type,
+        {
+          items: (pages[index] ?? []).map((item) => this.toResponse(item)),
+          total: countByType.get(definition.type) ?? 0,
+          page: 1,
+          pageSize: DEFAULT_OPTION_PAGE_SIZE
+        }
+      ])
+    ) as Record<
+      IdBusinessV2OptionType,
+      {
+        items: ReturnType<IdBusinessV2OptionsService['toResponse']>[];
+        total: number;
+        page: number;
+        pageSize: number;
+      }
+    >;
   }
 
   listTypes() {

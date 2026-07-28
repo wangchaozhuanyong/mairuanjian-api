@@ -4,7 +4,11 @@ import { createCloudflareV2HttpServer } from '@v2-bootstrap';
 
 declare const __V2_FUNCTION_NAME__: string;
 
-const requiredSecrets = ['FIELD_ENCRYPTION_KEY', 'HASH_SECRET'] as const;
+const requiredSecrets = [
+  'FIELD_ENCRYPTION_KEY',
+  'HASH_SECRET',
+  'ID_BUSINESS_V2_EXCHANGE_RATE_CRON_SECRET'
+] as const;
 
 function requireEnv(name: string) {
   const value = Deno.env.get(name)?.trim();
@@ -68,9 +72,10 @@ Object.assign(process.env, {
   APPLE_ACTION_WORKER_DISABLED: 'true',
   ID_BUSINESS_V2_APPLE_WORKER_ENABLED: 'false',
   ID_BUSINESS_V2_APPLE_WORKER_RUN_ON_STARTUP: 'false',
-  ID_BUSINESS_V2_EXCHANGE_RATE_AUTO_ENABLED: 'false',
+  ID_BUSINESS_V2_EXCHANGE_RATE_AUTO_ENABLED: 'true',
   ID_BUSINESS_V2_EXCHANGE_RATE_RUN_ON_STARTUP: 'false',
-  ID_BUSINESS_V2_FREE_MANUAL_MODE: 'true',
+  ID_BUSINESS_V2_FREE_MANUAL_MODE: 'false',
+  ID_BUSINESS_V2_EXCHANGE_RATE_CRON_SECRET: requireEnv('ID_BUSINESS_V2_EXCHANGE_RATE_CRON_SECRET'),
   APPLE_BALANCE_WORKER_DISABLED: 'true',
   APPLE_GIFT_CARD_OCR_ENABLED: 'false'
 });

@@ -28,7 +28,8 @@ const probes = [
   '/id-business-v2/orders/bootstrap?page=1&pageSize=20&sortBy=openedAt&sortOrder=desc',
   '/id-business-v2/customers/bootstrap?page=1&pageSize=20&sortBy=sortOrder&sortOrder=asc',
   '/id-business-v2/accounts/bootstrap?page=1&pageSize=20&sortBy=sortOrder&sortOrder=asc',
-  '/id-business-v2/renewals/workbench/bootstrap?page=1&pageSize=20&sortBy=dueAt&sortOrder=asc'
+  '/id-business-v2/renewals/workbench/bootstrap?page=1&pageSize=20&sortBy=dueAt&sortOrder=asc',
+  '/id-business-v2/options/bootstrap?page=1&pageSize=20&type=id_status&sortBy=sortOrder&sortOrder=asc'
 ];
 
 for (let round = 1; round <= probeRounds; round += 1) {

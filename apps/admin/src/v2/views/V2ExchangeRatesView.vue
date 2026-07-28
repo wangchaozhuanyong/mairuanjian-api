@@ -1,10 +1,6 @@
 <template>
   <section class="v2-exchange-page">
-    <header class="v2-module-header">
-      <div>
-        <p>系统 / 汇率记录</p>
-        <h1>汇率记录</h1>
-      </div>
+    <section class="v2-page-actionbar" aria-label="汇率操作">
       <div class="v2-exchange-header-actions">
         <AppButton v-if="canCollect" :loading="collecting" @click="collectNow">
           <el-icon><VideoPlay /></el-icon>
@@ -20,114 +16,115 @@
           <el-icon><Refresh /></el-icon>
         </AppButton>
       </div>
-    </header>
+    </section>
 
-    <el-alert
-      v-if="freeManualMode"
-      type="info"
-      title="免费手工版暂未启用自动采集"
-      description="保留历史记录查看和人工汇率录入；自动汇率采集及采集设置不会执行。"
-      show-icon
-      :closable="false"
-    />
-    <el-alert
-      v-else-if="headerError"
-      type="error"
-      title="汇率状态加载失败"
-      :description="headerError"
-      show-icon
-      :closable="false"
-    />
-    <el-alert
-      v-else-if="!runtime?.settings.emergencyNetworkEnabled"
-      type="error"
-      title="汇率网络采集已被环境紧急开关关闭"
-      description="当前不会请求 Binance 或 OKX，也不会提供加卡自动汇率。"
-      show-icon
-      :closable="false"
-    />
-    <el-alert
-      v-else-if="overview?.latestRun?.status === 'failed'"
-      type="error"
-      title="最新一次联网采集失败"
-      :description="latestFailureDescription"
-      show-icon
-      :closable="false"
-    />
-    <el-alert
-      v-else-if="overview?.lastSuccess?.stale"
-      type="warning"
-      title="上次成功汇率已过期"
-      description="过期汇率仅供历史核对，不会自动带入加卡。"
-      show-icon
-      :closable="false"
-    />
+    <V2AsyncRegion
+      variant="section"
+      :loading="headerLoading"
+      :resolved="Boolean(overview && runtime)"
+      :error="headerError"
+      loading-title="正在加载汇率状态"
+      refreshing-title="正在更新汇率状态"
+      error-title="汇率状态加载失败"
+      @retry="loadHeader"
+    >
+      <el-alert
+        v-if="!runtime?.settings.emergencyNetworkEnabled"
+        type="error"
+        title="汇率网络采集已被环境紧急开关关闭"
+        description="当前不会请求 Binance 或 OKX，也不会提供加卡自动汇率。"
+        show-icon
+        :closable="false"
+      />
+      <el-alert
+        v-else-if="overview?.latestRun?.status === 'failed'"
+        type="error"
+        title="最新一次联网采集失败"
+        :description="latestFailureDescription"
+        show-icon
+        :closable="false"
+      />
+      <el-alert
+        v-else-if="overview?.lastSuccess?.stale"
+        type="warning"
+        title="上次成功汇率已过期"
+        description="过期汇率仅供历史核对，不会自动带入加卡。"
+        show-icon
+        :closable="false"
+      />
 
-    <section class="v2-exchange-overview" aria-label="自动采集汇率概览">
-      <div class="v2-exchange-rate-primary" :class="{ 'is-stale': overview?.lastSuccess?.stale }">
-        <span>联网采集中间价</span>
-        <strong>{{ formatRate(overview?.lastSuccess?.snapshot?.midRateToRmb) }}</strong>
-        <small>
-          CNY / USDT
-          <el-tag
-            v-if="overview?.lastSuccess"
-            :type="overview.lastSuccess.stale ? 'warning' : 'success'"
-            size="small"
-            effect="plain"
-          >
-            {{ overview.lastSuccess.stale ? '已过期' : '有效' }}
-          </el-tag>
-        </small>
-      </div>
-      <dl class="v2-exchange-rate-pairs">
-        <div>
-          <dt>综合买入</dt>
-          <dd>
-            {{ formatRate(overview?.lastSuccess?.snapshot?.combinedMerchantBuyAverageRateToRmb) }}
-          </dd>
-        </div>
-        <div>
-          <dt>综合卖出</dt>
-          <dd>
-            {{ formatRate(overview?.lastSuccess?.snapshot?.combinedMerchantSellAverageRateToRmb) }}
-          </dd>
-        </div>
-        <div>
-          <dt>有效样本</dt>
-          <dd>{{ overview?.lastSuccess?.snapshot?.validSampleCount ?? 0 }} 条</dd>
-        </div>
-        <div>
-          <dt>采集时间</dt>
-          <dd>{{ formatDate(overview?.lastSuccess?.snapshot?.averagedAt) }}</dd>
-        </div>
-      </dl>
-      <dl class="v2-exchange-runtime">
-        <div>
-          <dt>自动采集</dt>
-          <dd>
+      <section class="v2-exchange-overview" aria-label="自动采集汇率概览">
+        <div class="v2-exchange-rate-primary" :class="{ 'is-stale': overview?.lastSuccess?.stale }">
+          <span>联网采集中间价</span>
+          <strong>{{ formatRate(overview?.lastSuccess?.snapshot?.midRateToRmb) }}</strong>
+          <small>
+            CNY / USDT
             <el-tag
-              :type="runtime?.settings.autoEnabled ? 'success' : 'info'"
+              v-if="overview?.lastSuccess"
+              :type="overview.lastSuccess.stale ? 'warning' : 'success'"
               size="small"
               effect="plain"
             >
-              {{ runtime?.settings.autoEnabled ? '已开启' : '已关闭' }}
+              {{ overview.lastSuccess.stale ? '已过期' : '有效' }}
             </el-tag>
-          </dd>
+          </small>
         </div>
-        <div>
-          <dt>成交档位</dt>
-          <dd>¥{{ formatAmount(runtime?.settings.targetAmountRmb) }}</dd>
-        </div>
-        <div>
-          <dt>采集周期</dt>
-          <dd>{{ intervalLabel(runtime?.settings.intervalMinutes) }}</dd>
-        </div>
-        <div>
-          <dt>下次执行</dt>
-          <dd>{{ formatDate(runtime?.settings.nextRunAt) }}</dd>
-        </div>
-      </dl>
-    </section>
+        <dl class="v2-exchange-rate-pairs">
+          <div>
+            <dt>综合买入</dt>
+            <dd>
+              {{ formatRate(overview?.lastSuccess?.snapshot?.combinedMerchantBuyAverageRateToRmb) }}
+            </dd>
+          </div>
+          <div>
+            <dt>综合卖出</dt>
+            <dd>
+              {{
+                formatRate(overview?.lastSuccess?.snapshot?.combinedMerchantSellAverageRateToRmb)
+              }}
+            </dd>
+          </div>
+          <div>
+            <dt>有效样本</dt>
+            <dd>{{ overview?.lastSuccess?.snapshot?.validSampleCount ?? 0 }} 条</dd>
+          </div>
+          <div>
+            <dt>采集时间</dt>
+            <dd>{{ formatDate(overview?.lastSuccess?.snapshot?.averagedAt) }}</dd>
+          </div>
+        </dl>
+        <dl class="v2-exchange-runtime">
+          <div>
+            <dt>自动采集</dt>
+            <dd>
+              <el-tag
+                :type="runtime?.settings.autoEnabled ? 'success' : 'info'"
+                size="small"
+                effect="plain"
+              >
+                {{ runtime?.settings.autoEnabled ? '已开启' : '已关闭' }}
+              </el-tag>
+            </dd>
+          </div>
+          <div>
+            <dt>成交档位</dt>
+            <dd>¥{{ formatAmount(runtime?.settings.targetAmountRmb) }}</dd>
+          </div>
+          <div>
+            <dt>采集周期</dt>
+            <dd>{{ intervalLabel(runtime?.settings.intervalMinutes) }}</dd>
+          </div>
+          <div>
+            <dt>下次执行</dt>
+            <dd>{{ formatDate(runtime?.settings.nextRunAt) }}</dd>
+          </div>
+          <div>
+            <dt>数据保留</dt>
+            <dd>最近 {{ runtime?.retention.days ?? 30 }} 天</dd>
+          </div>
+        </dl>
+      </section>
+    </V2AsyncRegion>
 
     <el-tabs v-model="activeTab" class="v2-exchange-tabs">
       <el-tab-pane label="自动采集记录" name="automatic">
@@ -177,139 +174,139 @@
           </AppButton>
         </section>
 
-        <V2PageState v-if="runLoading && !runs.length" state="loading" title="正在加载采集记录" />
-        <V2PageState
-          v-else-if="runError && !runs.length"
-          state="error"
-          title="采集记录加载失败"
-          :message="runError"
+        <V2AsyncRegion
+          :loading="runLoading"
+          :resolved="runResolved"
+          :error="runError"
+          loading-title="正在加载采集记录"
+          refreshing-title="正在更新采集记录"
+          error-title="采集记录加载失败"
+          @retry="loadRuns"
         >
-          <AppButton variant="primary" @click="loadRuns">重新加载</AppButton>
-        </V2PageState>
-
-        <section v-else class="v2-exchange-list">
-          <el-table :aria-busy="runLoading" class="v2-exchange-table" :data="runs" row-key="id">
-            <template #empty>
-              <div class="v2-records-empty">
-                <strong>暂无联网采集记录</strong>
-                <span>到期调度或立即采集后会生成真实批次</span>
-              </div>
-            </template>
-            <el-table-column label="采集时间" width="170" fixed="left">
-              <template #default="{ row }">{{ formatDate(row.startedAt) }}</template>
-            </el-table-column>
-            <el-table-column label="状态" width="92">
-              <template #default="{ row }">
-                <el-tag :type="runStatusType(row.status)" size="small" effect="plain">
-                  {{ runStatusLabel(row.status) }}
-                </el-tag>
+          <section class="v2-exchange-list">
+            <el-table :aria-busy="runLoading" class="v2-exchange-table" :data="runs" row-key="id">
+              <template #empty>
+                <div class="v2-records-empty">
+                  <strong>暂无联网采集记录</strong>
+                  <span>到期调度或立即采集后会生成真实批次</span>
+                </div>
               </template>
-            </el-table-column>
-            <el-table-column label="触发" width="104">
-              <template #default="{ row }">{{ triggerLabel(row.triggerType) }}</template>
-            </el-table-column>
-            <el-table-column label="成交档位" width="112">
-              <template #default="{ row }">¥{{ formatAmount(row.targetAmountRmb) }}</template>
-            </el-table-column>
-            <el-table-column label="综合买入" min-width="118">
-              <template #default="{ row }">
-                {{ formatRate(row.snapshot?.combinedMerchantBuyAverageRateToRmb) }}
-              </template>
-            </el-table-column>
-            <el-table-column label="综合卖出" min-width="118">
-              <template #default="{ row }">
-                {{ formatRate(row.snapshot?.combinedMerchantSellAverageRateToRmb) }}
-              </template>
-            </el-table-column>
-            <el-table-column label="中间价" min-width="112">
-              <template #default="{ row }">
-                <strong class="v2-exchange-table-rate">
-                  {{ formatRate(row.snapshot?.midRateToRmb) }}
-                </strong>
-              </template>
-            </el-table-column>
-            <el-table-column label="有效样本" width="96">
-              <template #default="{ row }">{{ row.snapshot?.validSampleCount ?? '-' }}</template>
-            </el-table-column>
-            <el-table-column label="失败来源" min-width="150" show-overflow-tooltip>
-              <template #default="{ row }">
-                {{ row.error ? failureLabel(row) : '-' }}
-              </template>
-            </el-table-column>
-            <el-table-column label="操作" width="76" fixed="right">
-              <template #default="{ row }">
-                <AppButton
-                  icon-only
-                  size="small"
-                  variant="ghost"
-                  title="查看批次"
-                  @click="openRun(row)"
-                >
-                  <el-icon><View /></el-icon>
-                </AppButton>
-              </template>
-            </el-table-column>
-          </el-table>
-
-          <div class="v2-exchange-mobile-list">
-            <article v-for="run in runs" :key="run.id" class="v2-exchange-mobile-item">
-              <header>
-                <div>
-                  <el-tag :type="runStatusType(run.status)" size="small" effect="plain">
-                    {{ runStatusLabel(run.status) }}
+              <el-table-column label="采集时间" width="170" fixed="left">
+                <template #default="{ row }">{{ formatDate(row.startedAt) }}</template>
+              </el-table-column>
+              <el-table-column label="状态" width="92">
+                <template #default="{ row }">
+                  <el-tag :type="runStatusType(row.status)" size="small" effect="plain">
+                    {{ runStatusLabel(row.status) }}
                   </el-tag>
-                  <strong>{{ formatRate(run.snapshot?.midRateToRmb) }}</strong>
-                </div>
-                <time>{{ formatDate(run.startedAt) }}</time>
-              </header>
-              <dl>
-                <div>
-                  <dt>触发 / 档位</dt>
-                  <dd>
-                    {{ triggerLabel(run.triggerType) }} / ¥{{ formatAmount(run.targetAmountRmb) }}
-                  </dd>
-                </div>
-                <div>
-                  <dt>综合买入 / 卖出</dt>
-                  <dd>
-                    {{ formatRate(run.snapshot?.combinedMerchantBuyAverageRateToRmb) }} /
-                    {{ formatRate(run.snapshot?.combinedMerchantSellAverageRateToRmb) }}
-                  </dd>
-                </div>
-                <div v-if="run.error">
-                  <dt>失败原因</dt>
-                  <dd>{{ failureLabel(run) }}</dd>
-                </div>
-              </dl>
-              <footer>
-                <span>{{ run.snapshot?.validSampleCount ?? 0 }} 条有效样本</span>
-                <AppButton
-                  icon-only
-                  size="small"
-                  variant="ghost"
-                  title="查看批次"
-                  @click="openRun(run)"
-                >
-                  <el-icon><View /></el-icon>
-                </AppButton>
-              </footer>
-            </article>
-          </div>
+                </template>
+              </el-table-column>
+              <el-table-column label="触发" width="104">
+                <template #default="{ row }">{{ triggerLabel(row.triggerType) }}</template>
+              </el-table-column>
+              <el-table-column label="成交档位" width="112">
+                <template #default="{ row }">¥{{ formatAmount(row.targetAmountRmb) }}</template>
+              </el-table-column>
+              <el-table-column label="综合买入" min-width="118">
+                <template #default="{ row }">
+                  {{ formatRate(row.snapshot?.combinedMerchantBuyAverageRateToRmb) }}
+                </template>
+              </el-table-column>
+              <el-table-column label="综合卖出" min-width="118">
+                <template #default="{ row }">
+                  {{ formatRate(row.snapshot?.combinedMerchantSellAverageRateToRmb) }}
+                </template>
+              </el-table-column>
+              <el-table-column label="中间价" min-width="112">
+                <template #default="{ row }">
+                  <strong class="v2-exchange-table-rate">
+                    {{ formatRate(row.snapshot?.midRateToRmb) }}
+                  </strong>
+                </template>
+              </el-table-column>
+              <el-table-column label="有效样本" width="96">
+                <template #default="{ row }">{{ row.snapshot?.validSampleCount ?? '-' }}</template>
+              </el-table-column>
+              <el-table-column label="失败来源" min-width="150" show-overflow-tooltip>
+                <template #default="{ row }">
+                  {{ row.error ? failureLabel(row) : '-' }}
+                </template>
+              </el-table-column>
+              <el-table-column label="操作" width="76" fixed="right">
+                <template #default="{ row }">
+                  <AppButton
+                    icon-only
+                    size="small"
+                    variant="ghost"
+                    title="查看批次"
+                    @click="openRun(row)"
+                  >
+                    <el-icon><View /></el-icon>
+                  </AppButton>
+                </template>
+              </el-table-column>
+            </el-table>
 
-          <footer class="v2-records-pagination">
-            <span>共 {{ runTotal }} 条</span>
-            <el-pagination
-              v-model:current-page="runQuery.page"
-              v-model:page-size="runQuery.pageSize"
-              background
-              :page-sizes="[10, 20, 50, 100]"
-              layout="sizes, prev, pager, next"
-              :total="runTotal"
-              @current-change="loadRuns"
-              @size-change="resetRunPage"
-            />
-          </footer>
-        </section>
+            <div class="v2-exchange-mobile-list">
+              <article v-for="run in runs" :key="run.id" class="v2-exchange-mobile-item">
+                <header>
+                  <div>
+                    <el-tag :type="runStatusType(run.status)" size="small" effect="plain">
+                      {{ runStatusLabel(run.status) }}
+                    </el-tag>
+                    <strong>{{ formatRate(run.snapshot?.midRateToRmb) }}</strong>
+                  </div>
+                  <time>{{ formatDate(run.startedAt) }}</time>
+                </header>
+                <dl>
+                  <div>
+                    <dt>触发 / 档位</dt>
+                    <dd>
+                      {{ triggerLabel(run.triggerType) }} / ¥{{ formatAmount(run.targetAmountRmb) }}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>综合买入 / 卖出</dt>
+                    <dd>
+                      {{ formatRate(run.snapshot?.combinedMerchantBuyAverageRateToRmb) }} /
+                      {{ formatRate(run.snapshot?.combinedMerchantSellAverageRateToRmb) }}
+                    </dd>
+                  </div>
+                  <div v-if="run.error">
+                    <dt>失败原因</dt>
+                    <dd>{{ failureLabel(run) }}</dd>
+                  </div>
+                </dl>
+                <footer>
+                  <span>{{ run.snapshot?.validSampleCount ?? 0 }} 条有效样本</span>
+                  <AppButton
+                    icon-only
+                    size="small"
+                    variant="ghost"
+                    title="查看批次"
+                    @click="openRun(run)"
+                  >
+                    <el-icon><View /></el-icon>
+                  </AppButton>
+                </footer>
+              </article>
+            </div>
+
+            <footer class="v2-records-pagination">
+              <span>共 {{ runTotal }} 条</span>
+              <el-pagination
+                v-model:current-page="runQuery.page"
+                v-model:page-size="runQuery.pageSize"
+                background
+                :page-sizes="[10, 20, 50, 100]"
+                layout="sizes, prev, pager, next"
+                :total="runTotal"
+                @current-change="loadRuns"
+                @size-change="resetRunPage"
+              />
+            </footer>
+          </section>
+        </V2AsyncRegion>
       </el-tab-pane>
 
       <el-tab-pane label="人工记录" name="manual">
@@ -335,131 +332,134 @@
           </AppButton>
         </section>
 
-        <V2PageState
-          v-if="manualLoading && !manualEntries.length"
-          state="loading"
-          title="正在加载人工记录"
-        />
-        <V2PageState
-          v-else-if="manualError && !manualEntries.length"
-          state="error"
-          title="人工记录加载失败"
-          :message="manualError"
-        />
-        <section v-else class="v2-exchange-list">
-          <el-table
-            :aria-busy="manualLoading"
-            class="v2-exchange-table"
-            :data="manualEntries"
-            row-key="id"
-          >
-            <template #empty>
-              <div class="v2-records-empty">
+        <V2AsyncRegion
+          :loading="manualLoading"
+          :resolved="manualResolved"
+          :error="manualError"
+          loading-title="正在加载人工记录"
+          refreshing-title="正在更新人工记录"
+          error-title="人工记录加载失败"
+          @retry="loadManualEntries"
+        >
+          <section class="v2-exchange-list">
+            <el-table
+              :aria-busy="manualLoading"
+              class="v2-exchange-table"
+              :data="manualEntries"
+              row-key="id"
+            >
+              <template #empty>
+                <div class="v2-records-empty">
+                  <strong>暂无人工汇率记录</strong>
+                  <span>人工记录不会覆盖联网汇率</span>
+                </div>
+              </template>
+              <el-table-column label="记录时间" width="170" fixed="left">
+                <template #default="{ row }">{{ formatDate(row.recordedAt) }}</template>
+              </el-table-column>
+              <el-table-column label="Binance 买入 / 卖出" min-width="178">
+                <template #default="{ row }">
+                  {{ formatRate(row.binanceMerchantBuyRateToRmb) }} /
+                  {{ formatRate(row.binanceMerchantSellRateToRmb) }}
+                </template>
+              </el-table-column>
+              <el-table-column label="OKX 买入 / 卖出" min-width="168">
+                <template #default="{ row }">
+                  {{ formatRate(row.okxMerchantBuyRateToRmb) }} /
+                  {{ formatRate(row.okxMerchantSellRateToRmb) }}
+                </template>
+              </el-table-column>
+              <el-table-column label="中间价" width="118">
+                <template #default="{ row }">
+                  <strong class="v2-exchange-table-rate">{{ formatRate(row.midRateToRmb) }}</strong>
+                </template>
+              </el-table-column>
+              <el-table-column label="操作人" width="120">
+                <template #default="{ row }">{{ operatorName(row) }}</template>
+              </el-table-column>
+              <el-table-column prop="remark" label="备注" min-width="180" show-overflow-tooltip />
+              <el-table-column label="操作" width="76" fixed="right">
+                <template #default="{ row }">
+                  <AppButton
+                    icon-only
+                    size="small"
+                    variant="ghost"
+                    title="查看人工记录"
+                    @click="openManualDetail(row)"
+                  >
+                    <el-icon><View /></el-icon>
+                  </AppButton>
+                </template>
+              </el-table-column>
+            </el-table>
+
+            <div class="v2-exchange-mobile-list">
+              <article
+                v-for="entry in manualEntries"
+                :key="entry.id"
+                class="v2-exchange-mobile-item"
+              >
+                <header>
+                  <div>
+                    <el-tag type="info" size="small" effect="plain">人工记录</el-tag>
+                    <strong>{{ formatRate(entry.midRateToRmb) }}</strong>
+                  </div>
+                  <time>{{ formatDate(entry.recordedAt) }}</time>
+                </header>
+                <dl>
+                  <div>
+                    <dt>Binance 买入 / 卖出</dt>
+                    <dd>
+                      {{ formatRate(entry.binanceMerchantBuyRateToRmb) }} /
+                      {{ formatRate(entry.binanceMerchantSellRateToRmb) }}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>OKX 买入 / 卖出</dt>
+                    <dd>
+                      {{ formatRate(entry.okxMerchantBuyRateToRmb) }} /
+                      {{ formatRate(entry.okxMerchantSellRateToRmb) }}
+                    </dd>
+                  </div>
+                  <div v-if="entry.remark">
+                    <dt>备注</dt>
+                    <dd>{{ entry.remark }}</dd>
+                  </div>
+                </dl>
+                <footer>
+                  <span>{{ operatorName(entry) }}</span>
+                  <AppButton
+                    icon-only
+                    size="small"
+                    variant="ghost"
+                    title="查看人工记录"
+                    @click="openManualDetail(entry)"
+                  >
+                    <el-icon><View /></el-icon>
+                  </AppButton>
+                </footer>
+              </article>
+              <div v-if="!manualEntries.length" class="v2-records-empty">
                 <strong>暂无人工汇率记录</strong>
                 <span>人工记录不会覆盖联网汇率</span>
               </div>
-            </template>
-            <el-table-column label="记录时间" width="170" fixed="left">
-              <template #default="{ row }">{{ formatDate(row.recordedAt) }}</template>
-            </el-table-column>
-            <el-table-column label="Binance 买入 / 卖出" min-width="178">
-              <template #default="{ row }">
-                {{ formatRate(row.binanceMerchantBuyRateToRmb) }} /
-                {{ formatRate(row.binanceMerchantSellRateToRmb) }}
-              </template>
-            </el-table-column>
-            <el-table-column label="OKX 买入 / 卖出" min-width="168">
-              <template #default="{ row }">
-                {{ formatRate(row.okxMerchantBuyRateToRmb) }} /
-                {{ formatRate(row.okxMerchantSellRateToRmb) }}
-              </template>
-            </el-table-column>
-            <el-table-column label="中间价" width="118">
-              <template #default="{ row }">
-                <strong class="v2-exchange-table-rate">{{ formatRate(row.midRateToRmb) }}</strong>
-              </template>
-            </el-table-column>
-            <el-table-column label="操作人" width="120">
-              <template #default="{ row }">{{ operatorName(row) }}</template>
-            </el-table-column>
-            <el-table-column prop="remark" label="备注" min-width="180" show-overflow-tooltip />
-            <el-table-column label="操作" width="76" fixed="right">
-              <template #default="{ row }">
-                <AppButton
-                  icon-only
-                  size="small"
-                  variant="ghost"
-                  title="查看人工记录"
-                  @click="openManualDetail(row)"
-                >
-                  <el-icon><View /></el-icon>
-                </AppButton>
-              </template>
-            </el-table-column>
-          </el-table>
-
-          <div class="v2-exchange-mobile-list">
-            <article v-for="entry in manualEntries" :key="entry.id" class="v2-exchange-mobile-item">
-              <header>
-                <div>
-                  <el-tag type="info" size="small" effect="plain">人工记录</el-tag>
-                  <strong>{{ formatRate(entry.midRateToRmb) }}</strong>
-                </div>
-                <time>{{ formatDate(entry.recordedAt) }}</time>
-              </header>
-              <dl>
-                <div>
-                  <dt>Binance 买入 / 卖出</dt>
-                  <dd>
-                    {{ formatRate(entry.binanceMerchantBuyRateToRmb) }} /
-                    {{ formatRate(entry.binanceMerchantSellRateToRmb) }}
-                  </dd>
-                </div>
-                <div>
-                  <dt>OKX 买入 / 卖出</dt>
-                  <dd>
-                    {{ formatRate(entry.okxMerchantBuyRateToRmb) }} /
-                    {{ formatRate(entry.okxMerchantSellRateToRmb) }}
-                  </dd>
-                </div>
-                <div v-if="entry.remark">
-                  <dt>备注</dt>
-                  <dd>{{ entry.remark }}</dd>
-                </div>
-              </dl>
-              <footer>
-                <span>{{ operatorName(entry) }}</span>
-                <AppButton
-                  icon-only
-                  size="small"
-                  variant="ghost"
-                  title="查看人工记录"
-                  @click="openManualDetail(entry)"
-                >
-                  <el-icon><View /></el-icon>
-                </AppButton>
-              </footer>
-            </article>
-            <div v-if="!manualEntries.length" class="v2-records-empty">
-              <strong>暂无人工汇率记录</strong>
-              <span>人工记录不会覆盖联网汇率</span>
             </div>
-          </div>
 
-          <footer class="v2-records-pagination">
-            <span>共 {{ manualTotal }} 条</span>
-            <el-pagination
-              v-model:current-page="manualQuery.page"
-              v-model:page-size="manualQuery.pageSize"
-              background
-              :page-sizes="[10, 20, 50, 100]"
-              layout="sizes, prev, pager, next"
-              :total="manualTotal"
-              @current-change="loadManualEntries"
-              @size-change="resetManualPage"
-            />
-          </footer>
-        </section>
+            <footer class="v2-records-pagination">
+              <span>共 {{ manualTotal }} 条</span>
+              <el-pagination
+                v-model:current-page="manualQuery.page"
+                v-model:page-size="manualQuery.pageSize"
+                background
+                :page-sizes="[10, 20, 50, 100]"
+                layout="sizes, prev, pager, next"
+                :total="manualTotal"
+                @current-change="loadManualEntries"
+                @size-change="resetManualPage"
+              />
+            </footer>
+          </section>
+        </V2AsyncRegion>
       </el-tab-pane>
     </el-tabs>
 
@@ -505,100 +505,106 @@
     </el-drawer>
 
     <el-drawer v-model="runDetailVisible" title="自动采集批次" size="min(880px, 98vw)">
-      <V2PageState v-if="detailLoading" state="loading" title="正在加载采集证据" />
-      <V2PageState
-        v-else-if="detailError"
-        state="error"
-        title="采集详情加载失败"
-        :message="detailError"
-      />
-      <section v-else-if="runDetail" class="v2-exchange-detail">
-        <dl class="v2-exchange-detail-summary">
-          <div>
-            <dt>批次编号</dt>
-            <dd>{{ runDetail.id }}</dd>
-          </div>
-          <div>
-            <dt>状态</dt>
-            <dd>{{ runStatusLabel(runDetail.status) }}</dd>
-          </div>
-          <div>
-            <dt>目标成交额</dt>
-            <dd>¥{{ formatAmount(runDetail.targetAmountRmb) }}</dd>
-          </div>
-          <div>
-            <dt>开始时间</dt>
-            <dd>{{ formatDate(runDetail.startedAt) }}</dd>
-          </div>
-          <div>
-            <dt>综合买入</dt>
-            <dd>{{ formatRate(runDetail.snapshot?.combinedMerchantBuyAverageRateToRmb) }}</dd>
-          </div>
-          <div>
-            <dt>综合卖出</dt>
-            <dd>{{ formatRate(runDetail.snapshot?.combinedMerchantSellAverageRateToRmb) }}</dd>
-          </div>
-          <div class="v2-exchange-detail__primary">
-            <dt>中间价</dt>
-            <dd>{{ formatRate(runDetail.snapshot?.midRateToRmb) }}</dd>
-          </div>
-          <div v-if="runDetail.error" class="v2-exchange-detail__wide">
-            <dt>失败原因</dt>
-            <dd>{{ runDetail.error.message || runDetail.error.code }}</dd>
-          </div>
-        </dl>
-        <section
-          v-for="provider in runDetail.providerSnapshots"
-          :key="provider.id"
-          class="v2-exchange-provider"
-        >
-          <header>
+      <V2AsyncRegion
+        variant="section"
+        :loading="detailLoading"
+        :resolved="Boolean(runDetail)"
+        :error="detailError"
+        loading-title="正在加载采集证据"
+        refreshing-title="正在更新采集证据"
+        error-title="采集详情加载失败"
+        @retry="retryRunDetail"
+      >
+        <section v-if="runDetail" class="v2-exchange-detail">
+          <dl class="v2-exchange-detail-summary">
             <div>
-              <strong
-                >{{ providerLabel(provider.provider) }} · {{ sideLabel(provider.side) }}</strong
-              >
-              <a :href="provider.sourceUrl" target="_blank" rel="noreferrer">官方来源</a>
-            </div>
-            <span>{{ provider.counts.valid }} 条有效 / {{ provider.counts.received }} 条收到</span>
-          </header>
-          <dl>
-            <div>
-              <dt>平台平均</dt>
-              <dd>{{ formatRate(provider.averageRateToRmb) }}</dd>
+              <dt>批次编号</dt>
+              <dd>{{ runDetail.id }}</dd>
             </div>
             <div>
-              <dt>中位价</dt>
-              <dd>{{ formatRate(provider.medianRateToRmb) }}</dd>
+              <dt>状态</dt>
+              <dd>{{ runStatusLabel(runDetail.status) }}</dd>
             </div>
             <div>
-              <dt>最低 / 最高</dt>
-              <dd>
-                {{ formatRate(provider.lowestValidRateToRmb) }} /
-                {{ formatRate(provider.highestValidRateToRmb) }}
-              </dd>
+              <dt>目标成交额</dt>
+              <dd>¥{{ formatAmount(runDetail.targetAmountRmb) }}</dd>
+            </div>
+            <div>
+              <dt>开始时间</dt>
+              <dd>{{ formatDate(runDetail.startedAt) }}</dd>
+            </div>
+            <div>
+              <dt>综合买入</dt>
+              <dd>{{ formatRate(runDetail.snapshot?.combinedMerchantBuyAverageRateToRmb) }}</dd>
+            </div>
+            <div>
+              <dt>综合卖出</dt>
+              <dd>{{ formatRate(runDetail.snapshot?.combinedMerchantSellAverageRateToRmb) }}</dd>
+            </div>
+            <div class="v2-exchange-detail__primary">
+              <dt>中间价</dt>
+              <dd>{{ formatRate(runDetail.snapshot?.midRateToRmb) }}</dd>
+            </div>
+            <div v-if="runDetail.error" class="v2-exchange-detail__wide">
+              <dt>失败原因</dt>
+              <dd>{{ runDetail.error.message || runDetail.error.code }}</dd>
             </div>
           </dl>
-          <div class="v2-exchange-samples">
-            <el-table :data="provider.validSamples" size="small" row-key="sourceAdId">
-              <el-table-column prop="sourceAdId" label="公开广告编号" min-width="180" />
-              <el-table-column label="价格" width="92">
-                <template #default="{ row }">{{ formatRate(row.priceToRmb) }}</template>
-              </el-table-column>
-              <el-table-column label="成交限额" min-width="160">
-                <template #default="{ row }"
-                  >¥{{ formatAmount(row.minAmountRmb) }} - ¥{{
-                    formatAmount(row.maxAmountRmb)
-                  }}</template
+          <section
+            v-for="provider in runDetail.providerSnapshots"
+            :key="provider.id"
+            class="v2-exchange-provider"
+          >
+            <header>
+              <div>
+                <strong
+                  >{{ providerLabel(provider.provider) }} · {{ sideLabel(provider.side) }}</strong
                 >
-              </el-table-column>
-              <el-table-column prop="completedOrderCount" label="完成订单" width="96" />
-              <el-table-column label="完成率" width="88">
-                <template #default="{ row }">{{ formatPercent(row.completionRate) }}</template>
-              </el-table-column>
-            </el-table>
-          </div>
+                <a :href="provider.sourceUrl" target="_blank" rel="noreferrer">官方来源</a>
+              </div>
+              <span
+                >{{ provider.counts.valid }} 条有效 / {{ provider.counts.received }} 条收到</span
+              >
+            </header>
+            <dl>
+              <div>
+                <dt>平台平均</dt>
+                <dd>{{ formatRate(provider.averageRateToRmb) }}</dd>
+              </div>
+              <div>
+                <dt>中位价</dt>
+                <dd>{{ formatRate(provider.medianRateToRmb) }}</dd>
+              </div>
+              <div>
+                <dt>最低 / 最高</dt>
+                <dd>
+                  {{ formatRate(provider.lowestValidRateToRmb) }} /
+                  {{ formatRate(provider.highestValidRateToRmb) }}
+                </dd>
+              </div>
+            </dl>
+            <div class="v2-exchange-samples">
+              <el-table :data="provider.validSamples" size="small" row-key="sourceAdId">
+                <el-table-column prop="sourceAdId" label="公开广告编号" min-width="180" />
+                <el-table-column label="价格" width="92">
+                  <template #default="{ row }">{{ formatRate(row.priceToRmb) }}</template>
+                </el-table-column>
+                <el-table-column label="成交限额" min-width="160">
+                  <template #default="{ row }"
+                    >¥{{ formatAmount(row.minAmountRmb) }} - ¥{{
+                      formatAmount(row.maxAmountRmb)
+                    }}</template
+                  >
+                </el-table-column>
+                <el-table-column prop="completedOrderCount" label="完成订单" width="96" />
+                <el-table-column label="完成率" width="88">
+                  <template #default="{ row }">{{ formatPercent(row.completionRate) }}</template>
+                </el-table-column>
+              </el-table>
+            </div>
+          </section>
         </section>
-      </section>
+      </V2AsyncRegion>
     </el-drawer>
 
     <el-drawer v-model="manualCreateVisible" title="录入人工汇率" size="min(560px, 96vw)">
@@ -703,8 +709,8 @@ import AppButton from '@/components/ui/AppButton.vue';
 import { useAuthStore } from '@/stores/auth';
 import { hasUserPermission } from '@/utils/permissions';
 import { idBusinessV2ExchangeRatesApi } from '@/v2/api/exchangeRates';
-import { useV2ActivationRefresh } from '@/v2/composables/useV2Query';
-import V2PageState from '@/v2/components/V2PageState.vue';
+import { useV2ModuleRefresh } from '@/v2/composables/useV2Query';
+import V2AsyncRegion from '@/v2/components/V2AsyncRegion.vue';
 import type {
   V2ExchangeRateEntry,
   V2ExchangeRateOverview,
@@ -717,7 +723,6 @@ import '@/v2/styles/exchange-rates.css';
 
 const RATE_PATTERN = /^\d{1,10}(?:\.\d{1,8})?$/;
 const defaultIntervals = [5, 15, 30, 60, 180, 360, 720, 1440];
-const freeManualMode = import.meta.env.VITE_V2_FREE_MANUAL_MODE === 'true';
 const authStore = useAuthStore();
 const activeTab = ref<'automatic' | 'manual'>('automatic');
 const overview = ref<V2ExchangeRateOverview | null>(null);
@@ -729,11 +734,13 @@ const runs = ref<V2ExchangeRateRun[]>([]);
 const runTotal = ref(0);
 const runLoading = ref(false);
 const runError = ref('');
+const runResolved = ref(false);
 const runDateRange = ref<[string, string] | []>([]);
 const manualEntries = ref<V2ExchangeRateEntry[]>([]);
 const manualTotal = ref(0);
 const manualLoading = ref(false);
 const manualError = ref('');
+const manualResolved = ref(false);
 const manualDateRange = ref<[string, string] | []>([]);
 const settingsVisible = ref(false);
 const settingsSaving = ref(false);
@@ -741,18 +748,15 @@ const runDetailVisible = ref(false);
 const detailLoading = ref(false);
 const detailError = ref('');
 const runDetail = ref<V2ExchangeRateRunDetail | null>(null);
+const runDetailTarget = ref<V2ExchangeRateRun | null>(null);
 const manualCreateVisible = ref(false);
 const manualCreating = ref(false);
 const manualDetailVisible = ref(false);
 const manualDetail = ref<V2ExchangeRateEntry | null>(null);
 let pollingTimer: number | null = null;
 
-const canCollect = computed(
-  () => !freeManualMode && hasUserPermission(authStore.user, 'apple.exchange_rate.collect')
-);
-const canManage = computed(
-  () => !freeManualMode && hasUserPermission(authStore.user, 'apple.exchange_rate.manage')
-);
+const canCollect = computed(() => hasUserPermission(authStore.user, 'apple.exchange_rate.collect'));
+const canManage = computed(() => hasUserPermission(authStore.user, 'apple.exchange_rate.manage'));
 const canCreate = computed(() => hasUserPermission(authStore.user, 'apple.exchange_rate.create'));
 const runQuery = reactive({
   page: 1,
@@ -820,6 +824,7 @@ async function loadRuns() {
     });
     runs.value = result.items;
     runTotal.value = result.total;
+    runResolved.value = true;
   } catch (error) {
     runError.value = getApiErrorMessage(error);
   } finally {
@@ -841,6 +846,7 @@ async function loadManualEntries() {
     });
     manualEntries.value = result.items;
     manualTotal.value = result.total;
+    manualResolved.value = true;
   } catch (error) {
     manualError.value = getApiErrorMessage(error);
   } finally {
@@ -874,8 +880,10 @@ async function loadAll() {
     runtime.value = result.runtime;
     runs.value = result.runs.items;
     runTotal.value = result.runs.total;
+    runResolved.value = true;
     manualEntries.value = result.manualEntries.items;
     manualTotal.value = result.manualEntries.total;
+    manualResolved.value = true;
   } catch (error) {
     const message = getApiErrorMessage(error);
     headerError.value = message;
@@ -955,6 +963,7 @@ async function saveSettings() {
 }
 
 async function openRun(run: V2ExchangeRateRun) {
+  runDetailTarget.value = run;
   runDetailVisible.value = true;
   detailLoading.value = true;
   detailError.value = '';
@@ -966,6 +975,10 @@ async function openRun(run: V2ExchangeRateRun) {
   } finally {
     detailLoading.value = false;
   }
+}
+
+function retryRunDetail() {
+  if (runDetailTarget.value) void openRun(runDetailTarget.value);
 }
 
 function openManualCreate() {
@@ -1100,9 +1113,9 @@ function stopPolling() {
   pollingTimer = null;
 }
 
-useV2ActivationRefresh({
+useV2ModuleRefresh({
+  moduleKey: 'exchange-rates',
   scope: 'exchange-rates',
-  tier: 'live',
   load: loadAll
 });
 onActivated(startPolling);

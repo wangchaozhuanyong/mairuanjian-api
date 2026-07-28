@@ -58,6 +58,9 @@ function checkSourceContracts() {
   const routes = read('apps/admin/src/v2/router/routes.ts');
   const query = read('apps/admin/src/v2/composables/useV2Query.ts');
   const pageState = read('apps/admin/src/v2/components/V2PageState.vue');
+  const asyncRegion = read('apps/admin/src/v2/components/V2AsyncRegion.vue');
+  const optionsApi = read('apps/admin/src/v2/api/options.ts');
+  const optionsView = read('apps/admin/src/v2/views/V2OptionsView.vue');
 
   assert.match(html, /class="v2-boot"/, 'V2 HTML 缺少同步启动外壳');
   assert.doesNotMatch(entry, /element-plus\/dist\/index\.css/, 'V2 仍在加载 Element Plus 全量 CSS');
@@ -72,6 +75,14 @@ function checkSourceContracts() {
   assert.match(query, /reference: 5 \* 60_000/, 'reference 新鲜期不是 5 分钟');
   assert.match(query, /live: 30_000/, 'live 新鲜期不是 30 秒');
   assert.match(query, /entry\.inFlight/, '同查询请求去重缺失');
+  assert.match(query, /export function primeV2Query/, '查询缓存缺少 bootstrap 预填能力');
+  assert.match(query, /export function useV2ModuleRefresh/, 'V2 页面缺少模块级统一刷新入口');
+  assert.match(asyncRegion, /REFRESH_FEEDBACK_DELAY_MS = 120/, '统一区域反馈延迟不是 120ms');
+  assert.match(asyncRegion, /showRefreshOverlay/, '统一区域缺少保留内容的刷新反馈');
+  assert.match(optionsApi, /listsByType/, '选项 bootstrap 没有预填九类列表缓存');
+  assert.match(optionsApi, /force:\s*options\.force/, '选项列表缺少强制刷新能力');
+  assert.match(optionsView, /:key="renderedType"/, '选项表格仍在请求完成前按选择类型重建');
+  assert.match(optionsView, /V2AsyncRegion/, '选项切换没有使用统一异步区域');
   assert.doesNotMatch(pageState, /<el-skeleton/, '页面首个骨架仍依赖异步 Element 组件');
 
   const viewFiles = readdirSync(new URL('apps/admin/src/v2/views', rootDir)).filter((file) =>
@@ -176,6 +187,7 @@ async function checkBrowserRuntime() {
     await waitForPageReady(page);
 
     const orderRequests = [];
+    const optionRequests = [];
     page.on('request', (request) => {
       const url = new URL(request.url());
       if (
@@ -184,6 +196,13 @@ async function checkBrowserRuntime() {
           url.pathname.endsWith('/api/id-business-v2/orders/bootstrap'))
       ) {
         orderRequests.push(url.href);
+      }
+      if (
+        request.method() === 'GET' &&
+        (url.pathname.endsWith('/api/id-business-v2/options') ||
+          url.pathname.endsWith('/api/id-business-v2/options/bootstrap'))
+      ) {
+        optionRequests.push(url.pathname);
       }
     });
 
@@ -236,6 +255,65 @@ async function checkBrowserRuntime() {
     await navigateAndMeasure(page, '/v2/workbench/order-entry');
     assert.equal(await draftInput.inputValue(), 'draft-kept-in-memory', '订单未提交草稿切页后丢失');
 
+    await navigateAndMeasure(page, '/v2/options');
+    assert.equal(
+      optionRequests.filter((path) => path.endsWith('/options/bootstrap')).length,
+      1,
+      '选项设置首次进入没有只请求一次 bootstrap'
+    );
+    const optionListRequestsBeforeSwitch = optionRequests.filter((path) =>
+      path.endsWith('/options')
+    ).length;
+    await verifyCachedOptionTypeSwitch(page, '国家', ['默认货币']);
+    await verifyCachedOptionTypeSwitch(page, '开通业务', ['上级国家', '业务金额']);
+    await verifyCachedOptionTypeSwitch(page, '结算平台', ['固定手续费', '百分比手续费']);
+    await verifyCachedOptionTypeSwitch(page, 'ID状态', []);
+    assert.equal(
+      optionRequests.filter((path) => path.endsWith('/options')).length,
+      optionListRequestsBeforeSwitch,
+      '预热后的选项类型切换仍请求普通列表接口'
+    );
+
+    const refreshResponse = page.waitForResponse((response) => {
+      const url = new URL(response.url());
+      return (
+        response.request().method() === 'GET' &&
+        url.pathname.endsWith('/api/id-business-v2/options')
+      );
+    });
+    await page.getByLabel('刷新', { exact: true }).click();
+    await refreshResponse;
+    assert.equal(
+      optionRequests.filter((path) => path.endsWith('/options')).length,
+      optionListRequestsBeforeSwitch + 1,
+      '手动刷新没有只请求当前选项类型一次'
+    );
+
+    await page.getByText('国家', { exact: true }).first().click();
+    await page.getByText('开通业务', { exact: true }).first().click();
+    await page.getByText('ID状态', { exact: true }).first().click();
+    await page.waitForFunction(
+      () =>
+        document.querySelector('.v2-options-type-strip .is-active')?.textContent?.trim() ===
+          'ID状态' &&
+        document.querySelector('.v2-options-table')?.getAttribute('aria-busy') !== 'true'
+    );
+    assert.equal(
+      await page.getByRole('columnheader', { name: '默认货币', exact: true }).count(),
+      0,
+      '快速连续切换后仍残留国家列'
+    );
+    assert.equal(
+      await page.getByRole('columnheader', { name: '业务金额', exact: true }).count(),
+      0,
+      '快速连续切换后仍残留开通业务列'
+    );
+    assert.equal(
+      optionRequests.filter((path) => path.endsWith('/options')).length,
+      optionListRequestsBeforeSwitch + 1,
+      '快速连续切换错误触发了普通列表请求'
+    );
+
     for (const path of ALL_V2_PATHS) {
       const result = await navigateAndMeasure(page, path);
       assert.ok(result.feedbackMs <= 100, `${path} 点击反馈耗时 ${result.feedbackMs}ms`);
@@ -261,6 +339,62 @@ async function checkBrowserRuntime() {
     await verifyMobile(browser, storageState);
   } finally {
     await browser.close();
+  }
+}
+
+async function verifyCachedOptionTypeSwitch(page, label, expectedColumns) {
+  const monitor = page.evaluate(async (targetLabel) => {
+    const startedAt = Date.now();
+    let feedbackMs = Number.POSITIVE_INFINITY;
+    let blankFrames = 0;
+    while (Date.now() - startedAt < 1_000) {
+      const activeLabel = document
+        .querySelector('.v2-options-type-strip .is-active')
+        ?.textContent?.trim();
+      const list = document.querySelector('.v2-options-list');
+      const hasStructure = Boolean(
+        list?.querySelector(
+          '.v2-options-table, .v2-options-mobile-list, .v2-options-empty, .v2-async-region'
+        )
+      );
+      if (activeLabel === targetLabel && feedbackMs === Number.POSITIVE_INFINITY) {
+        feedbackMs = Date.now() - startedAt;
+      }
+      if (!hasStructure) blankFrames += 1;
+      if (
+        activeLabel === targetLabel &&
+        document.querySelector('.v2-options-table')?.getAttribute('aria-busy') !== 'true'
+      ) {
+        return {
+          feedbackMs,
+          settledMs: Date.now() - startedAt,
+          blankFrames
+        };
+      }
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    return {
+      feedbackMs,
+      settledMs: Date.now() - startedAt,
+      blankFrames
+    };
+  }, label);
+  await page.getByText(label, { exact: true }).first().click();
+  const result = await monitor;
+  assert.ok(result.feedbackMs <= 100, `${label} 选项反馈耗时 ${result.feedbackMs}ms`);
+  assert.ok(result.settledMs <= 250, `${label} 缓存切换耗时 ${result.settledMs}ms`);
+  assert.equal(result.blankFrames, 0, `${label} 切换出现空白列表`);
+  assert.equal(
+    await page.locator('.v2-options-page .v2-async-region__overlay').count(),
+    0,
+    `${label} 缓存切换错误显示了延迟加载层`
+  );
+  for (const column of expectedColumns) {
+    assert.equal(
+      await page.getByRole('columnheader', { name: column, exact: true }).count(),
+      1,
+      `${label} 切换后缺少${column}列`
+    );
   }
 }
 
@@ -290,6 +424,11 @@ async function verifyMobile(browser, storageState) {
 async function navigateAndMeasure(page, path) {
   const link = page.locator(`a[href="${path}"]`).first();
   await link.waitFor({ state: 'attached', timeout: HTTP_TIMEOUT_MS });
+  if (!(await link.isVisible())) {
+    const navigationSection = link.locator('xpath=ancestor::section[1]');
+    await navigationSection.locator('.v2-navigation__parent').click();
+    await link.waitFor({ state: 'visible', timeout: HTTP_TIMEOUT_MS });
+  }
   const startedAt = Date.now();
   await link.click({ noWaitAfter: true });
 
@@ -303,12 +442,13 @@ async function navigateAndMeasure(page, path) {
         const main = document.querySelector('#v2-main');
         const inner = main?.querySelector('.v2-content__inner');
         const progress = document.querySelector('.v2-route-progress.is-active');
-        const ready = location.pathname === targetPath && Boolean(main?.querySelector('h1'));
+        const title = document.querySelector('.v2-topbar__identity h1');
+        const ready = location.pathname === targetPath && Boolean(title?.textContent?.trim());
         const hasStructure =
           Boolean(document.querySelector('.v2-boot')) ||
           Boolean(
             main?.querySelector(
-              'h1, .v2-route-skeleton, .v2-page-state, .v2-table-shell, .v2-records-list, .v2-form-shell'
+              '.v2-async-region, .v2-route-skeleton, .v2-page-state, .v2-table-shell, .v2-records-list, .v2-form-shell'
             )
           );
         const visibleRoots = inner
@@ -356,7 +496,9 @@ async function navigateAndMeasure(page, path) {
 
 async function waitForPageReady(page) {
   await page.locator('#v2-main').waitFor({ state: 'visible', timeout: HTTP_TIMEOUT_MS });
-  await page.locator('#v2-main h1').first().waitFor({ state: 'visible', timeout: HTTP_TIMEOUT_MS });
+  await page
+    .locator('.v2-topbar__identity h1')
+    .waitFor({ state: 'visible', timeout: HTTP_TIMEOUT_MS });
   await page.waitForFunction(
     () => document.querySelectorAll('#v2-main .v2-page-state--loading').length === 0,
     undefined,

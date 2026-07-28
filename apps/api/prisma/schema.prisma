@@ -2800,7 +2800,7 @@ model IdBusinessV2ExchangeRateSnapshot {
 model IdBusinessV2ExchangeRateSettings {
   id              Int       @id @default(1)
   autoEnabled     Boolean   @default(true) @map("auto_enabled")
-  intervalMinutes Int       @default(15) @map("interval_minutes")
+  intervalMinutes Int       @default(30) @map("interval_minutes")
   targetAmountRmb Decimal   @default(5000) @map("target_amount_rmb") @db.Decimal(18, 2)
   nextRunAt       DateTime? @map("next_run_at") @db.Timestamptz(6)
   updatedByUserId String?   @map("updated_by_user_id") @db.Uuid

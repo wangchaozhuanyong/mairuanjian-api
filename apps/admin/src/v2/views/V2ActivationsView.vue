@@ -1,16 +1,5 @@
 <template>
   <section class="v2-records-page">
-    <header class="v2-module-header">
-      <div>
-        <p>记录中心 / 开通记录</p>
-        <h1>开通记录</h1>
-      </div>
-      <div class="v2-records-header-status">
-        <el-tag type="success" effect="plain">订单完成证据</el-tag>
-        <span>{{ total }} 条</span>
-      </div>
-    </header>
-
     <section class="v2-records-toolbar v2-activations-toolbar" aria-label="开通记录筛选">
       <el-input
         v-model="query.keyword"
@@ -34,16 +23,18 @@
           :value="option.value"
         />
       </el-select>
-      <el-date-picker
-        v-model="dueRange"
-        type="daterange"
-        value-format="YYYY-MM-DD"
-        range-separator="至"
-        start-placeholder="到期开始"
-        end-placeholder="到期结束"
-        aria-label="筛选到期日期"
-        @change="handleFilterChange"
-      />
+      <V2FilterDisclosure>
+        <el-date-picker
+          v-model="dueRange"
+          type="daterange"
+          value-format="YYYY-MM-DD"
+          range-separator="至"
+          start-placeholder="到期开始"
+          end-placeholder="到期结束"
+          aria-label="筛选到期日期"
+          @change="handleFilterChange"
+        />
+      </V2FilterDisclosure>
       <div class="v2-records-toolbar__actions">
         <AppButton icon-only title="搜索" @click="handleSearch">
           <el-icon><Search /></el-icon>
@@ -54,208 +45,206 @@
       </div>
     </section>
 
-    <el-alert
-      v-if="listError && hasLoadedOnce"
-      type="error"
-      :title="listError"
-      show-icon
-      :closable="false"
-    />
-
-    <V2PageState
-      v-if="isInitialLoading && !items.length"
-      state="loading"
-      title="正在加载开通记录"
-    />
-    <V2PageState
-      v-else-if="listError && !items.length && !hasLoadedOnce"
-      state="error"
-      title="开通记录加载失败"
-      :message="listError"
+    <V2AsyncRegion
+      :loading="loading || isInitialLoading"
+      :resolved="hasLoadedOnce"
+      :error="listError"
+      loading-title="正在加载开通记录"
+      refreshing-title="正在更新开通记录"
+      error-title="开通记录加载失败"
+      @retry="loadActivations"
     >
-      <AppButton variant="primary" @click="loadActivations">重新加载</AppButton>
-    </V2PageState>
-
-    <section v-else class="v2-records-list">
-      <el-table
-        :aria-busy="loading"
-        class="v2-records-table"
-        :data="items"
-        row-key="id"
-        @sort-change="handleSortChange"
-      >
-        <template #empty>
-          <div class="v2-records-empty">
-            <strong>暂无开通记录</strong>
-            <span>只有完成真实扣款并确认开通的订单才会出现在这里</span>
-          </div>
-        </template>
-
-        <el-table-column prop="sortOrder" label="排序" width="76" fixed="left" sortable="custom" />
-        <el-table-column label="订单" min-width="175" fixed="left">
-          <template #default="{ row }">
-            <strong class="v2-activation-order">{{ row.order.orderNo }}</strong>
+      <section class="v2-records-list">
+        <el-table
+          :aria-busy="loading"
+          class="v2-records-table"
+          :data="items"
+          row-key="id"
+          @sort-change="handleSortChange"
+        >
+          <template #empty>
+            <div class="v2-records-empty">
+              <strong>暂无开通记录</strong>
+              <span>只有完成真实扣款并确认开通的订单才会出现在这里</span>
+            </div>
           </template>
-        </el-table-column>
-        <el-table-column label="客户" min-width="140">
-          <template #default="{ row }">{{ row.customer.name }}</template>
-        </el-table-column>
-        <el-table-column label="业务" min-width="155">
-          <template #default="{ row }">{{ row.service.name }}</template>
-        </el-table-column>
-        <el-table-column label="苹果 ID" min-width="190">
-          <template #default="{ row }">{{ row.account.appleIdMasked }}</template>
-        </el-table-column>
-        <el-table-column label="客户网站账号" min-width="175">
-          <template #default="{ row }">{{ row.maskedWebsiteAccount || '-' }}</template>
-        </el-table-column>
-        <el-table-column prop="openedAt" label="开通日期" min-width="165" sortable="custom">
-          <template #default="{ row }">{{ formatDate(row.openedAt) }}</template>
-        </el-table-column>
-        <el-table-column prop="dueAt" label="到期日期" min-width="165" sortable="custom">
-          <template #default="{ row }">{{ formatDate(row.dueAt) }}</template>
-        </el-table-column>
-        <el-table-column prop="status" label="状态" min-width="138">
-          <template #default="{ row }">
-            <el-tag :type="statusType(row.status.code)" effect="plain">
-              {{ row.status.label }}
-            </el-tag>
-          </template>
-        </el-table-column>
-        <el-table-column label="操作" width="112" fixed="right">
-          <template #default="{ row }">
-            <div class="v2-record-actions">
-              <AppButton size="small" variant="ghost" @click="openDetail(row)">
+
+          <el-table-column
+            prop="sortOrder"
+            label="排序"
+            width="76"
+            fixed="left"
+            sortable="custom"
+          />
+          <el-table-column label="订单" min-width="175" fixed="left">
+            <template #default="{ row }">
+              <strong class="v2-activation-order">{{ row.order.orderNo }}</strong>
+            </template>
+          </el-table-column>
+          <el-table-column label="客户" min-width="140">
+            <template #default="{ row }">{{ row.customer.name }}</template>
+          </el-table-column>
+          <el-table-column label="业务" min-width="155">
+            <template #default="{ row }">{{ row.service.name }}</template>
+          </el-table-column>
+          <el-table-column label="苹果 ID" min-width="190">
+            <template #default="{ row }">{{ row.account.appleIdMasked }}</template>
+          </el-table-column>
+          <el-table-column label="客户网站账号" min-width="175">
+            <template #default="{ row }">{{ row.maskedWebsiteAccount || '-' }}</template>
+          </el-table-column>
+          <el-table-column prop="openedAt" label="开通日期" min-width="165" sortable="custom">
+            <template #default="{ row }">{{ formatDate(row.openedAt) }}</template>
+          </el-table-column>
+          <el-table-column prop="dueAt" label="到期日期" min-width="165" sortable="custom">
+            <template #default="{ row }">{{ formatDate(row.dueAt) }}</template>
+          </el-table-column>
+          <el-table-column prop="status" label="状态" min-width="138">
+            <template #default="{ row }">
+              <el-tag :type="statusType(row.status.code)" effect="plain">
+                {{ row.status.label }}
+              </el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column label="操作" width="112" fixed="right">
+            <template #default="{ row }">
+              <div class="v2-record-actions">
+                <AppButton size="small" variant="ghost" @click="openDetail(row)">
+                  <el-icon><View /></el-icon>
+                  详情
+                </AppButton>
+              </div>
+            </template>
+          </el-table-column>
+        </el-table>
+
+        <div class="v2-records-mobile-list">
+          <article v-for="item in items" :key="item.id" class="v2-records-mobile-item">
+            <header>
+              <div>
+                <strong>{{ item.order.orderNo }}</strong>
+                <span>{{ item.customer.name }} / {{ item.service.name }}</span>
+              </div>
+              <el-tag :type="statusType(item.status.code)" effect="plain">
+                {{ item.status.label }}
+              </el-tag>
+            </header>
+            <dl>
+              <div>
+                <dt>苹果 ID</dt>
+                <dd>{{ item.account.appleIdMasked }}</dd>
+              </div>
+              <div>
+                <dt>客户网站账号</dt>
+                <dd>{{ item.maskedWebsiteAccount || '-' }}</dd>
+              </div>
+              <div>
+                <dt>开通日期</dt>
+                <dd>{{ formatDate(item.openedAt) }}</dd>
+              </div>
+              <div>
+                <dt>到期日期</dt>
+                <dd>{{ formatDate(item.dueAt) }}</dd>
+              </div>
+            </dl>
+            <footer>
+              <span>排序 {{ item.sortOrder }}</span>
+              <AppButton size="small" variant="ghost" @click="openDetail(item)">
                 <el-icon><View /></el-icon>
                 详情
               </AppButton>
-            </div>
-          </template>
-        </el-table-column>
-      </el-table>
+            </footer>
+          </article>
+          <div v-if="!items.length" class="v2-records-empty">
+            <strong>暂无开通记录</strong>
+            <span>当前筛选条件下没有数据</span>
+          </div>
+        </div>
 
-      <div class="v2-records-mobile-list">
-        <article v-for="item in items" :key="item.id" class="v2-records-mobile-item">
-          <header>
-            <div>
-              <strong>{{ item.order.orderNo }}</strong>
-              <span>{{ item.customer.name }} / {{ item.service.name }}</span>
-            </div>
-            <el-tag :type="statusType(item.status.code)" effect="plain">
-              {{ item.status.label }}
-            </el-tag>
-          </header>
+        <footer class="v2-records-pagination">
+          <span>共 {{ total }} 条</span>
+          <el-pagination
+            v-model:current-page="query.page"
+            v-model:page-size="query.pageSize"
+            background
+            :page-sizes="[10, 20, 50, 100]"
+            layout="sizes, prev, pager, next"
+            :total="total"
+            @current-change="loadActivations"
+            @size-change="handlePageSizeChange"
+          />
+        </footer>
+      </section>
+    </V2AsyncRegion>
+
+    <el-drawer v-model="detailVisible" title="开通记录详情" size="min(620px, 94vw)">
+      <V2AsyncRegion
+        variant="section"
+        :loading="detailLoading"
+        :resolved="Boolean(detail)"
+        :error="detailError"
+        loading-title="正在加载开通记录"
+        refreshing-title="正在更新开通记录"
+        error-title="开通记录加载失败"
+        @retry="retryDetail"
+      >
+        <div v-if="detail" class="v2-activation-detail">
           <dl>
             <div>
-              <dt>苹果 ID</dt>
-              <dd>{{ item.account.appleIdMasked }}</dd>
+              <dt>订单</dt>
+              <dd>{{ detail.order.orderNo }}</dd>
             </div>
             <div>
-              <dt>客户网站账号</dt>
-              <dd>{{ item.maskedWebsiteAccount || '-' }}</dd>
+              <dt>客户</dt>
+              <dd>{{ detail.customer.name }}</dd>
+            </div>
+            <div>
+              <dt>业务</dt>
+              <dd>{{ detail.service.name }}</dd>
+            </div>
+            <div>
+              <dt>苹果 ID</dt>
+              <dd>{{ detail.account.appleIdMasked }}</dd>
+            </div>
+            <div>
+              <dt>国家</dt>
+              <dd>{{ detail.account.country.name }}</dd>
+            </div>
+            <div>
+              <dt>网站账号</dt>
+              <dd>{{ detail.maskedWebsiteAccount || '-' }}</dd>
             </div>
             <div>
               <dt>开通日期</dt>
-              <dd>{{ formatDate(item.openedAt) }}</dd>
+              <dd>{{ formatDate(detail.openedAt) }}</dd>
             </div>
             <div>
               <dt>到期日期</dt>
-              <dd>{{ formatDate(item.dueAt) }}</dd>
+              <dd>{{ formatDate(detail.dueAt) }}</dd>
+            </div>
+            <div>
+              <dt>到期状态</dt>
+              <dd>{{ detail.status.label }}</dd>
+            </div>
+            <div>
+              <dt>订单利润</dt>
+              <dd>{{ formatNullableDecimal(detail.order.profitAmount) }}</dd>
+            </div>
+            <div>
+              <dt>排序</dt>
+              <dd>{{ detail.sortOrder }}</dd>
+            </div>
+            <div>
+              <dt>备注</dt>
+              <dd>{{ detail.remark || '-' }}</dd>
+            </div>
+            <div>
+              <dt>记录生成时间</dt>
+              <dd>{{ formatDate(detail.createdAt) }}</dd>
             </div>
           </dl>
-          <footer>
-            <span>排序 {{ item.sortOrder }}</span>
-            <AppButton size="small" variant="ghost" @click="openDetail(item)">
-              <el-icon><View /></el-icon>
-              详情
-            </AppButton>
-          </footer>
-        </article>
-        <div v-if="!items.length" class="v2-records-empty">
-          <strong>暂无开通记录</strong>
-          <span>当前筛选条件下没有数据</span>
         </div>
-      </div>
-
-      <footer class="v2-records-pagination">
-        <span>共 {{ total }} 条</span>
-        <el-pagination
-          v-model:current-page="query.page"
-          v-model:page-size="query.pageSize"
-          background
-          :page-sizes="[10, 20, 50, 100]"
-          layout="sizes, prev, pager, next"
-          :total="total"
-          @current-change="loadActivations"
-          @size-change="handlePageSizeChange"
-        />
-      </footer>
-    </section>
-
-    <el-drawer v-model="detailVisible" title="开通记录详情" size="min(620px, 94vw)">
-      <V2PageState v-if="detailLoading" state="loading" title="正在加载开通记录" />
-      <V2PageState
-        v-else-if="detailError"
-        state="error"
-        title="开通记录加载失败"
-        :message="detailError"
-      />
-      <div v-else-if="detail" class="v2-activation-detail">
-        <dl>
-          <div>
-            <dt>订单</dt>
-            <dd>{{ detail.order.orderNo }}</dd>
-          </div>
-          <div>
-            <dt>客户</dt>
-            <dd>{{ detail.customer.name }}</dd>
-          </div>
-          <div>
-            <dt>业务</dt>
-            <dd>{{ detail.service.name }}</dd>
-          </div>
-          <div>
-            <dt>苹果 ID</dt>
-            <dd>{{ detail.account.appleIdMasked }}</dd>
-          </div>
-          <div>
-            <dt>国家</dt>
-            <dd>{{ detail.account.country.name }}</dd>
-          </div>
-          <div>
-            <dt>网站账号</dt>
-            <dd>{{ detail.maskedWebsiteAccount || '-' }}</dd>
-          </div>
-          <div>
-            <dt>开通日期</dt>
-            <dd>{{ formatDate(detail.openedAt) }}</dd>
-          </div>
-          <div>
-            <dt>到期日期</dt>
-            <dd>{{ formatDate(detail.dueAt) }}</dd>
-          </div>
-          <div>
-            <dt>到期状态</dt>
-            <dd>{{ detail.status.label }}</dd>
-          </div>
-          <div>
-            <dt>订单利润</dt>
-            <dd>{{ formatNullableDecimal(detail.order.profitAmount) }}</dd>
-          </div>
-          <div>
-            <dt>排序</dt>
-            <dd>{{ detail.sortOrder }}</dd>
-          </div>
-          <div>
-            <dt>备注</dt>
-            <dd>{{ detail.remark || '-' }}</dd>
-          </div>
-          <div>
-            <dt>记录生成时间</dt>
-            <dd>{{ formatDate(detail.createdAt) }}</dd>
-          </div>
-        </dl>
-      </div>
+      </V2AsyncRegion>
     </el-drawer>
   </section>
 </template>
@@ -267,8 +256,9 @@ import type { TagProps } from 'element-plus';
 import { getApiErrorMessage } from '@/api/client';
 import AppButton from '@/components/ui/AppButton.vue';
 import { idBusinessV2ActivationsApi } from '@/v2/api/activations';
-import { useV2ActivationRefresh } from '@/v2/composables/useV2Query';
-import V2PageState from '@/v2/components/V2PageState.vue';
+import { useV2ModuleRefresh } from '@/v2/composables/useV2Query';
+import V2AsyncRegion from '@/v2/components/V2AsyncRegion.vue';
+import V2FilterDisclosure from '@/v2/components/V2FilterDisclosure.vue';
 import type {
   V2Activation,
   V2ActivationDueStatus,
@@ -296,6 +286,7 @@ const detailVisible = ref(false);
 const detailLoading = ref(false);
 const detailError = ref('');
 const detail = ref<V2Activation | null>(null);
+const detailTarget = ref<V2Activation | null>(null);
 let loadSequence = 0;
 
 const query = reactive({
@@ -363,6 +354,7 @@ function handleSortChange(sort: { prop?: string; order?: 'ascending' | 'descendi
 }
 
 async function openDetail(item: V2Activation) {
+  detailTarget.value = item;
   detailVisible.value = true;
   detailLoading.value = true;
   detailError.value = '';
@@ -374,6 +366,10 @@ async function openDetail(item: V2Activation) {
   } finally {
     detailLoading.value = false;
   }
+}
+
+function retryDetail() {
+  if (detailTarget.value) void openDetail(detailTarget.value);
 }
 
 function statusType(status: V2ActivationDueStatus): TagProps['type'] {
@@ -403,9 +399,9 @@ function formatNullableDecimal(value: string | null) {
   return trimmedFraction ? `${integer}.${trimmedFraction}` : integer;
 }
 
-const { hasLoadedOnce, isInitialLoading } = useV2ActivationRefresh({
+const { hasLoadedOnce, isInitialLoading } = useV2ModuleRefresh({
+  moduleKey: 'activation-records',
   scope: 'activations',
-  tier: 'critical',
   load: async () => {
     await loadActivations();
     if (listError.value) throw new Error(listError.value);

@@ -14,15 +14,16 @@ const sourceChecks = [
     excludes: ["from './app.module'", 'AppleAutomationTasksModule', 'BullModule']
   },
   {
-    name: 'v2-free-manual-env-disables-all-background-networking',
+    name: 'v2-runtime-keeps-apple-manual-but-enables-exchange-cron',
     file: 'apps/api/src/config/v2-env.validation.ts',
     includes: [
       "FIRST_RELEASE_MODE: 'semi_auto'",
       "APPLE_WEB_CHECK_WORKER_ENABLED: 'false'",
       "APPLE_ACTION_WORKER_DISABLED: 'true'",
       "ID_BUSINESS_V2_APPLE_WORKER_ENABLED: 'false'",
-      "ID_BUSINESS_V2_EXCHANGE_RATE_AUTO_ENABLED: 'false'",
+      "ID_BUSINESS_V2_EXCHANGE_RATE_AUTO_ENABLED: 'true'",
       "ID_BUSINESS_V2_EXCHANGE_RATE_RUN_ON_STARTUP: 'false'",
+      "ID_BUSINESS_V2_FREE_MANUAL_MODE: 'false'",
       "APPLE_BALANCE_WORKER_DISABLED: 'true'",
       "APPLE_GIFT_CARD_OCR_ENABLED: 'false'"
     ]
@@ -41,6 +42,8 @@ const sourceChecks = [
       "@Get('manual-entries')",
       "'apple.exchange_rate.create'",
       "@Post('collect')",
+      "@Post('cron')",
+      '@Public()',
       "@Get('runtime')",
       "@Patch('settings')",
       "'apple.exchange_rate.collect'",
@@ -54,14 +57,16 @@ const sourceChecks = [
       'IdBusinessV2ExchangeRatesService',
       'IdBusinessV2BinanceOtcCollector',
       'IdBusinessV2OkxOtcCollector',
-      'IdBusinessV2ExchangeRateWorker'
+      'IdBusinessV2ExchangeRateWorker',
+      'IdBusinessV2ExchangeRateCronService',
+      'IdBusinessV2ExchangeRateRetentionService'
     ],
     excludes: ['AppleAction', 'AppleWeb', 'GiftCardOcr']
   },
   {
     name: 'v2-exchange-page-separates-automatic-and-manual-history',
     file: 'apps/admin/src/v2/views/V2ExchangeRatesView.vue',
-    includes: ['立即采集', '自动采集记录', '人工记录', '采集设置', '免费手工版暂未启用自动采集'],
+    includes: ['立即采集', '自动采集记录', '人工记录', '采集设置', '数据保留'],
     excludes: ['员工手工录入']
   },
   {

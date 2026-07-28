@@ -1,7 +1,7 @@
 import { validateV2Env } from './v2-env.validation';
 
 describe('validateV2Env', () => {
-  it('disables background networking in the independent free manual V2 runtime', () => {
+  it('keeps Apple automation disabled while enabling the isolated exchange-rate scheduler', () => {
     const env = validateV2Env({
       NODE_ENV: 'development',
       FIRST_RELEASE_MODE: 'full_auto',
@@ -30,7 +30,9 @@ describe('validateV2Env', () => {
       APPLE_ACTION_WORKER_DISABLED: 'true',
       ID_BUSINESS_V2_APPLE_WORKER_ENABLED: 'false',
       ID_BUSINESS_V2_APPLE_WORKER_RUN_ON_STARTUP: 'false',
-      ID_BUSINESS_V2_EXCHANGE_RATE_AUTO_ENABLED: 'false',
+      ID_BUSINESS_V2_EXCHANGE_RATE_AUTO_ENABLED: 'true',
+      ID_BUSINESS_V2_EXCHANGE_RATE_RUN_ON_STARTUP: 'false',
+      ID_BUSINESS_V2_FREE_MANUAL_MODE: 'false',
       APPLE_BALANCE_WORKER_DISABLED: 'true',
       APPLE_GIFT_CARD_OCR_ENABLED: 'false'
     });

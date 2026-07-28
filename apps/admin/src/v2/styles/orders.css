@@ -1,7 +1,5 @@
 .v2-orders-toolbar {
-  grid-template-columns:
-    minmax(220px, 1fr) minmax(135px, 160px) minmax(150px, 190px)
-    minmax(140px, 180px) minmax(230px, 280px) auto;
+  grid-template-columns: minmax(260px, 1fr) minmax(150px, 180px) auto auto;
 }
 
 .v2-order-number {
@@ -102,12 +100,7 @@
 
 @media (max-width: 1320px) {
   .v2-orders-toolbar {
-    grid-template-columns: minmax(220px, 1fr) repeat(3, minmax(140px, 180px));
-  }
-
-  .v2-orders-toolbar .el-date-editor,
-  .v2-orders-toolbar .v2-records-toolbar__actions {
-    grid-column: span 2;
+    grid-template-columns: minmax(220px, 1fr) minmax(150px, 180px) auto auto;
   }
 }
 

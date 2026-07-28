@@ -1,17 +1,5 @@
 <template>
   <section class="v2-records-page v2-topup-records">
-    <header class="v2-module-header">
-      <div>
-        <p>记录 / 加卡记录</p>
-        <h1>加卡与余额流水</h1>
-      </div>
-      <div class="v2-records-header-status">
-        <el-tag type="success" effect="plain">真实账务数据</el-tag>
-        <el-tag type="info" effect="plain">卡号已脱敏</el-tag>
-        <span>{{ activeTotal }} 条</span>
-      </div>
-    </header>
-
     <section class="v2-topup-records-tabs" aria-label="加卡记录视图">
       <el-tabs v-model="activeTab" @tab-change="handleTabChange">
         <el-tab-pane label="加卡记录" name="giftCards" />
@@ -41,34 +29,6 @@
         @clear="handleSearch"
       />
       <el-select
-        v-model="filters.countryOptionId"
-        clearable
-        placeholder="全部国家"
-        aria-label="筛选国家"
-        @change="handleFilterChange"
-      >
-        <el-option
-          v-for="option in countryOptions"
-          :key="option.id"
-          :label="option.name"
-          :value="option.id"
-        />
-      </el-select>
-      <el-select
-        v-model="filters.supplierOptionId"
-        clearable
-        placeholder="全部供应商"
-        aria-label="筛选供应商"
-        @change="handleFilterChange"
-      >
-        <el-option
-          v-for="option in topupSupplierOptions"
-          :key="option.id"
-          :label="option.name"
-          :value="option.id"
-        />
-      </el-select>
-      <el-select
         v-if="activeTab === 'giftCards'"
         v-model="giftCardQuery.status"
         clearable
@@ -92,16 +52,46 @@
         <el-option label="被赎回扣减" value="gift_card_redeemed" />
         <el-option label="撤回扣减" value="gift_card_withdrawal" />
       </el-select>
-      <el-date-picker
-        v-model="filters.dateRange"
-        type="daterange"
-        value-format="YYYY-MM-DD"
-        start-placeholder="开始日期"
-        end-placeholder="结束日期"
-        range-separator="至"
-        aria-label="筛选变动日期"
-        @change="handleFilterChange"
-      />
+      <V2FilterDisclosure>
+        <el-select
+          v-model="filters.countryOptionId"
+          clearable
+          placeholder="全部国家"
+          aria-label="筛选国家"
+          @change="handleFilterChange"
+        >
+          <el-option
+            v-for="option in countryOptions"
+            :key="option.id"
+            :label="option.name"
+            :value="option.id"
+          />
+        </el-select>
+        <el-select
+          v-model="filters.supplierOptionId"
+          clearable
+          placeholder="全部供应商"
+          aria-label="筛选供应商"
+          @change="handleFilterChange"
+        >
+          <el-option
+            v-for="option in topupSupplierOptions"
+            :key="option.id"
+            :label="option.name"
+            :value="option.id"
+          />
+        </el-select>
+        <el-date-picker
+          v-model="filters.dateRange"
+          type="daterange"
+          value-format="YYYY-MM-DD"
+          start-placeholder="开始日期"
+          end-placeholder="结束日期"
+          range-separator="至"
+          aria-label="筛选变动日期"
+          @change="handleFilterChange"
+        />
+      </V2FilterDisclosure>
       <div class="v2-records-toolbar__actions">
         <AppButton icon-only title="应用筛选" @click="handleSearch">
           <el-icon><Search /></el-icon>
@@ -115,343 +105,338 @@
       </div>
     </section>
 
-    <el-alert
-      v-if="activeError && hasLoadedOnce"
-      type="error"
-      :title="activeError"
-      show-icon
-      :closable="false"
-    />
-
-    <V2PageState
-      v-if="isInitialLoading && !activeItems.length"
-      state="loading"
-      :title="activeTab === 'giftCards' ? '正在加载加卡记录' : '正在加载余额变动'"
-    />
-    <V2PageState
-      v-else-if="activeError && !activeItems.length && !hasLoadedOnce"
-      state="error"
-      :title="activeTab === 'giftCards' ? '加卡记录加载失败' : '余额变动加载失败'"
-      :message="activeError"
+    <V2AsyncRegion
+      :loading="activeLoading || isInitialLoading"
+      :resolved="activeResolved"
+      :error="activeError"
+      :loading-title="activeTab === 'giftCards' ? '正在加载加卡记录' : '正在加载余额变动'"
+      :refreshing-title="activeTab === 'giftCards' ? '正在更新加卡记录' : '正在更新余额变动'"
+      :error-title="activeTab === 'giftCards' ? '加卡记录加载失败' : '余额变动加载失败'"
+      @retry="loadActiveTab"
     >
-      <AppButton variant="primary" @click="loadActiveTab">重新加载</AppButton>
-    </V2PageState>
-
-    <section v-else class="v2-records-list">
-      <template v-if="activeTab === 'giftCards'">
-        <el-table
-          :aria-busy="giftCardLoading"
-          class="v2-records-table v2-topup-records-table"
-          :data="giftCards"
-          row-key="id"
-          @sort-change="handleGiftCardSortChange"
-        >
-          <template #empty>
-            <div class="v2-records-empty">
-              <strong>暂无加卡记录</strong>
-              <span>当前筛选条件下没有真实入账记录</span>
-              <AppButton variant="ghost" @click="resetFilters">重置筛选</AppButton>
-            </div>
-          </template>
-
-          <el-table-column label="序号" width="72" fixed="left">
-            <template #default="{ $index }">{{ giftCardRowNumber($index) }}</template>
-          </el-table-column>
-          <el-table-column label="礼品卡号" min-width="175" fixed="left">
-            <template #default="{ row }">
-              <strong class="v2-topup-records-code">{{ row.codeMasked }}</strong>
-            </template>
-          </el-table-column>
-          <el-table-column prop="faceValue" label="面值" min-width="95" sortable="custom">
-            <template #default="{ row }">{{ formatDecimal(row.faceValue) }}</template>
-          </el-table-column>
-          <el-table-column prop="exchangeRate" label="卡片汇率" min-width="110" sortable="custom">
-            <template #default="{ row }">¥{{ formatDecimal(row.exchangeRate, 8) }}</template>
-          </el-table-column>
-          <el-table-column label="加入 ID" min-width="190">
-            <template #default="{ row }">
-              <div class="v2-topup-records-account">
-                <strong>{{ row.account.appleIdMasked }}</strong>
-                <span>{{ row.account.country.name }}</span>
+      <section class="v2-records-list">
+        <template v-if="activeTab === 'giftCards'">
+          <el-table
+            :aria-busy="giftCardLoading"
+            class="v2-records-table v2-topup-records-table"
+            :data="giftCards"
+            row-key="id"
+            @sort-change="handleGiftCardSortChange"
+          >
+            <template #empty>
+              <div class="v2-records-empty">
+                <strong>暂无加卡记录</strong>
+                <span>当前筛选条件下没有真实入账记录</span>
+                <AppButton variant="ghost" @click="resetFilters">重置筛选</AppButton>
               </div>
             </template>
-          </el-table-column>
-          <el-table-column label="供应商" min-width="125">
-            <template #default="{ row }">{{ row.supplier?.name || '-' }}</template>
-          </el-table-column>
-          <el-table-column label="加入前余额" min-width="120">
-            <template #default="{ row }">
-              {{ formatOptionalDecimal(row.creditedLedger?.balanceBefore) }}
-            </template>
-          </el-table-column>
-          <el-table-column label="加入后余额" min-width="120">
-            <template #default="{ row }">
-              {{ formatOptionalDecimal(row.creditedLedger?.balanceAfter) }}
-            </template>
-          </el-table-column>
-          <el-table-column
-            prop="statusChangedAt"
-            label="变动时间"
-            min-width="165"
-            sortable="custom"
-          >
-            <template #default="{ row }">{{ formatDate(row.statusChangedAt) }}</template>
-          </el-table-column>
-          <el-table-column prop="status" label="状态" min-width="105" sortable="custom">
-            <template #default="{ row }">
-              <el-tag :type="giftCardStatusType(row.status)" effect="plain">
-                {{ giftCardStatusLabel(row.status) }}
-              </el-tag>
-            </template>
-          </el-table-column>
-          <el-table-column label="操作" width="260" fixed="right">
-            <template #default="{ row }">
-              <div v-if="canAdjustBalance" class="v2-record-actions">
-                <AppButton size="small" variant="ghost" @click="openMetadataDrawer(row)">
-                  <el-icon><Edit /></el-icon>
-                  修改
-                </AppButton>
-                <template v-if="row.status === 'credited'">
+
+            <el-table-column label="序号" width="72" fixed="left">
+              <template #default="{ $index }">{{ giftCardRowNumber($index) }}</template>
+            </el-table-column>
+            <el-table-column label="礼品卡号" min-width="175" fixed="left">
+              <template #default="{ row }">
+                <strong class="v2-topup-records-code">{{ row.codeMasked }}</strong>
+              </template>
+            </el-table-column>
+            <el-table-column prop="faceValue" label="面值" min-width="95" sortable="custom">
+              <template #default="{ row }">{{ formatDecimal(row.faceValue) }}</template>
+            </el-table-column>
+            <el-table-column prop="exchangeRate" label="卡片汇率" min-width="110" sortable="custom">
+              <template #default="{ row }">¥{{ formatDecimal(row.exchangeRate, 8) }}</template>
+            </el-table-column>
+            <el-table-column label="加入 ID" min-width="190">
+              <template #default="{ row }">
+                <div class="v2-topup-records-account">
+                  <strong>{{ row.account.appleIdMasked }}</strong>
+                  <span>{{ row.account.country.name }}</span>
+                </div>
+              </template>
+            </el-table-column>
+            <el-table-column label="供应商" min-width="125">
+              <template #default="{ row }">{{ row.supplier?.name || '-' }}</template>
+            </el-table-column>
+            <el-table-column label="加入前余额" min-width="120">
+              <template #default="{ row }">
+                {{ formatOptionalDecimal(row.creditedLedger?.balanceBefore) }}
+              </template>
+            </el-table-column>
+            <el-table-column label="加入后余额" min-width="120">
+              <template #default="{ row }">
+                {{ formatOptionalDecimal(row.creditedLedger?.balanceAfter) }}
+              </template>
+            </el-table-column>
+            <el-table-column
+              prop="statusChangedAt"
+              label="变动时间"
+              min-width="165"
+              sortable="custom"
+            >
+              <template #default="{ row }">{{ formatDate(row.statusChangedAt) }}</template>
+            </el-table-column>
+            <el-table-column prop="status" label="状态" min-width="105" sortable="custom">
+              <template #default="{ row }">
+                <el-tag :type="giftCardStatusType(row.status)" effect="plain">
+                  {{ giftCardStatusLabel(row.status) }}
+                </el-tag>
+              </template>
+            </el-table-column>
+            <el-table-column label="操作" width="260" fixed="right">
+              <template #default="{ row }">
+                <div v-if="canAdjustBalance" class="v2-record-actions">
+                  <AppButton size="small" variant="ghost" @click="openMetadataDrawer(row)">
+                    <el-icon><Edit /></el-icon>
+                    修改
+                  </AppButton>
+                  <template v-if="row.status === 'credited'">
+                    <AppButton
+                      size="small"
+                      variant="soft"
+                      @click="openReversalConfirmation(row, 'redeemed')"
+                    >
+                      <el-icon><CircleClose /></el-icon>
+                      被赎回
+                    </AppButton>
+                    <AppButton
+                      size="small"
+                      variant="danger"
+                      @click="openReversalConfirmation(row, 'withdrawn')"
+                    >
+                      <el-icon><Back /></el-icon>
+                      撤回
+                    </AppButton>
+                  </template>
+                </div>
+                <span v-else>-</span>
+              </template>
+            </el-table-column>
+          </el-table>
+
+          <div class="v2-records-mobile-list">
+            <article v-for="item in giftCards" :key="item.id" class="v2-records-mobile-item">
+              <header>
+                <div>
+                  <strong>{{ item.codeMasked }}</strong>
+                  <span>{{ item.account.appleIdMasked }} / {{ item.account.country.name }}</span>
+                </div>
+                <el-tag :type="giftCardStatusType(item.status)" effect="plain">
+                  {{ giftCardStatusLabel(item.status) }}
+                </el-tag>
+              </header>
+              <dl>
+                <div>
+                  <dt>面值</dt>
+                  <dd>{{ formatDecimal(item.faceValue) }}</dd>
+                </div>
+                <div>
+                  <dt>汇率</dt>
+                  <dd>¥{{ formatDecimal(item.exchangeRate, 8) }}</dd>
+                </div>
+                <div>
+                  <dt>供应商</dt>
+                  <dd>{{ item.supplier?.name || '-' }}</dd>
+                </div>
+                <div>
+                  <dt>余额变化</dt>
+                  <dd>
+                    {{ formatOptionalDecimal(item.creditedLedger?.balanceBefore) }} →
+                    {{ formatOptionalDecimal(item.creditedLedger?.balanceAfter) }}
+                  </dd>
+                </div>
+              </dl>
+              <footer>
+                <span>{{ formatDate(item.statusChangedAt) }}</span>
+                <div v-if="canAdjustBalance" class="v2-record-actions">
+                  <AppButton size="small" variant="ghost" @click="openMetadataDrawer(item)">
+                    修改
+                  </AppButton>
                   <AppButton
+                    v-if="item.status === 'credited'"
                     size="small"
                     variant="soft"
-                    @click="openReversalConfirmation(row, 'redeemed')"
+                    @click="openReversalConfirmation(item, 'redeemed')"
                   >
-                    <el-icon><CircleClose /></el-icon>
                     被赎回
                   </AppButton>
                   <AppButton
+                    v-if="item.status === 'credited'"
                     size="small"
                     variant="danger"
-                    @click="openReversalConfirmation(row, 'withdrawn')"
+                    @click="openReversalConfirmation(item, 'withdrawn')"
                   >
-                    <el-icon><Back /></el-icon>
                     撤回
                   </AppButton>
-                </template>
-              </div>
-              <span v-else>-</span>
-            </template>
-          </el-table-column>
-        </el-table>
-
-        <div class="v2-records-mobile-list">
-          <article v-for="item in giftCards" :key="item.id" class="v2-records-mobile-item">
-            <header>
-              <div>
-                <strong>{{ item.codeMasked }}</strong>
-                <span>{{ item.account.appleIdMasked }} / {{ item.account.country.name }}</span>
-              </div>
-              <el-tag :type="giftCardStatusType(item.status)" effect="plain">
-                {{ giftCardStatusLabel(item.status) }}
-              </el-tag>
-            </header>
-            <dl>
-              <div>
-                <dt>面值</dt>
-                <dd>{{ formatDecimal(item.faceValue) }}</dd>
-              </div>
-              <div>
-                <dt>汇率</dt>
-                <dd>¥{{ formatDecimal(item.exchangeRate, 8) }}</dd>
-              </div>
-              <div>
-                <dt>供应商</dt>
-                <dd>{{ item.supplier?.name || '-' }}</dd>
-              </div>
-              <div>
-                <dt>余额变化</dt>
-                <dd>
-                  {{ formatOptionalDecimal(item.creditedLedger?.balanceBefore) }} →
-                  {{ formatOptionalDecimal(item.creditedLedger?.balanceAfter) }}
-                </dd>
-              </div>
-            </dl>
-            <footer>
-              <span>{{ formatDate(item.statusChangedAt) }}</span>
-              <div v-if="canAdjustBalance" class="v2-record-actions">
-                <AppButton size="small" variant="ghost" @click="openMetadataDrawer(item)">
-                  修改
-                </AppButton>
-                <AppButton
-                  v-if="item.status === 'credited'"
-                  size="small"
-                  variant="soft"
-                  @click="openReversalConfirmation(item, 'redeemed')"
-                >
-                  被赎回
-                </AppButton>
-                <AppButton
-                  v-if="item.status === 'credited'"
-                  size="small"
-                  variant="danger"
-                  @click="openReversalConfirmation(item, 'withdrawn')"
-                >
-                  撤回
-                </AppButton>
-              </div>
-            </footer>
-          </article>
-          <div v-if="!giftCards.length" class="v2-records-empty">
-            <strong>暂无加卡记录</strong>
-            <span>当前筛选条件下没有真实入账记录</span>
+                </div>
+              </footer>
+            </article>
+            <div v-if="!giftCards.length" class="v2-records-empty">
+              <strong>暂无加卡记录</strong>
+              <span>当前筛选条件下没有真实入账记录</span>
+            </div>
           </div>
-        </div>
 
-        <footer class="v2-records-pagination">
-          <span>共 {{ giftCardTotal }} 条</span>
-          <el-pagination
-            v-model:current-page="giftCardQuery.page"
-            v-model:page-size="giftCardQuery.pageSize"
-            background
-            :page-sizes="[10, 20, 50, 100]"
-            layout="sizes, prev, pager, next"
-            :total="giftCardTotal"
-            @current-change="loadGiftCards"
-            @size-change="handleGiftCardPageSizeChange"
-          />
-        </footer>
-      </template>
+          <footer class="v2-records-pagination">
+            <span>共 {{ giftCardTotal }} 条</span>
+            <el-pagination
+              v-model:current-page="giftCardQuery.page"
+              v-model:page-size="giftCardQuery.pageSize"
+              background
+              :page-sizes="[10, 20, 50, 100]"
+              layout="sizes, prev, pager, next"
+              :total="giftCardTotal"
+              @current-change="loadGiftCards"
+              @size-change="handleGiftCardPageSizeChange"
+            />
+          </footer>
+        </template>
 
-      <template v-else>
-        <el-table
-          :aria-busy="ledgerLoading"
-          class="v2-records-table v2-topup-ledger-table"
-          :data="ledgerEntries"
-          row-key="id"
-          @sort-change="handleLedgerSortChange"
-        >
-          <template #empty>
-            <div class="v2-records-empty">
+        <template v-else>
+          <el-table
+            :aria-busy="ledgerLoading"
+            class="v2-records-table v2-topup-ledger-table"
+            :data="ledgerEntries"
+            row-key="id"
+            @sort-change="handleLedgerSortChange"
+          >
+            <template #empty>
+              <div class="v2-records-empty">
+                <strong>暂无余额变动</strong>
+                <span>当前筛选条件下没有账务流水</span>
+                <AppButton variant="ghost" @click="resetFilters">重置筛选</AppButton>
+              </div>
+            </template>
+
+            <el-table-column label="序号" width="72" fixed="left">
+              <template #default="{ $index }">{{ ledgerRowNumber($index) }}</template>
+            </el-table-column>
+            <el-table-column label="变动类型" min-width="125" fixed="left">
+              <template #default="{ row }">
+                <el-tag :type="ledgerTypeTag(row.entryType)" effect="plain">
+                  {{ ledgerTypeLabel(row.entryType) }}
+                </el-tag>
+              </template>
+            </el-table-column>
+            <el-table-column label="礼品卡" min-width="165">
+              <template #default="{ row }">{{ row.giftCard?.codeMasked || '-' }}</template>
+            </el-table-column>
+            <el-table-column label="ID 账号" min-width="185">
+              <template #default="{ row }">
+                <div class="v2-topup-records-account">
+                  <strong>{{ row.account.appleIdMasked }}</strong>
+                  <span>{{ row.account.country.name }}</span>
+                </div>
+              </template>
+            </el-table-column>
+            <el-table-column
+              prop="balanceAmount"
+              label="余额变动"
+              min-width="115"
+              sortable="custom"
+            >
+              <template #default="{ row }">
+                <strong :class="`v2-ledger-amount--${deltaType(row.balanceDelta)}`">
+                  {{ formatSignedDecimal(row.balanceDelta) }}
+                </strong>
+              </template>
+            </el-table-column>
+            <el-table-column label="余额快照" min-width="155">
+              <template #default="{ row }">
+                {{ formatDecimal(row.balanceBefore) }} → {{ formatDecimal(row.balanceAfter) }}
+              </template>
+            </el-table-column>
+            <el-table-column prop="costAmount" label="成本变动" min-width="125" sortable="custom">
+              <template #default="{ row }">
+                <strong :class="`v2-ledger-amount--${deltaType(row.costDelta)}`">
+                  {{ formatSignedCurrency(row.costDelta) }}
+                </strong>
+              </template>
+            </el-table-column>
+            <el-table-column label="成本快照" min-width="170">
+              <template #default="{ row }">
+                ¥{{ formatDecimal(row.costBefore) }} → ¥{{ formatDecimal(row.costAfter) }}
+              </template>
+            </el-table-column>
+            <el-table-column label="平均成本" min-width="135">
+              <template #default="{ row }">
+                ¥{{ formatDecimal(row.averageCostAfter, 8) }}
+              </template>
+            </el-table-column>
+            <el-table-column label="关联" min-width="105">
+              <template #default="{ row }">
+                <el-tag v-if="row.reversalOf" type="warning" effect="plain">反向流水</el-tag>
+                <el-tag v-else-if="row.reversedBy" type="info" effect="plain">已反冲</el-tag>
+                <span v-else>-</span>
+              </template>
+            </el-table-column>
+            <el-table-column label="操作人" min-width="115">
+              <template #default="{ row }">
+                {{ row.operator?.displayName || row.operator?.username || '系统' }}
+              </template>
+            </el-table-column>
+            <el-table-column prop="createdAt" label="变动时间" min-width="165" sortable="custom">
+              <template #default="{ row }">{{ formatDate(row.createdAt) }}</template>
+            </el-table-column>
+          </el-table>
+
+          <div class="v2-records-mobile-list">
+            <article v-for="item in ledgerEntries" :key="item.id" class="v2-records-mobile-item">
+              <header>
+                <div>
+                  <strong>{{ ledgerTypeLabel(item.entryType) }}</strong>
+                  <span>{{ item.account.appleIdMasked }} / {{ item.account.country.name }}</span>
+                </div>
+                <strong :class="`v2-ledger-amount--${deltaType(item.balanceDelta)}`">
+                  {{ formatSignedDecimal(item.balanceDelta) }}
+                </strong>
+              </header>
+              <dl>
+                <div>
+                  <dt>礼品卡</dt>
+                  <dd>{{ item.giftCard?.codeMasked || '-' }}</dd>
+                </div>
+                <div>
+                  <dt>余额快照</dt>
+                  <dd>
+                    {{ formatDecimal(item.balanceBefore) }} → {{ formatDecimal(item.balanceAfter) }}
+                  </dd>
+                </div>
+                <div>
+                  <dt>成本变动</dt>
+                  <dd>{{ formatSignedCurrency(item.costDelta) }}</dd>
+                </div>
+                <div>
+                  <dt>平均成本</dt>
+                  <dd>¥{{ formatDecimal(item.averageCostAfter, 8) }}</dd>
+                </div>
+              </dl>
+              <footer>
+                <span>{{ formatDate(item.createdAt) }}</span>
+                <el-tag v-if="item.reversalOf" type="warning" effect="plain">反向流水</el-tag>
+                <el-tag v-else-if="item.reversedBy" type="info" effect="plain">已反冲</el-tag>
+              </footer>
+            </article>
+            <div v-if="!ledgerEntries.length" class="v2-records-empty">
               <strong>暂无余额变动</strong>
               <span>当前筛选条件下没有账务流水</span>
-              <AppButton variant="ghost" @click="resetFilters">重置筛选</AppButton>
             </div>
-          </template>
-
-          <el-table-column label="序号" width="72" fixed="left">
-            <template #default="{ $index }">{{ ledgerRowNumber($index) }}</template>
-          </el-table-column>
-          <el-table-column label="变动类型" min-width="125" fixed="left">
-            <template #default="{ row }">
-              <el-tag :type="ledgerTypeTag(row.entryType)" effect="plain">
-                {{ ledgerTypeLabel(row.entryType) }}
-              </el-tag>
-            </template>
-          </el-table-column>
-          <el-table-column label="礼品卡" min-width="165">
-            <template #default="{ row }">{{ row.giftCard?.codeMasked || '-' }}</template>
-          </el-table-column>
-          <el-table-column label="ID 账号" min-width="185">
-            <template #default="{ row }">
-              <div class="v2-topup-records-account">
-                <strong>{{ row.account.appleIdMasked }}</strong>
-                <span>{{ row.account.country.name }}</span>
-              </div>
-            </template>
-          </el-table-column>
-          <el-table-column prop="balanceAmount" label="余额变动" min-width="115" sortable="custom">
-            <template #default="{ row }">
-              <strong :class="`v2-ledger-amount--${deltaType(row.balanceDelta)}`">
-                {{ formatSignedDecimal(row.balanceDelta) }}
-              </strong>
-            </template>
-          </el-table-column>
-          <el-table-column label="余额快照" min-width="155">
-            <template #default="{ row }">
-              {{ formatDecimal(row.balanceBefore) }} → {{ formatDecimal(row.balanceAfter) }}
-            </template>
-          </el-table-column>
-          <el-table-column prop="costAmount" label="成本变动" min-width="125" sortable="custom">
-            <template #default="{ row }">
-              <strong :class="`v2-ledger-amount--${deltaType(row.costDelta)}`">
-                {{ formatSignedCurrency(row.costDelta) }}
-              </strong>
-            </template>
-          </el-table-column>
-          <el-table-column label="成本快照" min-width="170">
-            <template #default="{ row }">
-              ¥{{ formatDecimal(row.costBefore) }} → ¥{{ formatDecimal(row.costAfter) }}
-            </template>
-          </el-table-column>
-          <el-table-column label="平均成本" min-width="135">
-            <template #default="{ row }"> ¥{{ formatDecimal(row.averageCostAfter, 8) }} </template>
-          </el-table-column>
-          <el-table-column label="关联" min-width="105">
-            <template #default="{ row }">
-              <el-tag v-if="row.reversalOf" type="warning" effect="plain">反向流水</el-tag>
-              <el-tag v-else-if="row.reversedBy" type="info" effect="plain">已反冲</el-tag>
-              <span v-else>-</span>
-            </template>
-          </el-table-column>
-          <el-table-column label="操作人" min-width="115">
-            <template #default="{ row }">
-              {{ row.operator?.displayName || row.operator?.username || '系统' }}
-            </template>
-          </el-table-column>
-          <el-table-column prop="createdAt" label="变动时间" min-width="165" sortable="custom">
-            <template #default="{ row }">{{ formatDate(row.createdAt) }}</template>
-          </el-table-column>
-        </el-table>
-
-        <div class="v2-records-mobile-list">
-          <article v-for="item in ledgerEntries" :key="item.id" class="v2-records-mobile-item">
-            <header>
-              <div>
-                <strong>{{ ledgerTypeLabel(item.entryType) }}</strong>
-                <span>{{ item.account.appleIdMasked }} / {{ item.account.country.name }}</span>
-              </div>
-              <strong :class="`v2-ledger-amount--${deltaType(item.balanceDelta)}`">
-                {{ formatSignedDecimal(item.balanceDelta) }}
-              </strong>
-            </header>
-            <dl>
-              <div>
-                <dt>礼品卡</dt>
-                <dd>{{ item.giftCard?.codeMasked || '-' }}</dd>
-              </div>
-              <div>
-                <dt>余额快照</dt>
-                <dd>
-                  {{ formatDecimal(item.balanceBefore) }} → {{ formatDecimal(item.balanceAfter) }}
-                </dd>
-              </div>
-              <div>
-                <dt>成本变动</dt>
-                <dd>{{ formatSignedCurrency(item.costDelta) }}</dd>
-              </div>
-              <div>
-                <dt>平均成本</dt>
-                <dd>¥{{ formatDecimal(item.averageCostAfter, 8) }}</dd>
-              </div>
-            </dl>
-            <footer>
-              <span>{{ formatDate(item.createdAt) }}</span>
-              <el-tag v-if="item.reversalOf" type="warning" effect="plain">反向流水</el-tag>
-              <el-tag v-else-if="item.reversedBy" type="info" effect="plain">已反冲</el-tag>
-            </footer>
-          </article>
-          <div v-if="!ledgerEntries.length" class="v2-records-empty">
-            <strong>暂无余额变动</strong>
-            <span>当前筛选条件下没有账务流水</span>
           </div>
-        </div>
 
-        <footer class="v2-records-pagination">
-          <span>共 {{ ledgerTotal }} 条</span>
-          <el-pagination
-            v-model:current-page="ledgerQuery.page"
-            v-model:page-size="ledgerQuery.pageSize"
-            background
-            :page-sizes="[10, 20, 50, 100]"
-            layout="sizes, prev, pager, next"
-            :total="ledgerTotal"
-            @current-change="loadBalanceLedger"
-            @size-change="handleLedgerPageSizeChange"
-          />
-        </footer>
-      </template>
-    </section>
+          <footer class="v2-records-pagination">
+            <span>共 {{ ledgerTotal }} 条</span>
+            <el-pagination
+              v-model:current-page="ledgerQuery.page"
+              v-model:page-size="ledgerQuery.pageSize"
+              background
+              :page-sizes="[10, 20, 50, 100]"
+              layout="sizes, prev, pager, next"
+              :total="ledgerTotal"
+              @current-change="loadBalanceLedger"
+              @size-change="handleLedgerPageSizeChange"
+            />
+          </footer>
+        </template>
+      </section>
+    </V2AsyncRegion>
 
     <V2FormDrawer
       v-model="metadataDrawerVisible"
@@ -556,10 +541,11 @@ import AppButton from '@/components/ui/AppButton.vue';
 import { useAuthStore } from '@/stores/auth';
 import { hasUserPermission } from '@/utils/permissions';
 import { idBusinessV2BalancesApi } from '@/v2/api/balances';
-import { useV2ActivationRefresh } from '@/v2/composables/useV2Query';
+import { useV2ModuleRefresh } from '@/v2/composables/useV2Query';
 import V2ConfirmDialog from '@/v2/components/V2ConfirmDialog.vue';
 import V2FormDrawer from '@/v2/components/V2FormDrawer.vue';
-import V2PageState from '@/v2/components/V2PageState.vue';
+import V2AsyncRegion from '@/v2/components/V2AsyncRegion.vue';
+import V2FilterDisclosure from '@/v2/components/V2FilterDisclosure.vue';
 import type {
   V2BalanceLedgerEntryType,
   V2BalanceLedgerRecord,
@@ -586,10 +572,12 @@ const giftCards = ref<V2GiftCardRecord[]>([]);
 const giftCardTotal = ref(0);
 const giftCardLoading = ref(false);
 const giftCardError = ref('');
+const giftCardResolved = ref(false);
 const ledgerEntries = ref<V2BalanceLedgerRecord[]>([]);
 const ledgerTotal = ref(0);
 const ledgerLoading = ref(false);
 const ledgerError = ref('');
+const ledgerResolved = ref(false);
 const metadataDrawerVisible = ref(false);
 const metadataSubmitting = ref(false);
 const selectedGiftCard = ref<V2GiftCardRecord | null>(null);
@@ -631,17 +619,14 @@ const metadataForm = reactive({
   remark: ''
 });
 
-const activeItems = computed(() =>
-  activeTab.value === 'giftCards' ? giftCards.value : ledgerEntries.value
-);
-const activeTotal = computed(() =>
-  activeTab.value === 'giftCards' ? giftCardTotal.value : ledgerTotal.value
-);
 const activeLoading = computed(() =>
   activeTab.value === 'giftCards' ? giftCardLoading.value : ledgerLoading.value
 );
 const activeError = computed(() =>
   activeTab.value === 'giftCards' ? giftCardError.value : ledgerError.value
+);
+const activeResolved = computed(() =>
+  activeTab.value === 'giftCards' ? giftCardResolved.value : ledgerResolved.value
 );
 const reversalDialogTitle = computed(() =>
   pendingReversal.value?.action === 'redeemed' ? '确认标记被赎回' : '确认撤回礼品卡'
@@ -709,9 +694,11 @@ async function loadInitialData() {
     if (result.tab === 'giftCards') {
       giftCards.value = result.list.items;
       giftCardTotal.value = result.list.total;
+      giftCardResolved.value = true;
     } else {
       ledgerEntries.value = result.list.items;
       ledgerTotal.value = result.list.total;
+      ledgerResolved.value = true;
     }
   } catch (error) {
     if (selectedTab === 'giftCards') {
@@ -753,6 +740,7 @@ async function loadGiftCards() {
     if (requestSequence !== giftCardLoadSequence) return;
     giftCards.value = result.items;
     giftCardTotal.value = result.total;
+    giftCardResolved.value = true;
   } catch (error) {
     if (requestSequence !== giftCardLoadSequence) return;
     giftCardError.value = getApiErrorMessage(error);
@@ -782,6 +770,7 @@ async function loadBalanceLedger() {
     if (requestSequence !== ledgerLoadSequence) return;
     ledgerEntries.value = result.items;
     ledgerTotal.value = result.total;
+    ledgerResolved.value = true;
   } catch (error) {
     if (requestSequence !== ledgerLoadSequence) return;
     ledgerError.value = getApiErrorMessage(error);
@@ -1065,9 +1054,9 @@ function readQueryString(value: unknown, maximumLength: number) {
   return typeof normalized === 'string' ? normalized.trim().slice(0, maximumLength) : '';
 }
 
-const { hasLoadedOnce, isInitialLoading } = useV2ActivationRefresh({
+const { isInitialLoading } = useV2ModuleRefresh({
+  moduleKey: 'topup-records',
   scope: 'balance-records',
-  tier: 'critical',
   load: loadInitialData
 });
 </script>

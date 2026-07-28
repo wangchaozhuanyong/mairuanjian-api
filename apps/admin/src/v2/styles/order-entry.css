@@ -16,8 +16,9 @@
   min-width: 0;
   grid-template-columns: minmax(0, 1.55fr) minmax(300px, 0.7fr);
   border: 1px solid var(--v2-border);
-  border-radius: 6px;
+  border-radius: var(--v3-radius);
   background: var(--v2-surface);
+  box-shadow: var(--v3-shadow-sm);
 }
 
 .v2-order-entry-form,
@@ -27,6 +28,11 @@
 }
 
 .v2-order-entry-candidates {
+  position: sticky;
+  top: 0;
+  align-self: start;
+  max-height: calc(100dvh - 108px);
+  overflow: auto;
   border-left: 1px solid var(--v2-border);
   background: var(--v2-surface-muted);
 }
@@ -68,6 +74,38 @@
   gap: 2px 14px;
 }
 
+.v2-order-entry-group-title {
+  display: flex;
+  min-width: 0;
+  grid-column: 1 / -1;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 8px 0 4px;
+  padding: 10px 0 8px;
+  border-top: 1px solid var(--v2-border-soft);
+}
+
+.v2-order-entry-group-title:first-child {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: 0;
+}
+
+.v2-order-entry-group-title strong {
+  color: var(--v2-text);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.v2-order-entry-group-title span {
+  overflow: hidden;
+  color: var(--v2-text-soft);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .v2-order-entry-grid .el-select,
 .v2-order-entry-grid .el-date-editor,
 .v2-order-entry-grid .el-input-number {
@@ -94,6 +132,9 @@
 }
 
 .v2-order-entry-actions {
+  position: sticky;
+  z-index: 5;
+  bottom: -20px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -230,14 +271,14 @@
   align-items: center;
   gap: 12px;
   padding: 14px 16px;
-  border: 1px solid #b8ddc7;
+  border: 1px solid var(--v3-green-border-soft);
   border-radius: 6px;
-  background: #f3fbf6;
+  background: var(--v3-green-soft);
 }
 
 .v2-order-entry-result--pending {
-  border-color: #e5bf7d;
-  background: #fff9ed;
+  border-color: var(--v3-orange-border-soft);
+  background: var(--v3-orange-soft);
 }
 
 .v2-order-entry-result > div {
@@ -263,6 +304,8 @@
   }
 
   .v2-order-entry-candidates {
+    position: static;
+    max-height: none;
     border-top: 1px solid var(--v2-border);
     border-left: 0;
   }
@@ -291,6 +334,12 @@
   .v2-order-entry-grid,
   .v2-order-entry-result {
     grid-template-columns: 1fr;
+  }
+
+  .v2-order-entry-group-title {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 4px;
   }
 
   .v2-order-entry-actions {

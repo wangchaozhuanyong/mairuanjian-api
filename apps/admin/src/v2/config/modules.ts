@@ -1,3 +1,5 @@
+import type { V2QueryTier } from '@/v2/composables/useV2Query';
+
 export type V2ModuleKey =
   | 'renewal-workbench'
   | 'order-entry'
@@ -36,6 +38,7 @@ export interface V2ModuleDefinition {
   sourceSheet: string;
   permission?: string;
   kind: V2ModuleKind;
+  loadingTier: V2QueryTier;
   filters: readonly V2FilterDefinition[];
   columns: readonly V2TableColumnDefinition[];
 }
@@ -55,6 +58,7 @@ export const v2ModuleDefinitions = [
     sourceSheet: '工作台-续费操作',
     permission: 'apple.renewal_task.view',
     kind: 'list',
+    loadingTier: 'critical',
     filters: [
       {
         key: 'keyword',
@@ -91,6 +95,7 @@ export const v2ModuleDefinitions = [
     sourceSheet: '工作台-订单录入',
     permission: 'apple.order.create',
     kind: 'form',
+    loadingTier: 'reference',
     filters: [],
     columns: []
   },
@@ -102,6 +107,7 @@ export const v2ModuleDefinitions = [
     sourceSheet: '工作台-加卡',
     permission: 'apple.balance.view',
     kind: 'list',
+    loadingTier: 'critical',
     filters: [
       {
         key: 'country',
@@ -142,6 +148,7 @@ export const v2ModuleDefinitions = [
     sourceSheet: 'ID录入',
     permission: 'apple.account.view',
     kind: 'list',
+    loadingTier: 'critical',
     filters: [
       { key: 'keyword', label: '搜索', kind: 'search', placeholder: 'ID账号、手机号、供应商' },
       {
@@ -181,6 +188,7 @@ export const v2ModuleDefinitions = [
     sourceSheet: '订单管理',
     permission: 'apple.order.view',
     kind: 'list',
+    loadingTier: 'critical',
     filters: [
       {
         key: 'keyword',
@@ -227,6 +235,7 @@ export const v2ModuleDefinitions = [
     sourceSheet: '客户记录',
     permission: 'customer.view',
     kind: 'list',
+    loadingTier: 'operational',
     filters: [
       { key: 'keyword', label: '搜索', kind: 'search', placeholder: '客户名称、手机、微信' },
       {
@@ -262,6 +271,7 @@ export const v2ModuleDefinitions = [
     sourceSheet: '加卡记录',
     permission: 'apple.balance.view',
     kind: 'list',
+    loadingTier: 'critical',
     filters: [
       {
         key: 'keyword',
@@ -299,6 +309,7 @@ export const v2ModuleDefinitions = [
     sourceSheet: '开通记录',
     permission: 'apple.activation.view',
     kind: 'list',
+    loadingTier: 'critical',
     filters: [
       { key: 'keyword', label: '搜索', kind: 'search', placeholder: '订单、客户、ID账号' },
       {
@@ -330,6 +341,7 @@ export const v2ModuleDefinitions = [
     sourceSheet: '汇率采集',
     permission: 'apple.exchange_rate.view',
     kind: 'list',
+    loadingTier: 'live',
     filters: [
       {
         key: 'keyword',
@@ -361,6 +373,7 @@ export const v2ModuleDefinitions = [
     sourceSheet: '选项设置',
     permission: 'data.dictionary.manage',
     kind: 'list',
+    loadingTier: 'reference',
     filters: [
       { key: 'keyword', label: '搜索', kind: 'search', placeholder: '选项名称' },
       {

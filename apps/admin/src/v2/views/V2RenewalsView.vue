@@ -1,18 +1,5 @@
 <template>
   <section class="v2-records-page">
-    <V2WorkbenchTabs />
-
-    <header class="v2-module-header">
-      <div>
-        <p>工作台 / 续费操作</p>
-        <h1>续费操作</h1>
-      </div>
-      <div class="v2-records-header-status">
-        <el-tag type="success" effect="plain">手工录单</el-tag>
-        <span>{{ total }} 条</span>
-      </div>
-    </header>
-
     <section class="v2-records-toolbar v2-renewals-toolbar" aria-label="续费记录筛选">
       <el-input
         v-model="query.keyword"
@@ -22,51 +9,6 @@
         @keyup.enter="handleSearch"
         @clear="handleSearch"
       />
-      <el-select
-        v-model="query.customerId"
-        clearable
-        filterable
-        placeholder="全部客户"
-        aria-label="筛选客户"
-        @change="handleFilterChange"
-      >
-        <el-option
-          v-for="option in filterOptions.customers"
-          :key="option.id"
-          :label="option.name"
-          :value="option.id"
-        />
-      </el-select>
-      <el-select
-        v-model="query.serviceOptionId"
-        clearable
-        filterable
-        placeholder="全部业务"
-        aria-label="筛选业务"
-        @change="handleFilterChange"
-      >
-        <el-option
-          v-for="option in filterOptions.services"
-          :key="option.id"
-          :label="serviceLabel(option)"
-          :value="option.id"
-        />
-      </el-select>
-      <el-select
-        v-model="query.accountId"
-        clearable
-        filterable
-        placeholder="全部 ID"
-        aria-label="筛选苹果 ID"
-        @change="handleFilterChange"
-      >
-        <el-option
-          v-for="option in filterOptions.accounts"
-          :key="option.id"
-          :label="option.appleIdMasked"
-          :value="option.id"
-        />
-      </el-select>
       <el-select
         v-model="query.dueStatus"
         clearable
@@ -81,16 +23,63 @@
           :value="option.value"
         />
       </el-select>
-      <el-date-picker
-        v-model="dueRange"
-        type="daterange"
-        value-format="YYYY-MM-DD"
-        range-separator="至"
-        start-placeholder="到期开始"
-        end-placeholder="到期结束"
-        aria-label="筛选到期日期"
-        @change="handleFilterChange"
-      />
+      <V2FilterDisclosure>
+        <el-select
+          v-model="query.customerId"
+          clearable
+          filterable
+          placeholder="全部客户"
+          aria-label="筛选客户"
+          @change="handleFilterChange"
+        >
+          <el-option
+            v-for="option in filterOptions.customers"
+            :key="option.id"
+            :label="option.name"
+            :value="option.id"
+          />
+        </el-select>
+        <el-select
+          v-model="query.serviceOptionId"
+          clearable
+          filterable
+          placeholder="全部业务"
+          aria-label="筛选业务"
+          @change="handleFilterChange"
+        >
+          <el-option
+            v-for="option in filterOptions.services"
+            :key="option.id"
+            :label="serviceLabel(option)"
+            :value="option.id"
+          />
+        </el-select>
+        <el-select
+          v-model="query.accountId"
+          clearable
+          filterable
+          placeholder="全部 ID"
+          aria-label="筛选苹果 ID"
+          @change="handleFilterChange"
+        >
+          <el-option
+            v-for="option in filterOptions.accounts"
+            :key="option.id"
+            :label="option.appleIdMasked"
+            :value="option.id"
+          />
+        </el-select>
+        <el-date-picker
+          v-model="dueRange"
+          type="daterange"
+          value-format="YYYY-MM-DD"
+          range-separator="至"
+          start-placeholder="到期开始"
+          end-placeholder="到期结束"
+          aria-label="筛选到期日期"
+          @change="handleFilterChange"
+        />
+      </V2FilterDisclosure>
       <div class="v2-records-toolbar__actions">
         <AppButton variant="ghost" :loading="loading" title="刷新续费记录" @click="loadWorkbench">
           <el-icon><Refresh /></el-icon>
@@ -103,170 +92,164 @@
       </div>
     </section>
 
-    <el-alert
-      v-if="listError && hasLoadedOnce"
-      type="error"
-      :title="listError"
-      show-icon
-      :closable="false"
-    />
-
-    <V2PageState
-      v-if="isInitialLoading && !items.length"
-      state="loading"
-      title="正在加载续费记录"
-    />
-    <V2PageState
-      v-else-if="listError && !items.length && !hasLoadedOnce"
-      state="error"
-      title="续费记录加载失败"
-      :message="listError"
+    <V2AsyncRegion
+      :loading="loading || isInitialLoading"
+      :resolved="hasLoadedOnce"
+      :error="listError"
+      loading-title="正在加载续费记录"
+      refreshing-title="正在更新续费记录"
+      error-title="续费记录加载失败"
+      @retry="loadWorkbench"
     >
-      <AppButton variant="primary" @click="loadWorkbench">重新加载</AppButton>
-    </V2PageState>
+      <section class="v2-records-list">
+        <el-table
+          :aria-busy="loading"
+          class="v2-records-table"
+          :data="items"
+          row-key="id"
+          @sort-change="handleSortChange"
+        >
+          <template #empty>
+            <div class="v2-records-empty">
+              <strong>暂无续费待办</strong>
+              <span>当前没有 7 天内到期或已经到期的开通记录</span>
+            </div>
+          </template>
 
-    <section v-else class="v2-records-list">
-      <el-table
-        :aria-busy="loading"
-        class="v2-records-table"
-        :data="items"
-        row-key="id"
-        @sort-change="handleSortChange"
-      >
-        <template #empty>
-          <div class="v2-records-empty">
+          <el-table-column
+            prop="sortOrder"
+            label="排序"
+            width="68"
+            fixed="left"
+            sortable="custom"
+          />
+          <el-table-column prop="customer" label="客户" min-width="120" sortable="custom">
+            <template #default="{ row }">{{ row.customer.name }}</template>
+          </el-table-column>
+          <el-table-column prop="account" label="ID账号" min-width="165" sortable="custom">
+            <template #default="{ row }">
+              <div class="v2-renewal-account">
+                <strong>{{ row.account.appleIdMasked }}</strong>
+                <span>{{ row.account.country.name }}</span>
+              </div>
+            </template>
+          </el-table-column>
+          <el-table-column label="客户网站账号" min-width="150">
+            <template #default="{ row }">{{ row.maskedWebsiteAccount || '-' }}</template>
+          </el-table-column>
+          <el-table-column prop="currentBalance" label="ID余额" min-width="92" sortable="custom">
+            <template #default="{ row }">
+              <strong class="v2-renewal-balance">{{
+                formatDecimal(row.account.currentBalance)
+              }}</strong>
+            </template>
+          </el-table-column>
+          <el-table-column prop="service" label="当前业务" min-width="125" sortable="custom">
+            <template #default="{ row }">{{ row.service.name }}</template>
+          </el-table-column>
+          <el-table-column prop="dueAt" label="到期时间" min-width="150" sortable="custom">
+            <template #default="{ row }">{{ formatDate(row.dueAt) }}</template>
+          </el-table-column>
+          <el-table-column label="状态" width="116" fixed="right">
+            <template #default="{ row }">
+              <el-tag :type="statusType(row.status.code)" effect="plain">
+                {{ row.status.label }}
+              </el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column label="操作" width="126" fixed="right">
+            <template #default="{ row }">
+              <el-tooltip
+                :disabled="!row.pendingLegacyOperation"
+                content="该 ID 还有旧任务待处理，需先关闭旧任务"
+              >
+                <span>
+                  <AppButton
+                    v-if="canRenew"
+                    size="small"
+                    variant="primary"
+                    :disabled="Boolean(row.pendingLegacyOperation)"
+                    title="录入续费订单"
+                    @click="openRenewalDrawer(row)"
+                  >
+                    <el-icon><CirclePlus /></el-icon>
+                    续费
+                  </AppButton>
+                  <span v-else>-</span>
+                </span>
+              </el-tooltip>
+            </template>
+          </el-table-column>
+        </el-table>
+
+        <div class="v2-records-mobile-list">
+          <article v-for="item in items" :key="item.id" class="v2-records-mobile-item">
+            <header>
+              <div>
+                <strong>{{ item.customer.name }}</strong>
+                <span>{{ item.service.name }}</span>
+              </div>
+              <el-tag :type="statusType(item.status.code)" effect="plain">
+                {{ item.status.label }}
+              </el-tag>
+            </header>
+            <dl>
+              <div>
+                <dt>ID账号</dt>
+                <dd>{{ item.account.appleIdMasked }}</dd>
+              </div>
+              <div>
+                <dt>ID余额</dt>
+                <dd>{{ formatDecimal(item.account.currentBalance) }}</dd>
+              </div>
+              <div>
+                <dt>网站账号</dt>
+                <dd>{{ item.maskedWebsiteAccount || '-' }}</dd>
+              </div>
+              <div>
+                <dt>到期时间</dt>
+                <dd>{{ formatDate(item.dueAt) }}</dd>
+              </div>
+            </dl>
+            <footer>
+              <span>{{ item.orderNo }}</span>
+              <AppButton
+                v-if="canRenew"
+                size="small"
+                variant="primary"
+                :disabled="Boolean(item.pendingLegacyOperation)"
+                title="录入续费订单"
+                @click="openRenewalDrawer(item)"
+              >
+                <el-icon><CirclePlus /></el-icon>
+                续费
+              </AppButton>
+            </footer>
+          </article>
+          <div v-if="!items.length" class="v2-records-empty">
             <strong>暂无续费待办</strong>
-            <span>当前没有 7 天内到期或已经到期的开通记录</span>
+            <span>当前筛选条件下没有数据</span>
           </div>
-        </template>
-
-        <el-table-column prop="sortOrder" label="排序" width="68" fixed="left" sortable="custom" />
-        <el-table-column prop="customer" label="客户" min-width="120" sortable="custom">
-          <template #default="{ row }">{{ row.customer.name }}</template>
-        </el-table-column>
-        <el-table-column prop="account" label="ID账号" min-width="165" sortable="custom">
-          <template #default="{ row }">
-            <div class="v2-renewal-account">
-              <strong>{{ row.account.appleIdMasked }}</strong>
-              <span>{{ row.account.country.name }}</span>
-            </div>
-          </template>
-        </el-table-column>
-        <el-table-column label="客户网站账号" min-width="150">
-          <template #default="{ row }">{{ row.maskedWebsiteAccount || '-' }}</template>
-        </el-table-column>
-        <el-table-column prop="currentBalance" label="ID余额" min-width="92" sortable="custom">
-          <template #default="{ row }">
-            <strong class="v2-renewal-balance">{{
-              formatDecimal(row.account.currentBalance)
-            }}</strong>
-          </template>
-        </el-table-column>
-        <el-table-column prop="service" label="当前业务" min-width="125" sortable="custom">
-          <template #default="{ row }">{{ row.service.name }}</template>
-        </el-table-column>
-        <el-table-column prop="dueAt" label="到期时间" min-width="150" sortable="custom">
-          <template #default="{ row }">{{ formatDate(row.dueAt) }}</template>
-        </el-table-column>
-        <el-table-column label="状态" width="116" fixed="right">
-          <template #default="{ row }">
-            <el-tag :type="statusType(row.status.code)" effect="plain">
-              {{ row.status.label }}
-            </el-tag>
-          </template>
-        </el-table-column>
-        <el-table-column label="操作" width="126" fixed="right">
-          <template #default="{ row }">
-            <el-tooltip
-              :disabled="!row.pendingLegacyOperation"
-              content="该 ID 还有旧任务待处理，需先关闭旧任务"
-            >
-              <span>
-                <AppButton
-                  v-if="canRenew"
-                  size="small"
-                  variant="primary"
-                  :disabled="Boolean(row.pendingLegacyOperation)"
-                  title="录入续费订单"
-                  @click="openRenewalDrawer(row)"
-                >
-                  <el-icon><CirclePlus /></el-icon>
-                  续费
-                </AppButton>
-                <span v-else>-</span>
-              </span>
-            </el-tooltip>
-          </template>
-        </el-table-column>
-      </el-table>
-
-      <div class="v2-records-mobile-list">
-        <article v-for="item in items" :key="item.id" class="v2-records-mobile-item">
-          <header>
-            <div>
-              <strong>{{ item.customer.name }}</strong>
-              <span>{{ item.service.name }}</span>
-            </div>
-            <el-tag :type="statusType(item.status.code)" effect="plain">
-              {{ item.status.label }}
-            </el-tag>
-          </header>
-          <dl>
-            <div>
-              <dt>ID账号</dt>
-              <dd>{{ item.account.appleIdMasked }}</dd>
-            </div>
-            <div>
-              <dt>ID余额</dt>
-              <dd>{{ formatDecimal(item.account.currentBalance) }}</dd>
-            </div>
-            <div>
-              <dt>网站账号</dt>
-              <dd>{{ item.maskedWebsiteAccount || '-' }}</dd>
-            </div>
-            <div>
-              <dt>到期时间</dt>
-              <dd>{{ formatDate(item.dueAt) }}</dd>
-            </div>
-          </dl>
-          <footer>
-            <span>{{ item.orderNo }}</span>
-            <AppButton
-              v-if="canRenew"
-              size="small"
-              variant="primary"
-              :disabled="Boolean(item.pendingLegacyOperation)"
-              title="录入续费订单"
-              @click="openRenewalDrawer(item)"
-            >
-              <el-icon><CirclePlus /></el-icon>
-              续费
-            </AppButton>
-          </footer>
-        </article>
-        <div v-if="!items.length" class="v2-records-empty">
-          <strong>暂无续费待办</strong>
-          <span>当前筛选条件下没有数据</span>
         </div>
-      </div>
 
-      <footer class="v2-records-pagination">
-        <span>
-          共 {{ total }} 条
-          <template v-if="evaluatedAt"> · 状态计算于 {{ formatTime(evaluatedAt) }}</template>
-        </span>
-        <el-pagination
-          v-model:current-page="query.page"
-          v-model:page-size="query.pageSize"
-          background
-          :page-sizes="[10, 20, 50, 100]"
-          layout="sizes, prev, pager, next"
-          :total="total"
-          @current-change="loadWorkbench"
-          @size-change="handlePageSizeChange"
-        />
-      </footer>
-    </section>
+        <footer class="v2-records-pagination">
+          <span>
+            共 {{ total }} 条
+            <template v-if="evaluatedAt"> · 状态计算于 {{ formatTime(evaluatedAt) }}</template>
+          </span>
+          <el-pagination
+            v-model:current-page="query.page"
+            v-model:page-size="query.pageSize"
+            background
+            :page-sizes="[10, 20, 50, 100]"
+            layout="sizes, prev, pager, next"
+            :total="total"
+            @current-change="loadWorkbench"
+            @size-change="handlePageSizeChange"
+          />
+        </footer>
+      </section>
+    </V2AsyncRegion>
 
     <V2FormDrawer
       v-model="drawerVisible"
@@ -464,11 +447,11 @@ import AppButton from '@/components/ui/AppButton.vue';
 import { useAuthStore } from '@/stores/auth';
 import { hasUserPermission } from '@/utils/permissions';
 import { idBusinessV2RenewalsApi } from '@/v2/api/renewals';
-import { useV2ActivationRefresh } from '@/v2/composables/useV2Query';
+import { useV2ModuleRefresh } from '@/v2/composables/useV2Query';
 import V2ConfirmDialog from '@/v2/components/V2ConfirmDialog.vue';
 import V2FormDrawer from '@/v2/components/V2FormDrawer.vue';
-import V2PageState from '@/v2/components/V2PageState.vue';
-import V2WorkbenchTabs from '@/v2/components/V2WorkbenchTabs.vue';
+import V2AsyncRegion from '@/v2/components/V2AsyncRegion.vue';
+import V2FilterDisclosure from '@/v2/components/V2FilterDisclosure.vue';
 import type {
   V2ManualRenewalOptions,
   V2RenewalDueStatus,
@@ -638,9 +621,9 @@ async function loadInitialData() {
   if (listError.value) throw new Error(listError.value);
 }
 
-const { hasLoadedOnce, isInitialLoading } = useV2ActivationRefresh({
+const { hasLoadedOnce, isInitialLoading } = useV2ModuleRefresh({
+  moduleKey: 'renewal-workbench',
   scope: 'renewals',
-  tier: 'critical',
   load: loadInitialData
 });
 

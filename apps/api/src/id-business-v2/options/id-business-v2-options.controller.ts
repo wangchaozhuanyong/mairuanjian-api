@@ -44,7 +44,7 @@ export class IdBusinessV2OptionsController {
     @Query('sortBy') sortBy?: string,
     @Query('sortOrder') sortOrder?: string
   ) {
-    const [types, list] = await Promise.all([
+    const [types, list, listsByType] = await Promise.all([
       this.optionsService.listTypes(),
       this.optionsService.list({
         page,
@@ -55,11 +55,13 @@ export class IdBusinessV2OptionsController {
         parentId,
         sortBy,
         sortOrder
-      })
+      }),
+      this.optionsService.listDefaultPages()
     ]);
     return {
       types,
       list,
+      listsByType,
       generatedAt: new Date().toISOString()
     };
   }

@@ -5,7 +5,44 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <title>ID 业务管理</title>
+    <script>
+      (() => {
+        try {
+          const storedTheme = localStorage.getItem('id-business-v2-theme');
+          const theme = storedTheme === 'light' || storedTheme === 'dark' ? storedTheme : 'dark';
+          document.documentElement.dataset.v2Theme = theme;
+          document.documentElement.style.colorScheme = theme;
+        } catch {
+          document.documentElement.dataset.v2Theme = 'dark';
+          document.documentElement.style.colorScheme = 'dark';
+        }
+      })();
+    </script>
     <style>
+      :root {
+        --boot-bg: #f4f6f8;
+        --boot-surface: #ffffff;
+        --boot-surface-muted: #f8fafb;
+        --boot-text: #202a38;
+        --boot-text-soft: #697588;
+        --boot-border: #dfe4ea;
+        --boot-sidebar: #151c27;
+        --boot-sidebar-muted: #8796aa;
+        --boot-skeleton-start: #edf0f4;
+        --boot-skeleton-mid: #f7f8fa;
+      }
+      html[data-v2-theme='dark'] {
+        --boot-bg: #0d1118;
+        --boot-surface: #141a23;
+        --boot-surface-muted: #171f2a;
+        --boot-text: #edf2f8;
+        --boot-text-soft: #9ba8b9;
+        --boot-border: #2a3443;
+        --boot-sidebar: #0f151e;
+        --boot-sidebar-muted: #8290a3;
+        --boot-skeleton-start: #1b2430;
+        --boot-skeleton-mid: #263241;
+      }
       * {
         box-sizing: border-box;
       }
@@ -17,8 +54,8 @@
       }
       body {
         overflow: hidden;
-        background: #f4f6f8;
-        color: #202a38;
+        background: var(--boot-bg);
+        color: var(--boot-text);
         font-family:
           -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei',
           sans-serif;
@@ -26,13 +63,13 @@
       .v2-boot {
         display: grid;
         min-height: 100dvh;
-        grid-template-columns: 224px minmax(0, 1fr);
-        background: #f4f6f8;
+        grid-template-columns: 246px minmax(0, 1fr);
+        background: var(--boot-bg);
       }
       .v2-boot__sidebar {
         min-height: 100dvh;
         padding: 14px 16px;
-        background: #18212d;
+        background: var(--boot-sidebar);
       }
       .v2-boot__brand {
         display: flex;
@@ -56,7 +93,7 @@
         font-size: 14px;
       }
       .v2-boot__brand-copy small {
-        color: #8796aa;
+        color: var(--boot-sidebar-muted);
         font-size: 11px;
       }
       .v2-boot__nav {
@@ -77,8 +114,8 @@
         grid-template-rows: 58px minmax(0, 1fr);
       }
       .v2-boot__topbar {
-        border-bottom: 1px solid #dfe4ea;
-        background: #fff;
+        border-bottom: 1px solid var(--boot-border);
+        background: var(--boot-surface);
       }
       .v2-boot__content {
         padding: 20px 22px;
@@ -86,13 +123,13 @@
       .v2-boot__panel {
         min-height: 420px;
         padding: 18px;
-        border: 1px solid #dfe4ea;
+        border: 1px solid var(--boot-border);
         border-radius: 6px;
-        background: #fff;
+        background: var(--boot-surface);
       }
       .v2-boot__status {
         margin: 0 0 18px;
-        color: #697588;
+        color: var(--boot-text-soft);
         font-size: 13px;
       }
       .v2-boot__line {
@@ -100,7 +137,12 @@
         height: 13px;
         margin: 13px 0;
         border-radius: 4px;
-        background: linear-gradient(90deg, #edf0f4 20%, #f7f8fa 45%, #edf0f4 70%);
+        background: linear-gradient(
+          90deg,
+          var(--boot-skeleton-start) 20%,
+          var(--boot-skeleton-mid) 45%,
+          var(--boot-skeleton-start) 70%
+        );
         background-size: 220% 100%;
         animation: v2-boot-shimmer 1.2s ease-in-out infinite;
       }

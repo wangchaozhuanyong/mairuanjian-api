@@ -1,37 +1,14 @@
 <template>
   <section class="v2-options-page">
-    <header class="v2-module-header">
-      <div>
-        <p>系统 / 选项设置</p>
-        <h1>选项设置</h1>
-      </div>
-      <div class="v2-options-header-status">
-        <el-tag type="success" effect="plain">真实数据</el-tag>
-        <span>{{ total }} 条</span>
-      </div>
-    </header>
-
-    <div v-if="isInitialLoading" class="v2-options-initial-state">
-      <V2PageState state="loading" title="正在加载选项类型" />
-    </div>
-
-    <V2PageState
-      v-else-if="typesError && !typeDefinitions.length"
-      state="error"
-      title="选项类型加载失败"
-      :message="typesError"
+    <V2AsyncRegion
+      :loading="typesLoading || isInitialLoading"
+      :resolved="Boolean(typeDefinitions.length)"
+      :error="typesError"
+      loading-title="正在加载选项类型"
+      refreshing-title="正在更新选项类型"
+      error-title="选项类型加载失败"
+      @retry="loadInitialData"
     >
-      <AppButton variant="primary" @click="loadInitialData">重新加载</AppButton>
-    </V2PageState>
-
-    <template v-else>
-      <el-alert
-        v-if="typesError"
-        type="error"
-        :title="`选项类型后台更新失败：${typesError}`"
-        :closable="false"
-        show-icon
-      />
       <div class="v2-options-type-strip">
         <el-radio-group v-model="selectedType" @change="handleTypeChange">
           <el-radio-button
@@ -48,6 +25,7 @@
         <el-input
           v-model="query.keyword"
           clearable
+          :disabled="loading"
           placeholder="搜索选项名称或备注"
           aria-label="搜索选项"
           @keyup.enter="handleSearch"
@@ -57,6 +35,7 @@
         <el-select
           v-model="query.status"
           clearable
+          :disabled="loading"
           placeholder="全部状态"
           aria-label="筛选状态"
           @change="handleFilterChange"
@@ -66,254 +45,249 @@
         </el-select>
 
         <div class="v2-options-toolbar__actions">
-          <AppButton icon-only title="搜索" @click="handleSearch">
+          <AppButton icon-only title="搜索" :disabled="loading" @click="handleSearch">
             <el-icon><Search /></el-icon>
           </AppButton>
-          <AppButton icon-only title="刷新" :loading="loading" @click="loadOptions">
+          <AppButton icon-only title="刷新" :loading="loading" @click="handleRefresh">
             <el-icon><Refresh /></el-icon>
           </AppButton>
-          <AppButton variant="primary" @click="openCreate">
+          <AppButton variant="primary" :disabled="loading" @click="openCreate">
             <el-icon><Plus /></el-icon>
             新增
           </AppButton>
         </div>
       </section>
 
-      <el-alert
-        v-if="listError && hasLoadedOnce"
-        class="v2-options-refresh-error"
-        type="error"
-        :title="listError"
-        show-icon
-        :closable="false"
-      />
-
-      <V2PageState v-if="isInitialLoading && !items.length" state="loading" title="正在加载选项" />
-
-      <V2PageState
-        v-else-if="listError && !items.length && !hasLoadedOnce"
-        state="error"
-        title="选项数据加载失败"
-        :message="listError"
+      <V2AsyncRegion
+        :loading="loading"
+        :resolved="listResolved"
+        :error="listError"
+        :refreshing-title="`正在加载${selectedTypeDefinition?.label ?? '选项'}`"
+        loading-title="正在加载选项"
+        error-title="选项数据加载失败"
+        @retry="handleRetry"
       >
-        <AppButton variant="primary" @click="loadOptions">重新加载</AppButton>
-      </V2PageState>
+        <section class="v2-options-list">
+          <el-table
+            :key="renderedType"
+            :aria-busy="loading"
+            class="v2-options-table"
+            :data="items"
+            row-key="id"
+            @sort-change="handleSortChange"
+          >
+            <template #empty>
+              <div class="v2-options-empty">
+                <strong>暂无{{ activeTypeDefinition?.label }}</strong>
+                <span>当前筛选条件下没有数据</span>
+                <AppButton variant="primary" @click="openCreate">
+                  <el-icon><Plus /></el-icon>
+                  新增{{ activeTypeDefinition?.label }}
+                </AppButton>
+              </div>
+            </template>
 
-      <section v-else class="v2-options-list">
-        <el-table
-          :key="selectedType"
-          :aria-busy="loading"
-          class="v2-options-table"
-          :data="items"
-          row-key="id"
-          @sort-change="handleSortChange"
-        >
-          <template #empty>
-            <div class="v2-options-empty">
+            <el-table-column prop="name" label="选项名称" min-width="180" sortable="custom">
+              <template #default="{ row }">
+                <div class="v2-option-name">
+                  <strong>{{ row.name }}</strong>
+                  <span v-if="row.remark">{{ row.remark }}</span>
+                </div>
+              </template>
+            </el-table-column>
+
+            <el-table-column
+              v-if="activeTypeDefinition?.parentType"
+              label="上级选项"
+              min-width="160"
+            >
+              <template #default="{ row }">{{ row.parent?.name ?? '-' }}</template>
+            </el-table-column>
+
+            <el-table-column
+              v-if="activeTypeDefinition?.requiresCountry"
+              label="上级国家"
+              min-width="130"
+            >
+              <template #default="{ row }">{{ row.country?.name ?? '-' }}</template>
+            </el-table-column>
+
+            <el-table-column
+              v-if="activeTypeDefinition?.supportsBusinessAmount"
+              label="业务金额"
+              min-width="130"
+            >
+              <template #default="{ row }">
+                {{ formatDecimal(row.businessAmount ?? '0') }} {{ row.currencyCode ?? '-' }}
+              </template>
+            </el-table-column>
+
+            <el-table-column
+              v-if="activeTypeDefinition?.supportsCurrency"
+              label="默认货币"
+              min-width="110"
+            >
+              <template #default="{ row }">{{ row.currencyCode ?? '-' }}</template>
+            </el-table-column>
+
+            <el-table-column
+              v-if="activeTypeDefinition?.supportsFees"
+              label="固定手续费"
+              min-width="130"
+            >
+              <template #default="{ row }">¥{{ formatDecimal(row.fixedFee) }}</template>
+            </el-table-column>
+
+            <el-table-column
+              v-if="activeTypeDefinition?.supportsFees"
+              label="百分比手续费"
+              min-width="140"
+            >
+              <template #default="{ row }">{{ formatDecimal(row.percentageFee) }}%</template>
+            </el-table-column>
+
+            <el-table-column prop="sortOrder" label="排序" width="90" sortable="custom" />
+
+            <el-table-column label="属性" width="110">
+              <template #default="{ row }">
+                <el-tag v-if="row.isSystem" type="warning" effect="plain">系统固定</el-tag>
+                <span v-else>-</span>
+              </template>
+            </el-table-column>
+
+            <el-table-column prop="status" label="状态" width="100" sortable="custom">
+              <template #default="{ row }">
+                <el-tag :type="row.status === 'active' ? 'success' : 'info'" effect="plain">
+                  {{ row.status === 'active' ? '启用' : '停用' }}
+                </el-tag>
+              </template>
+            </el-table-column>
+
+            <el-table-column prop="updatedAt" label="更新时间" min-width="170" sortable="custom">
+              <template #default="{ row }">{{ formatDate(row.updatedAt) }}</template>
+            </el-table-column>
+
+            <el-table-column label="操作" width="170" fixed="right">
+              <template #default="{ row }">
+                <div class="v2-options-actions">
+                  <AppButton
+                    size="small"
+                    variant="ghost"
+                    :disabled="row.isSystem"
+                    :title="row.isSystem ? '系统固定选项不能编辑' : '编辑选项'"
+                    @click="openEdit(row)"
+                  >
+                    <el-icon><Edit /></el-icon>
+                    编辑
+                  </AppButton>
+                  <AppButton
+                    size="small"
+                    variant="danger"
+                    :disabled="row.isSystem || row.childCount > 0"
+                    :title="getDeleteTitle(row)"
+                    @click="openDelete(row)"
+                  >
+                    <el-icon><Delete /></el-icon>
+                    删除
+                  </AppButton>
+                </div>
+              </template>
+            </el-table-column>
+          </el-table>
+
+          <div class="v2-options-mobile-list">
+            <article v-for="item in items" :key="item.id" class="v2-options-mobile-item">
+              <header>
+                <div class="v2-option-name">
+                  <strong>{{ item.name }}</strong>
+                  <span>{{ item.parent?.name || activeTypeDefinition?.label }}</span>
+                </div>
+                <el-tag :type="item.status === 'active' ? 'success' : 'info'" effect="plain">
+                  {{ item.status === 'active' ? '启用' : '停用' }}
+                </el-tag>
+              </header>
+
+              <dl>
+                <div v-if="activeTypeDefinition?.requiresCountry">
+                  <dt>上级国家</dt>
+                  <dd>{{ item.country?.name ?? '-' }}</dd>
+                </div>
+                <div v-if="activeTypeDefinition?.supportsBusinessAmount">
+                  <dt>业务金额</dt>
+                  <dd>
+                    {{ formatDecimal(item.businessAmount ?? '0') }} {{ item.currencyCode ?? '-' }}
+                  </dd>
+                </div>
+                <div v-if="activeTypeDefinition?.supportsCurrency">
+                  <dt>默认货币</dt>
+                  <dd>{{ item.currencyCode ?? '-' }}</dd>
+                </div>
+                <div v-if="activeTypeDefinition?.supportsFees">
+                  <dt>固定手续费</dt>
+                  <dd>¥{{ formatDecimal(item.fixedFee) }}</dd>
+                </div>
+                <div v-if="activeTypeDefinition?.supportsFees">
+                  <dt>百分比手续费</dt>
+                  <dd>{{ formatDecimal(item.percentageFee) }}%</dd>
+                </div>
+                <div>
+                  <dt>排序</dt>
+                  <dd>{{ item.sortOrder }}</dd>
+                </div>
+                <div>
+                  <dt>更新时间</dt>
+                  <dd>{{ formatDate(item.updatedAt) }}</dd>
+                </div>
+              </dl>
+
+              <footer>
+                <el-tag v-if="item.isSystem" type="warning" effect="plain">系统固定</el-tag>
+                <span v-else />
+                <div class="v2-options-actions">
+                  <AppButton
+                    size="small"
+                    variant="ghost"
+                    :disabled="item.isSystem"
+                    @click="openEdit(item)"
+                  >
+                    编辑
+                  </AppButton>
+                  <AppButton
+                    size="small"
+                    variant="danger"
+                    :disabled="item.isSystem || item.childCount > 0"
+                    @click="openDelete(item)"
+                  >
+                    删除
+                  </AppButton>
+                </div>
+              </footer>
+            </article>
+
+            <div v-if="!items.length" class="v2-options-empty">
               <strong>暂无{{ activeTypeDefinition?.label }}</strong>
               <span>当前筛选条件下没有数据</span>
-              <AppButton variant="primary" @click="openCreate">
-                <el-icon><Plus /></el-icon>
-                新增{{ activeTypeDefinition?.label }}
-              </AppButton>
+              <AppButton variant="primary" @click="openCreate">新增</AppButton>
             </div>
-          </template>
-
-          <el-table-column prop="name" label="选项名称" min-width="180" sortable="custom">
-            <template #default="{ row }">
-              <div class="v2-option-name">
-                <strong>{{ row.name }}</strong>
-                <span v-if="row.remark">{{ row.remark }}</span>
-              </div>
-            </template>
-          </el-table-column>
-
-          <el-table-column v-if="activeTypeDefinition?.parentType" label="上级选项" min-width="160">
-            <template #default="{ row }">{{ row.parent?.name ?? '-' }}</template>
-          </el-table-column>
-
-          <el-table-column
-            v-if="activeTypeDefinition?.requiresCountry"
-            label="上级国家"
-            min-width="130"
-          >
-            <template #default="{ row }">{{ row.country?.name ?? '-' }}</template>
-          </el-table-column>
-
-          <el-table-column
-            v-if="activeTypeDefinition?.supportsBusinessAmount"
-            label="业务金额"
-            min-width="130"
-          >
-            <template #default="{ row }">
-              {{ formatDecimal(row.businessAmount ?? '0') }} {{ row.currencyCode ?? '-' }}
-            </template>
-          </el-table-column>
-
-          <el-table-column
-            v-if="activeTypeDefinition?.supportsCurrency"
-            label="默认货币"
-            min-width="110"
-          >
-            <template #default="{ row }">{{ row.currencyCode ?? '-' }}</template>
-          </el-table-column>
-
-          <el-table-column
-            v-if="activeTypeDefinition?.supportsFees"
-            label="固定手续费"
-            min-width="130"
-          >
-            <template #default="{ row }">¥{{ formatDecimal(row.fixedFee) }}</template>
-          </el-table-column>
-
-          <el-table-column
-            v-if="activeTypeDefinition?.supportsFees"
-            label="百分比手续费"
-            min-width="140"
-          >
-            <template #default="{ row }">{{ formatDecimal(row.percentageFee) }}%</template>
-          </el-table-column>
-
-          <el-table-column prop="sortOrder" label="排序" width="90" sortable="custom" />
-
-          <el-table-column label="属性" width="110">
-            <template #default="{ row }">
-              <el-tag v-if="row.isSystem" type="warning" effect="plain">系统固定</el-tag>
-              <span v-else>-</span>
-            </template>
-          </el-table-column>
-
-          <el-table-column prop="status" label="状态" width="100" sortable="custom">
-            <template #default="{ row }">
-              <el-tag :type="row.status === 'active' ? 'success' : 'info'" effect="plain">
-                {{ row.status === 'active' ? '启用' : '停用' }}
-              </el-tag>
-            </template>
-          </el-table-column>
-
-          <el-table-column prop="updatedAt" label="更新时间" min-width="170" sortable="custom">
-            <template #default="{ row }">{{ formatDate(row.updatedAt) }}</template>
-          </el-table-column>
-
-          <el-table-column label="操作" width="170" fixed="right">
-            <template #default="{ row }">
-              <div class="v2-options-actions">
-                <AppButton
-                  size="small"
-                  variant="ghost"
-                  :disabled="row.isSystem"
-                  :title="row.isSystem ? '系统固定选项不能编辑' : '编辑选项'"
-                  @click="openEdit(row)"
-                >
-                  <el-icon><Edit /></el-icon>
-                  编辑
-                </AppButton>
-                <AppButton
-                  size="small"
-                  variant="danger"
-                  :disabled="row.isSystem || row.childCount > 0"
-                  :title="getDeleteTitle(row)"
-                  @click="openDelete(row)"
-                >
-                  <el-icon><Delete /></el-icon>
-                  删除
-                </AppButton>
-              </div>
-            </template>
-          </el-table-column>
-        </el-table>
-
-        <div class="v2-options-mobile-list">
-          <article v-for="item in items" :key="item.id" class="v2-options-mobile-item">
-            <header>
-              <div class="v2-option-name">
-                <strong>{{ item.name }}</strong>
-                <span>{{ item.parent?.name || activeTypeDefinition?.label }}</span>
-              </div>
-              <el-tag :type="item.status === 'active' ? 'success' : 'info'" effect="plain">
-                {{ item.status === 'active' ? '启用' : '停用' }}
-              </el-tag>
-            </header>
-
-            <dl>
-              <div v-if="activeTypeDefinition?.requiresCountry">
-                <dt>上级国家</dt>
-                <dd>{{ item.country?.name ?? '-' }}</dd>
-              </div>
-              <div v-if="activeTypeDefinition?.supportsBusinessAmount">
-                <dt>业务金额</dt>
-                <dd>
-                  {{ formatDecimal(item.businessAmount ?? '0') }} {{ item.currencyCode ?? '-' }}
-                </dd>
-              </div>
-              <div v-if="activeTypeDefinition?.supportsCurrency">
-                <dt>默认货币</dt>
-                <dd>{{ item.currencyCode ?? '-' }}</dd>
-              </div>
-              <div v-if="activeTypeDefinition?.supportsFees">
-                <dt>固定手续费</dt>
-                <dd>¥{{ formatDecimal(item.fixedFee) }}</dd>
-              </div>
-              <div v-if="activeTypeDefinition?.supportsFees">
-                <dt>百分比手续费</dt>
-                <dd>{{ formatDecimal(item.percentageFee) }}%</dd>
-              </div>
-              <div>
-                <dt>排序</dt>
-                <dd>{{ item.sortOrder }}</dd>
-              </div>
-              <div>
-                <dt>更新时间</dt>
-                <dd>{{ formatDate(item.updatedAt) }}</dd>
-              </div>
-            </dl>
-
-            <footer>
-              <el-tag v-if="item.isSystem" type="warning" effect="plain">系统固定</el-tag>
-              <span v-else />
-              <div class="v2-options-actions">
-                <AppButton
-                  size="small"
-                  variant="ghost"
-                  :disabled="item.isSystem"
-                  @click="openEdit(item)"
-                >
-                  编辑
-                </AppButton>
-                <AppButton
-                  size="small"
-                  variant="danger"
-                  :disabled="item.isSystem || item.childCount > 0"
-                  @click="openDelete(item)"
-                >
-                  删除
-                </AppButton>
-              </div>
-            </footer>
-          </article>
-
-          <div v-if="!items.length" class="v2-options-empty">
-            <strong>暂无{{ activeTypeDefinition?.label }}</strong>
-            <span>当前筛选条件下没有数据</span>
-            <AppButton variant="primary" @click="openCreate">新增</AppButton>
           </div>
-        </div>
 
-        <footer class="v2-options-pagination">
-          <span>共 {{ total }} 条</span>
-          <el-pagination
-            v-model:current-page="query.page"
-            v-model:page-size="query.pageSize"
-            background
-            :page-sizes="[10, 20, 50, 100]"
-            layout="sizes, prev, pager, next"
-            :total="total"
-            @current-change="loadOptions"
-            @size-change="handlePageSizeChange"
-          />
-        </footer>
-      </section>
-    </template>
+          <footer class="v2-options-pagination">
+            <span>共 {{ total }} 条</span>
+            <el-pagination
+              v-model:current-page="query.page"
+              v-model:page-size="query.pageSize"
+              background
+              :disabled="loading"
+              :page-sizes="[10, 20, 50, 100]"
+              layout="sizes, prev, pager, next"
+              :total="total"
+              @current-change="handlePageChange"
+              @size-change="handlePageSizeChange"
+            />
+          </footer>
+        </section>
+      </V2AsyncRegion>
+    </V2AsyncRegion>
 
     <V2FormDrawer
       v-model="drawerVisible"
@@ -487,10 +461,10 @@ import type { FormInstance, FormRules } from 'element-plus';
 import AppButton from '@/components/ui/AppButton.vue';
 import { getApiErrorMessage } from '@/api/client';
 import { idBusinessV2OptionsApi } from '@/v2/api/options';
-import { useV2ActivationRefresh } from '@/v2/composables/useV2Query';
+import { useV2ModuleRefresh } from '@/v2/composables/useV2Query';
 import V2ConfirmDialog from '@/v2/components/V2ConfirmDialog.vue';
 import V2FormDrawer from '@/v2/components/V2FormDrawer.vue';
-import V2PageState from '@/v2/components/V2PageState.vue';
+import V2AsyncRegion from '@/v2/components/V2AsyncRegion.vue';
 import type {
   CreateV2OptionInput,
   V2Option,
@@ -516,6 +490,7 @@ interface OptionFormState {
 
 const typeDefinitions = ref<V2OptionTypeDefinition[]>([]);
 const selectedType = ref<V2OptionType>('id_status');
+const renderedType = ref<V2OptionType>('id_status');
 const items = ref<V2Option[]>([]);
 const total = ref(0);
 const typesLoading = ref(true);
@@ -543,6 +518,8 @@ const query = reactive({
   sortBy: 'sortOrder' as 'name' | 'sortOrder' | 'status' | 'createdAt' | 'updatedAt',
   sortOrder: 'asc' as 'asc' | 'desc'
 });
+const renderedQuery = ref(snapshotQuery());
+const listResolved = ref(false);
 
 const form = reactive<OptionFormState>(createEmptyForm());
 const currencyOptions = [
@@ -562,6 +539,9 @@ const currencyOptions = [
 ] as const;
 
 const activeTypeDefinition = computed(() =>
+  typeDefinitions.value.find((item) => item.type === renderedType.value)
+);
+const selectedTypeDefinition = computed(() =>
   typeDefinitions.value.find((item) => item.type === selectedType.value)
 );
 const formTypeDefinition = computed(() =>
@@ -634,6 +614,9 @@ async function loadInitialData() {
     } else {
       items.value = result.list.items;
       total.value = result.list.total;
+      renderedType.value = selectedType.value;
+      renderedQuery.value = snapshotQuery();
+      listResolved.value = true;
     }
   } catch (error) {
     typesError.value = getApiErrorMessage(error);
@@ -647,28 +630,38 @@ async function loadInitialData() {
   }
 }
 
-async function loadOptions() {
+async function loadOptions(force = false) {
   const requestSequence = ++loadSequence;
+  const requestedType = selectedType.value;
+  const requestedQuery = snapshotQuery();
   loading.value = true;
   listError.value = '';
 
   try {
-    const result = await idBusinessV2OptionsApi.list({
-      page: query.page,
-      pageSize: query.pageSize,
-      keyword: query.keyword.trim() || undefined,
-      type: selectedType.value,
-      status: query.status,
-      sortBy: query.sortBy,
-      sortOrder: query.sortOrder
-    });
+    const result = await idBusinessV2OptionsApi.list(
+      {
+        page: requestedQuery.page,
+        pageSize: requestedQuery.pageSize,
+        keyword: requestedQuery.keyword.trim() || undefined,
+        type: requestedType,
+        status: requestedQuery.status,
+        sortBy: requestedQuery.sortBy,
+        sortOrder: requestedQuery.sortOrder
+      },
+      { force }
+    );
 
     if (requestSequence !== loadSequence) return;
     items.value = result.items;
     total.value = result.total;
+    renderedType.value = requestedType;
+    renderedQuery.value = requestedQuery;
+    listResolved.value = true;
   } catch (error) {
     if (requestSequence !== loadSequence) return;
     listError.value = getApiErrorMessage(error);
+    selectedType.value = renderedType.value;
+    Object.assign(query, renderedQuery.value);
   } finally {
     if (requestSequence === loadSequence) {
       loading.value = false;
@@ -700,6 +693,18 @@ function handleFilterChange() {
 function handlePageSizeChange() {
   query.page = 1;
   void loadOptions();
+}
+
+function handlePageChange() {
+  void loadOptions();
+}
+
+function handleRefresh() {
+  void loadOptions(true);
+}
+
+function handleRetry() {
+  void loadOptions(true);
 }
 
 function handleSortChange(sort: { prop?: string; order?: 'ascending' | 'descending' | null }) {
@@ -888,9 +893,20 @@ function formatDate(value: string) {
   }).format(new Date(value));
 }
 
-const { hasLoadedOnce, isInitialLoading } = useV2ActivationRefresh({
+function snapshotQuery() {
+  return {
+    page: query.page,
+    pageSize: query.pageSize,
+    keyword: query.keyword,
+    status: query.status,
+    sortBy: query.sortBy,
+    sortOrder: query.sortOrder
+  };
+}
+
+const { isInitialLoading } = useV2ModuleRefresh({
+  moduleKey: 'options',
   scope: 'options',
-  tier: 'reference',
   load: loadInitialData
 });
 </script>
@@ -947,12 +963,10 @@ const { hasLoadedOnce, isInitialLoading } = useV2ActivationRefresh({
   gap: 6px;
 }
 
-.v2-options-refresh-error {
-  border-radius: 6px;
-}
-
 .v2-options-list {
+  position: relative;
   min-width: 0;
+  min-height: 320px;
   overflow: hidden;
   border: 1px solid var(--v2-border);
   border-radius: 6px;

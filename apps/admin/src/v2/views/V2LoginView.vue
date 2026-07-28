@@ -1,10 +1,50 @@
 <template>
   <main class="login-page">
+    <aside class="login-showcase" aria-label="系统说明">
+      <div class="login-brand">
+        <span class="login-brand__mark">ID</span>
+        <div>
+          <strong>ID 业务管理</strong>
+          <span>Internal Operations Console</span>
+        </div>
+      </div>
+
+      <div class="login-showcase__content">
+        <p class="eyebrow">专业业务工作台</p>
+        <h1>把订单、余额与续费任务<br />放进同一套工作流</h1>
+        <p>面向内部运营团队的集中管理入口。敏感资料默认脱敏，关键操作保留权限校验与审计记录。</p>
+      </div>
+
+      <ul class="login-capabilities" aria-label="系统能力">
+        <li>
+          <span>01</span>
+          <div>
+            <strong>清晰的任务流</strong>
+            <small>录单、匹配、扣款、开通与续费状态连贯呈现</small>
+          </div>
+        </li>
+        <li>
+          <span>02</span>
+          <div>
+            <strong>完整的账务视图</strong>
+            <small>余额、成本、汇率与利润在对应业务页面中独立管理</small>
+          </div>
+        </li>
+        <li>
+          <span>03</span>
+          <div>
+            <strong>受控的敏感访问</strong>
+            <small>完整 ID、密码与密保资料按权限查看并写入审计日志</small>
+          </div>
+        </li>
+      </ul>
+    </aside>
+
     <section class="login-panel">
       <div class="login-heading">
-        <p class="eyebrow">ID Business V2</p>
-        <h1>ID 业务管理系统</h1>
-        <p class="v2-login-note">仅限内部管理员账号登录，本系统不提供用户注册。</p>
+        <p class="eyebrow">管理员登录</p>
+        <h2>欢迎回到工作台</h2>
+        <p class="v2-login-note">使用内部管理员账号继续，本系统不提供用户注册。</p>
       </div>
 
       <el-form
@@ -89,6 +129,8 @@
         >
           登录新版后台
         </AppButton>
+
+        <p class="v2-login-security">登录与敏感字段访问均受权限和审计策略保护</p>
       </el-form>
     </section>
   </main>
@@ -177,5 +219,13 @@ watch(
   color: var(--el-text-color-secondary);
   font-size: 14px;
   line-height: 1.65;
+}
+
+.v2-login-security {
+  margin: 14px 0 0;
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
+  line-height: 1.5;
+  text-align: center;
 }
 </style>

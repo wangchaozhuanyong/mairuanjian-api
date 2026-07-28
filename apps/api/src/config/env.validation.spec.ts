@@ -247,6 +247,13 @@ describe('validateEnv', () => {
         ID_BUSINESS_V2_EXCHANGE_RATE_STALE_MS: '3600001'
       })
     ).toThrow('ID_BUSINESS_V2_EXCHANGE_RATE_STALE_MS must be between 60000 and 3600000');
+
+    expect(() =>
+      validateEnv({
+        NODE_ENV: 'development',
+        ID_BUSINESS_V2_EXCHANGE_RATE_CRON_SECRET: 'too-short'
+      })
+    ).toThrow('ID_BUSINESS_V2_EXCHANGE_RATE_CRON_SECRET must contain at least 32 characters');
   });
 
   it('validates Apple balance worker command args and timeout', () => {

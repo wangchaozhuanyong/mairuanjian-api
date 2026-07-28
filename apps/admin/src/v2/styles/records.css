@@ -18,17 +18,17 @@
 .v2-records-toolbar {
   display: grid;
   min-width: 0;
-  grid-template-columns: minmax(220px, 1fr) repeat(3, minmax(130px, 170px)) auto;
+  grid-template-columns: minmax(260px, 1fr) minmax(150px, 190px) auto auto;
   align-items: center;
   gap: 9px;
-  padding: 12px 14px;
+  padding: 11px 12px;
   border: 1px solid var(--v2-border);
-  border-radius: 6px;
+  border-radius: var(--v3-radius);
   background: var(--v2-surface);
 }
 
 .v2-records-toolbar--accounts {
-  grid-template-columns: minmax(220px, 1fr) repeat(4, minmax(120px, 155px)) auto;
+  grid-template-columns: minmax(260px, 1fr) repeat(2, minmax(140px, 180px)) auto auto;
 }
 
 .v2-records-toolbar__actions,
@@ -109,12 +109,26 @@
   min-width: 0;
   overflow: hidden;
   border: 1px solid var(--v2-border);
-  border-radius: 6px;
+  border-radius: var(--v3-radius);
   background: var(--v2-surface);
+  box-shadow: var(--v3-shadow-sm);
 }
 
 .v2-records-table {
   width: 100%;
+}
+
+.v2-records-table .el-table__header-wrapper th.el-table__cell {
+  height: 42px;
+  color: var(--v2-text-soft);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.025em;
+}
+
+.v2-records-table .el-table__body-wrapper td.el-table__cell {
+  height: 52px;
+  padding-block: 6px;
 }
 
 .v2-records-empty {
@@ -173,11 +187,11 @@
 @media (max-width: 1180px) {
   .v2-records-toolbar,
   .v2-records-toolbar--accounts {
-    grid-template-columns: minmax(220px, 1fr) repeat(2, minmax(140px, 180px));
+    grid-template-columns: minmax(220px, 1fr) repeat(2, minmax(140px, 180px)) auto;
   }
 
   .v2-records-toolbar__actions {
-    grid-column: 2 / -1;
+    grid-column: auto;
   }
 }
 
@@ -189,6 +203,10 @@
   }
 
   .v2-records-toolbar > .el-input {
+    grid-column: 1 / -1;
+  }
+
+  .v2-records-toolbar > .v2-filter-disclosure {
     grid-column: 1 / -1;
   }
 
@@ -212,8 +230,9 @@
     display: grid;
     min-width: 0;
     gap: 13px;
-    padding: 15px;
+    padding: 14px;
     border-bottom: 1px solid var(--v2-border-soft);
+    background: var(--v2-surface);
   }
 
   .v2-records-mobile-item header,
