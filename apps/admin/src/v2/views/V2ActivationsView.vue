@@ -1,5 +1,12 @@
 <template>
   <section class="v2-records-page">
+    <V2StatusStrip
+      :items="activationStatusStripItems"
+      :active-key="query.dueStatus"
+      aria-label="当前页开通到期分布"
+      @select="selectDueStatus"
+    />
+
     <section class="v2-records-toolbar v2-activations-toolbar" aria-label="开通记录筛选">
       <el-input
         v-model="query.keyword"
@@ -57,6 +64,8 @@
       <section class="v2-records-list">
         <el-table
           :aria-busy="loading"
+          scrollbar-always-on
+          show-overflow-tooltip
           class="v2-records-table"
           :data="items"
           row-key="id"
@@ -65,17 +74,10 @@
           <template #empty>
             <div class="v2-records-empty">
               <strong>暂无开通记录</strong>
-              <span>只有完成真实扣款并确认开通的订单才会出现在这里</span>
+              <span>只有完成扣款并确认开通的订单才会出现在这里</span>
             </div>
           </template>
 
-          <el-table-column
-            prop="sortOrder"
-            label="排序"
-            width="76"
-            fixed="left"
-            sortable="custom"
-          />
           <el-table-column label="订单" min-width="175" fixed="left">
             <template #default="{ row }">
               <strong class="v2-activation-order">{{ row.order.orderNo }}</strong>
@@ -148,7 +150,7 @@
               </div>
             </dl>
             <footer>
-              <span>排序 {{ item.sortOrder }}</span>
+              <span />
               <AppButton size="small" variant="ghost" @click="openDetail(item)">
                 <el-icon><View /></el-icon>
                 详情
@@ -166,6 +168,7 @@
           <el-pagination
             v-model:current-page="query.page"
             v-model:page-size="query.pageSize"
+            v-pagination-label
             background
             :page-sizes="[10, 20, 50, 100]"
             layout="sizes, prev, pager, next"
@@ -231,10 +234,6 @@
               <dd>{{ formatNullableDecimal(detail.order.profitAmount) }}</dd>
             </div>
             <div>
-              <dt>排序</dt>
-              <dd>{{ detail.sortOrder }}</dd>
-            </div>
-            <div>
               <dt>备注</dt>
               <dd>{{ detail.remark || '-' }}</dd>
             </div>
@@ -250,7 +249,7 @@
 </template>
 
 <script setup lang="ts">
-import { reactive, ref } from 'vue';
+import { computed, reactive, ref } from 'vue';
 import { Refresh, Search, View } from '@element-plus/icons-vue';
 import type { TagProps } from 'element-plus';
 import { getApiErrorMessage } from '@/api/client';
@@ -259,6 +258,7 @@ import { idBusinessV2ActivationsApi } from '@/v2/api/activations';
 import { useV2ModuleRefresh } from '@/v2/composables/useV2Query';
 import V2AsyncRegion from '@/v2/components/V2AsyncRegion.vue';
 import V2FilterDisclosure from '@/v2/components/V2FilterDisclosure.vue';
+import V2StatusStrip, { type V2StatusStripItem } from '@/v2/components/V2StatusStrip.vue';
 import type {
   V2Activation,
   V2ActivationDueStatus,
@@ -297,6 +297,34 @@ const query = reactive({
   sortBy: 'dueAt' as NonNullable<V2ActivationListQuery['sortBy']>,
   sortOrder: 'asc' as 'asc' | 'desc'
 });
+const activationStatusStripItems = computed<V2StatusStripItem[]>(() => {
+  const visibleStatuses: V2ActivationDueStatus[] = [
+    'due_within_1_hour',
+    'due_within_23_hours',
+    'due_within_7_days',
+    'expired',
+    'active'
+  ];
+  const tones: Partial<Record<V2ActivationDueStatus, V2StatusStripItem['tone']>> = {
+    due_within_1_hour: 'danger',
+    due_within_23_hours: 'warning',
+    due_within_7_days: 'primary',
+    expired: 'danger',
+    active: 'success'
+  };
+  return visibleStatuses.map((status) => ({
+    key: status,
+    label:
+      status === 'expired' || status === 'active'
+        ? (dueStatusOptions.find((option) => option.value === status)?.label ?? status)
+        : (dueStatusOptions.find((option) => option.value === status)?.label ?? status).replace(
+            '到期',
+            ''
+          ),
+    count: items.value.filter((item) => item.status.code === status).length,
+    tone: tones[status]
+  }));
+});
 
 async function loadActivations() {
   const requestSequence = ++loadSequence;
@@ -331,6 +359,12 @@ function handleFilterChange() {
   void loadActivations();
 }
 
+function selectDueStatus(key: string) {
+  const dueStatus = key as V2ActivationDueStatus;
+  query.dueStatus = query.dueStatus === dueStatus ? '' : dueStatus;
+  handleFilterChange();
+}
+
 function handlePageSizeChange() {
   query.page = 1;
   void loadActivations();
@@ -338,7 +372,6 @@ function handlePageSizeChange() {
 
 function handleSortChange(sort: { prop?: string; order?: 'ascending' | 'descending' | null }) {
   const supported: Array<NonNullable<V2ActivationListQuery['sortBy']>> = [
-    'sortOrder',
     'openedAt',
     'dueAt',
     'status',

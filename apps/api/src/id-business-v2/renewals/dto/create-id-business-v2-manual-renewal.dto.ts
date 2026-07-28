@@ -7,6 +7,5 @@ export interface CreateIdBusinessV2ManualRenewalDto {
   openedAt: string;
   dueAt: string;
   idempotencyKey: string;
-  sortOrder?: number;
   remark?: string | null;
 }

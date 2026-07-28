@@ -38,7 +38,6 @@ function makeOrder(overrides: Record<string, unknown> = {}) {
     openedAt: createdAt,
     dueAt: new Date('2026-08-26T12:00:00.000Z'),
     idempotencyKey: 'secret-idempotency-key',
-    sortOrder: 10,
     remark: '真实订单',
     createdByUserId: null,
     updatedByUserId: null,

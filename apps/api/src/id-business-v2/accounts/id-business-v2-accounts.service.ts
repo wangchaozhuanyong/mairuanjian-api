@@ -83,7 +83,6 @@ const ACCOUNT_SORT_FIELDS: Record<
   string,
   keyof Prisma.IdBusinessV2AccountOrderByWithRelationInput
 > = {
-  sortOrder: 'sortOrder',
   appleId: 'appleIdMasked',
   currentBalance: 'currentBalance',
   balanceCostAmount: 'balanceCostAmount',
@@ -308,7 +307,6 @@ export class IdBusinessV2AccountsService {
           currentBalance: openingBalance.currentBalance,
           balanceCostAmount: openingBalance.balanceCostAmount,
           purchaseCost: this.normalizeMoney(dto.purchaseCost, 'ID 购买成本'),
-          sortOrder: this.normalizeSortOrder(dto.sortOrder),
           recordStatus: this.parseRecordStatus(dto.recordStatus, false) ?? 'active',
           remark: this.normalizeNullableString(dto.remark),
           createdByUserId: operator?.id,
@@ -410,7 +408,6 @@ export class IdBusinessV2AccountsService {
         dto.purchaseCost === undefined
           ? undefined
           : this.normalizeMoney(dto.purchaseCost, 'ID 购买成本'),
-      sortOrder: dto.sortOrder === undefined ? undefined : this.normalizeSortOrder(dto.sortOrder),
       recordStatus:
         dto.recordStatus === undefined
           ? undefined
@@ -738,11 +735,18 @@ export class IdBusinessV2AccountsService {
   }
 
   private buildOrderBy(query: ListIdBusinessV2AccountsQuery) {
-    const field = ACCOUNT_SORT_FIELDS[query.sortBy ?? 'sortOrder'] ?? 'sortOrder';
+    const field = query.sortBy ? ACCOUNT_SORT_FIELDS[query.sortBy] : undefined;
+    if (!field) {
+      return [
+        { updatedAt: 'desc' },
+        { id: 'desc' }
+      ] satisfies Prisma.IdBusinessV2AccountOrderByWithRelationInput[];
+    }
     const direction = query.sortOrder === 'desc' ? 'desc' : 'asc';
     return [
       { [field]: direction },
-      { updatedAt: 'desc' }
+      { updatedAt: 'desc' },
+      { id: 'desc' }
     ] as Prisma.IdBusinessV2AccountOrderByWithRelationInput[];
   }
 
@@ -855,15 +859,6 @@ export class IdBusinessV2AccountsService {
     }
   }
 
-  private normalizeSortOrder(value: unknown) {
-    if (value === undefined || value === null || value === '') return 0;
-    const parsed = Number(value);
-    if (!Number.isInteger(parsed) || parsed < 0 || parsed > 99999) {
-      throw new BadRequestException('排序必须是 0 到 99999 的整数');
-    }
-    return parsed;
-  }
-
   private requireBalanceSnapshotValue(value: unknown, label: string) {
     if (value === undefined || value === null || value === '') {
       throw new BadRequestException(`${label}不能为空`);
@@ -929,7 +924,6 @@ export class IdBusinessV2AccountsService {
       currentBalance: account.currentBalance.toString(),
       balanceCostAmount: account.balanceCostAmount.toString(),
       purchaseCost: account.purchaseCost.toString(),
-      sortOrder: account.sortOrder,
       recordStatus: account.recordStatus,
       remark: account.remark,
       createdAt: account.createdAt,

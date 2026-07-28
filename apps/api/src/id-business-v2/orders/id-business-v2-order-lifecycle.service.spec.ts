@@ -50,7 +50,6 @@ function makeOrder(overrides: Record<string, unknown> = {}): IdBusinessV2Order {
     openedAt,
     dueAt,
     idempotencyKey: 'order_entry:secret-entry-key',
-    sortOrder: 1,
     remark: '原备注',
     createdByUserId: operator.id,
     updatedByUserId: operator.id,

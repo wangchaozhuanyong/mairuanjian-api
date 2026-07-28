@@ -9,24 +9,27 @@
       (() => {
         try {
           const storedTheme = localStorage.getItem('id-business-v2-theme');
-          const theme = storedTheme === 'light' || storedTheme === 'dark' ? storedTheme : 'dark';
+          const theme = storedTheme === 'light' || storedTheme === 'dark' ? storedTheme : 'light';
           document.documentElement.dataset.v2Theme = theme;
           document.documentElement.style.colorScheme = theme;
         } catch {
-          document.documentElement.dataset.v2Theme = 'dark';
-          document.documentElement.style.colorScheme = 'dark';
+          document.documentElement.dataset.v2Theme = 'light';
+          document.documentElement.style.colorScheme = 'light';
         }
       })();
     </script>
     <style>
       :root {
-        --boot-bg: #f4f6f8;
+        --boot-font-sans:
+          'PingFang SC', 'Noto Sans SC', 'Noto Sans CJK SC', 'Source Han Sans SC',
+          'Microsoft YaHei', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+        --boot-bg: #f5f7fa;
         --boot-surface: #ffffff;
         --boot-surface-muted: #f8fafb;
-        --boot-text: #202a38;
-        --boot-text-soft: #697588;
-        --boot-border: #dfe4ea;
-        --boot-sidebar: #151c27;
+        --boot-text: #172033;
+        --boot-text-soft: #66748a;
+        --boot-border: #dce3ec;
+        --boot-sidebar: #071829;
         --boot-sidebar-muted: #8796aa;
         --boot-skeleton-start: #edf0f4;
         --boot-skeleton-mid: #f7f8fa;
@@ -56,14 +59,19 @@
         overflow: hidden;
         background: var(--boot-bg);
         color: var(--boot-text);
-        font-family:
-          -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei',
-          sans-serif;
+        font-family: var(--boot-font-sans);
+        font-size: 13px;
+        font-weight: 400;
+        line-height: 1.5;
+        -webkit-font-smoothing: antialiased;
+        -moz-osx-font-smoothing: grayscale;
+        font-synthesis: none;
+        text-rendering: optimizeLegibility;
       }
       .v2-boot {
         display: grid;
         min-height: 100dvh;
-        grid-template-columns: 246px minmax(0, 1fr);
+        grid-template-columns: 230px minmax(0, 1fr);
         background: var(--boot-bg);
       }
       .v2-boot__sidebar {
@@ -83,7 +91,7 @@
         height: 34px;
         place-items: center;
         border-radius: 6px;
-        background: #3568c9;
+        background: #2563eb;
         font-size: 13px;
         font-weight: 800;
       }
@@ -111,11 +119,11 @@
       .v2-boot__workspace {
         display: grid;
         min-width: 0;
-        grid-template-rows: 58px minmax(0, 1fr);
+        grid-template-rows: 64px minmax(0, 1fr);
       }
       .v2-boot__topbar {
-        border-bottom: 1px solid var(--boot-border);
-        background: var(--boot-surface);
+        border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+        background: var(--boot-sidebar);
       }
       .v2-boot__content {
         padding: 20px 22px;
@@ -193,7 +201,7 @@
           <div class="v2-boot__brand">
             <span class="v2-boot__mark">ID</span>
             <span class="v2-boot__brand-copy"
-              ><strong>ID 业务管理</strong><small>业务台账</small></span
+              ><strong>ID 业务管理</strong><small>Apple ID 订阅运营</small></span
             >
           </div>
           <div class="v2-boot__nav">

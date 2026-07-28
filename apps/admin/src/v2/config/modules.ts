@@ -75,13 +75,12 @@ export const v2ModuleDefinitions = [
       { key: 'dueAt', label: '到期时间', kind: 'date-range' }
     ],
     columns: [
-      { key: 'sort', label: '排序', minWidth: 72, fixed: 'left' },
       { key: 'customer', label: '客户', minWidth: 140 },
       { key: 'account', label: 'ID账号', minWidth: 190 },
+      { key: 'country', label: '国家', minWidth: 110 },
       { key: 'websiteAccount', label: '客户网站账号', minWidth: 170 },
       { key: 'balance', label: 'ID余额', minWidth: 110 },
       { key: 'service', label: '开通业务', minWidth: 140 },
-      { key: 'startedAt', label: '开通时间', minWidth: 160 },
       { key: 'dueAt', label: '到期时间', minWidth: 160 },
       { key: 'status', label: '状态', minWidth: 130 },
       { key: 'actions', label: '操作', minWidth: 180, fixed: 'right' }
@@ -124,19 +123,16 @@ export const v2ModuleDefinitions = [
       { key: 'balance', label: '自定义余额', kind: 'number-range' }
     ],
     columns: [
-      { key: 'sort', label: '排序', minWidth: 72, fixed: 'left' },
       { key: 'account', label: 'ID账号', minWidth: 190 },
-      { key: 'country', label: 'ID国家', minWidth: 110 },
-      { key: 'balance', label: 'ID余额', minWidth: 110 },
-      { key: 'costRmb', label: '人民币成本', minWidth: 130 },
+      { key: 'country', label: '国家', minWidth: 110 },
+      { key: 'balance', label: '余额', minWidth: 110 },
       { key: 'averageCost', label: '平均成本', minWidth: 120 },
       { key: 'topupRecords', label: '加卡记录', minWidth: 120 },
-      { key: 'balanceChanges', label: '余额变动', minWidth: 120 },
+      { key: 'balanceChanges', label: '余额流水', minWidth: 120 },
       { key: 'lastTopupAt', label: '最近加卡', minWidth: 130 },
       { key: 'updatedAt', label: '更新时间', minWidth: 160 },
-      { key: 'historicalServices', label: '历史开通业务', minWidth: 160 },
-      { key: 'currentServices', label: '当前开通业务', minWidth: 160 },
-      { key: 'status', label: 'ID状态', minWidth: 110 },
+      { key: 'currentServices', label: '当前业务', minWidth: 160 },
+      { key: 'status', label: 'ID 状态', minWidth: 110 },
       { key: 'actions', label: '操作', minWidth: 100, fixed: 'right' }
     ]
   },
@@ -165,17 +161,13 @@ export const v2ModuleDefinitions = [
       }
     ],
     columns: [
-      { key: 'sort', label: '排序', minWidth: 72, fixed: 'left' },
       { key: 'account', label: 'ID账号', minWidth: 200 },
-      { key: 'password', label: 'ID密码', minWidth: 120 },
-      { key: 'phone', label: '手机号码', minWidth: 150 },
-      { key: 'security', label: '密保', minWidth: 130 },
       { key: 'country', label: '国家', minWidth: 110 },
       { key: 'balance', label: '余额', minWidth: 100 },
       { key: 'costRmb', label: '人民币成本', minWidth: 130 },
-      { key: 'purchaseCost', label: 'ID购买成本', minWidth: 130 },
       { key: 'supplier', label: '供应商', minWidth: 120 },
-      { key: 'status', label: 'ID状态', minWidth: 110 },
+      { key: 'status', label: 'ID 状态', minWidth: 110 },
+      { key: 'recordStatus', label: '资料状态', minWidth: 110 },
       { key: 'updatedAt', label: '更新时间', minWidth: 160 },
       { key: 'actions', label: '操作', minWidth: 180, fixed: 'right' }
     ]
@@ -205,24 +197,16 @@ export const v2ModuleDefinitions = [
       { key: 'openedAt', label: '开通时间', kind: 'date-range' }
     ],
     columns: [
-      { key: 'sort', label: '排序', minWidth: 72, fixed: 'left' },
-      { key: 'orderNo', label: '订单号', minWidth: 150 },
-      { key: 'customer', label: '客户名称', minWidth: 140 },
-      { key: 'service', label: '业务名称', minWidth: 140 },
-      { key: 'account', label: '使用ID', minWidth: 190 },
+      { key: 'orderNo', label: '订单', minWidth: 182 },
+      { key: 'createdAt', label: '创建时间', minWidth: 160 },
+      { key: 'customer', label: '客户', minWidth: 140 },
+      { key: 'service', label: '业务', minWidth: 140 },
+      { key: 'account', label: '使用 ID', minWidth: 190 },
       { key: 'websiteAccount', label: '客户网站账号', minWidth: 170 },
-      { key: 'settlementPlatform', label: '结算平台', minWidth: 120 },
-      { key: 'platformOrderNo', label: '平台订单号', minWidth: 160 },
       { key: 'receivedAmount', label: '实收金额', minWidth: 120 },
-      { key: 'platformFee', label: '平台手续费', minWidth: 130 },
-      { key: 'accountCost', label: 'ID成本', minWidth: 110 },
-      { key: 'balanceCost', label: '余额成本', minWidth: 120 },
-      { key: 'refundCost', label: '退款成本', minWidth: 120 },
       { key: 'profit', label: '利润', minWidth: 110 },
-      { key: 'balanceUsed', label: '消耗余额', minWidth: 120 },
       { key: 'openedAt', label: '开通时间', minWidth: 160 },
       { key: 'dueAt', label: '到期时间', minWidth: 160 },
-      { key: 'remark', label: '备注', minWidth: 160 },
       { key: 'status', label: '状态', minWidth: 100 },
       { key: 'actions', label: '操作', minWidth: 210, fixed: 'right' }
     ]
@@ -252,14 +236,14 @@ export const v2ModuleDefinitions = [
       }
     ],
     columns: [
-      { key: 'sort', label: '排序', minWidth: 72, fixed: 'left' },
       { key: 'name', label: '客户名称', minWidth: 150 },
       { key: 'phone', label: '手机号', minWidth: 150 },
       { key: 'wechat', label: '微信', minWidth: 140 },
       { key: 'source', label: '来源', minWidth: 110 },
       { key: 'tag', label: '标签', minWidth: 110 },
       { key: 'frequentService', label: '常开业务', minWidth: 150 },
-      { key: 'remark', label: '备注', minWidth: 180 },
+      { key: 'status', label: '状态', minWidth: 100 },
+      { key: 'updatedAt', label: '更新时间', minWidth: 160 },
       { key: 'actions', label: '操作', minWidth: 160, fixed: 'right' }
     ]
   },
@@ -288,11 +272,12 @@ export const v2ModuleDefinitions = [
       { key: 'changedAt', label: '变动时间', kind: 'date-range' }
     ],
     columns: [
-      { key: 'sort', label: '排序', minWidth: 72, fixed: 'left' },
+      { key: 'rowNumber', label: '序号', minWidth: 72 },
       { key: 'giftCardCode', label: '礼品卡号', minWidth: 190 },
       { key: 'faceValue', label: '面值', minWidth: 100 },
       { key: 'exchangeRate', label: '卡片汇率', minWidth: 120 },
-      { key: 'account', label: '加入ID', minWidth: 190 },
+      { key: 'account', label: '加入 ID', minWidth: 190 },
+      { key: 'country', label: '国家', minWidth: 110 },
       { key: 'supplier', label: '供应商', minWidth: 120 },
       { key: 'balanceBefore', label: '加入前余额', minWidth: 130 },
       { key: 'balanceAfter', label: '加入后余额', minWidth: 130 },
@@ -321,7 +306,6 @@ export const v2ModuleDefinitions = [
       { key: 'dueAt', label: '到期时间', kind: 'date-range' }
     ],
     columns: [
-      { key: 'sort', label: '排序', minWidth: 72, fixed: 'left' },
       { key: 'order', label: '订单', minWidth: 150 },
       { key: 'customer', label: '客户', minWidth: 140 },
       { key: 'service', label: '业务', minWidth: 140 },
@@ -393,12 +377,16 @@ export const v2ModuleDefinitions = [
       }
     ],
     columns: [
-      { key: 'type', label: '选项类型', minWidth: 150, fixed: 'left' },
       { key: 'name', label: '选项名称', minWidth: 180 },
+      { key: 'remark', label: '备注', minWidth: 180 },
       { key: 'parent', label: '上级选项', minWidth: 160 },
+      { key: 'country', label: '上级国家', minWidth: 130 },
+      { key: 'businessAmount', label: '业务金额', minWidth: 130 },
+      { key: 'currency', label: '默认货币', minWidth: 110 },
       { key: 'fixedFee', label: '固定手续费', minWidth: 130 },
       { key: 'percentageFee', label: '手续费百分比', minWidth: 140 },
-      { key: 'systemFixed', label: '系统固定', minWidth: 110 },
+      { key: 'sortOrder', label: '排序', minWidth: 90 },
+      { key: 'systemFixed', label: '属性', minWidth: 110 },
       { key: 'status', label: '状态', minWidth: 100 },
       { key: 'updatedAt', label: '更新时间', minWidth: 160 },
       { key: 'actions', label: '操作', minWidth: 150, fixed: 'right' }

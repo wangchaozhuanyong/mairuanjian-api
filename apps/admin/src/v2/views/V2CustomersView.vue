@@ -75,6 +75,8 @@
       <section class="v2-records-list">
         <el-table
           :aria-busy="loading"
+          scrollbar-always-on
+          show-overflow-tooltip
           class="v2-records-table"
           :data="items"
           row-key="id"
@@ -88,16 +90,15 @@
             </div>
           </template>
 
-          <el-table-column prop="sortOrder" label="排序" width="82" sortable="custom" />
-          <el-table-column prop="name" label="客户名称" min-width="150" sortable="custom">
+          <el-table-column prop="name" label="客户" min-width="170" sortable="custom">
             <template #default="{ row }">
-              <strong>{{ row.name }}</strong>
+              <strong class="v2-table-cell">{{ row.name }}</strong>
             </template>
           </el-table-column>
-          <el-table-column label="手机号" min-width="150">
+          <el-table-column label="手机号" min-width="170">
             <template #default="{ row }">
-              <div class="v2-sensitive-cell">
-                <span>{{ row.maskedPhone || '-' }}</span>
+              <span class="v2-sensitive-cell">
+                <strong>{{ row.maskedPhone || '-' }}</strong>
                 <AppButton
                   v-if="row.hasPhone && canRevealPhone"
                   icon-only
@@ -108,10 +109,10 @@
                 >
                   <el-icon><View /></el-icon>
                 </AppButton>
-              </div>
+              </span>
             </template>
           </el-table-column>
-          <el-table-column prop="wechat" label="微信" min-width="130">
+          <el-table-column prop="wechat" label="微信" min-width="145" sortable="custom">
             <template #default="{ row }">{{ row.wechat || '-' }}</template>
           </el-table-column>
           <el-table-column label="来源" min-width="120">
@@ -119,7 +120,7 @@
           </el-table-column>
           <el-table-column label="标签" min-width="170">
             <template #default="{ row }">
-              <div v-if="row.tags.length" class="v2-record-tags">
+              <div v-if="row.tags.length" class="v2-record-tags" :title="optionNames(row.tags)">
                 <el-tag v-for="tag in row.tags" :key="tag.id" effect="plain">{{ tag.name }}</el-tag>
               </div>
               <span v-else>-</span>
@@ -127,7 +128,11 @@
           </el-table-column>
           <el-table-column label="常开业务" min-width="190">
             <template #default="{ row }">
-              <div v-if="row.services.length" class="v2-record-tags">
+              <div
+                v-if="row.services.length"
+                class="v2-record-tags"
+                :title="optionNames(row.services)"
+              >
                 <el-tag
                   v-for="service in row.services"
                   :key="service.id"
@@ -139,9 +144,6 @@
               </div>
               <span v-else>-</span>
             </template>
-          </el-table-column>
-          <el-table-column prop="remark" label="备注" min-width="170">
-            <template #default="{ row }">{{ row.remark || '-' }}</template>
           </el-table-column>
           <el-table-column prop="recordStatus" label="状态" width="100" sortable="custom">
             <template #default="{ row }">
@@ -244,6 +246,7 @@
           <el-pagination
             v-model:current-page="query.page"
             v-model:page-size="query.pageSize"
+            v-pagination-label
             background
             :page-sizes="[10, 20, 50, 100]"
             layout="sizes, prev, pager, next"
@@ -324,20 +327,9 @@
             />
           </el-select>
         </el-form-item>
-        <div class="v2-record-form-grid">
-          <el-form-item label="排序">
-            <el-input-number
-              v-model="form.sortOrder"
-              :min="0"
-              :max="99999"
-              :step="10"
-              controls-position="right"
-            />
-          </el-form-item>
-          <el-form-item label="资料状态">
-            <el-switch v-model="form.active" active-text="启用" inactive-text="停用" />
-          </el-form-item>
-        </div>
+        <el-form-item label="资料状态">
+          <el-switch v-model="form.active" active-text="启用" inactive-text="停用" />
+        </el-form-item>
         <el-form-item label="备注">
           <el-input v-model="form.remark" type="textarea" :rows="3" maxlength="500" />
         </el-form-item>
@@ -417,7 +409,6 @@ interface CustomerFormState {
   sourceOptionId: string;
   tagOptionIds: string[];
   serviceOptionIds: string[];
-  sortOrder: number;
   active: boolean;
   remark: string;
 }
@@ -449,14 +440,8 @@ const query = reactive({
   sourceOptionId: '',
   tagOptionId: '',
   recordStatus: '' as V2RecordStatus | '',
-  sortBy: 'sortOrder' as
-    | 'sortOrder'
-    | 'name'
-    | 'wechat'
-    | 'recordStatus'
-    | 'createdAt'
-    | 'updatedAt',
-  sortOrder: 'asc' as 'asc' | 'desc'
+  sortBy: 'updatedAt' as 'name' | 'wechat' | 'recordStatus' | 'createdAt' | 'updatedAt',
+  sortOrder: 'desc' as 'asc' | 'desc'
 });
 
 const form = reactive<CustomerFormState>(emptyForm());
@@ -484,7 +469,6 @@ function emptyForm(): CustomerFormState {
     sourceOptionId: '',
     tagOptionIds: [],
     serviceOptionIds: [],
-    sortOrder: 0,
     active: true,
     remark: ''
   };
@@ -555,19 +539,16 @@ function handlePageSizeChange() {
   void loadCustomers();
 }
 
+function optionNames(options: Array<{ name: string }>) {
+  return options.map((option) => option.name).join('、');
+}
+
 function handleSortChange(sort: { prop?: string; order?: 'ascending' | 'descending' | null }) {
-  const supported = [
-    'sortOrder',
-    'name',
-    'wechat',
-    'recordStatus',
-    'createdAt',
-    'updatedAt'
-  ] as const;
+  const supported = ['name', 'wechat', 'recordStatus', 'createdAt', 'updatedAt'] as const;
   query.sortBy =
     sort.prop && supported.includes(sort.prop as (typeof supported)[number])
       ? (sort.prop as typeof query.sortBy)
-      : 'sortOrder';
+      : 'updatedAt';
   query.sortOrder = sort.order === 'descending' ? 'desc' : 'asc';
   query.page = 1;
   void loadCustomers();
@@ -589,7 +570,6 @@ function openEdit(item: V2Customer) {
     sourceOptionId: item.sourceOptionId ?? '',
     tagOptionIds: [...item.tagOptionIds],
     serviceOptionIds: [...item.serviceOptionIds],
-    sortOrder: item.sortOrder,
     active: item.recordStatus === 'active',
     remark: item.remark ?? ''
   });
@@ -606,7 +586,6 @@ async function submitForm() {
     sourceOptionId: form.sourceOptionId || null,
     tagOptionIds: form.tagOptionIds,
     serviceOptionIds: form.serviceOptionIds,
-    sortOrder: form.sortOrder,
     recordStatus: form.active ? 'active' : 'disabled',
     remark: form.remark.trim() || null
   };

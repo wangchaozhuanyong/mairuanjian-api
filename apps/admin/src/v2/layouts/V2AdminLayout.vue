@@ -19,7 +19,7 @@
         <span class="v2-brand__mark">ID</span>
         <div class="v2-brand__copy">
           <strong>ID 业务管理</strong>
-          <span>业务台账</span>
+          <span>Apple ID 订阅运营</span>
         </div>
         <button
           class="v2-sidebar-toggle"
@@ -100,6 +100,41 @@
           <h1 ref="pageTitleElement" tabindex="-1">{{ currentPageTitle }}</h1>
         </div>
 
+        <div class="v2-global-search" :class="{ 'is-open': globalSearchOpen }">
+          <el-icon aria-hidden="true"><Search /></el-icon>
+          <input
+            v-model.trim="globalSearchQuery"
+            type="search"
+            placeholder="搜索页面、业务模块"
+            aria-label="搜索页面和业务模块"
+            :aria-expanded="globalSearchOpen"
+            aria-controls="v2-global-search-results"
+            @focus="globalSearchOpen = true"
+            @blur="closeGlobalSearch"
+            @keydown.enter.prevent="openFirstSearchResult"
+            @keydown.esc="globalSearchOpen = false"
+          />
+          <kbd>⌘ K</kbd>
+          <div
+            v-if="globalSearchOpen && globalSearchQuery"
+            id="v2-global-search-results"
+            class="v2-global-search__results"
+            role="listbox"
+          >
+            <button
+              v-for="item in globalSearchResults"
+              :key="item.key"
+              type="button"
+              role="option"
+              @mousedown.prevent="openSearchResult(item.route)"
+            >
+              <span>{{ item.title }}</span>
+              <small>{{ item.group }}</small>
+            </button>
+            <p v-if="!globalSearchResults.length">没有匹配的业务页面</p>
+          </div>
+        </div>
+
         <div class="v2-topbar__utilities">
           <span
             v-if="queryActivityLabel"
@@ -130,8 +165,26 @@
               <span>深色</span>
             </button>
           </div>
+          <div class="v2-notification">
+            <button
+              type="button"
+              aria-label="查看通知"
+              :aria-expanded="notificationOpen"
+              @click="notificationOpen = !notificationOpen"
+            >
+              <el-icon><Bell /></el-icon>
+            </button>
+            <div v-if="notificationOpen" class="v2-notification__panel">
+              <strong>系统通知</strong>
+              <span>业务提醒会在对应工作台中显示。</span>
+            </div>
+          </div>
           <div class="v2-topbar__account">
-            <span>{{ authStore.displayName }}</span>
+            <span class="v2-topbar__avatar" aria-hidden="true">{{ operatorInitial }}</span>
+            <span class="v2-topbar__account-copy">
+              <strong>{{ authStore.displayName }}</strong>
+              <small>{{ operatorRole }}</small>
+            </span>
             <AppButton
               v-if="authStore.isAuthenticated"
               variant="ghost"
@@ -182,6 +235,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch, type Compon
 import { useRoute, useRouter } from 'vue-router';
 import {
   ArrowDown,
+  Bell,
   Collection,
   DataAnalysis,
   Expand,
@@ -190,6 +244,7 @@ import {
   Menu as MenuIcon,
   Monitor,
   Moon,
+  Search,
   Setting,
   Sunny
 } from '@element-plus/icons-vue';
@@ -214,6 +269,9 @@ const mobileMenuOpen = ref(false);
 const sidebarCollapsed = ref(false);
 const openSectionKey = ref<string | null>(null);
 const currentTheme = ref<V2Theme>(getPreferredV2Theme());
+const globalSearchQuery = ref('');
+const globalSearchOpen = ref(false);
+const notificationOpen = ref(false);
 const contentElement = ref<HTMLElement | null>(null);
 const pageTitleElement = ref<HTMLElement | null>(null);
 const liveMessage = ref('');
@@ -246,6 +304,26 @@ const visibleNavigationSections = computed(() =>
       items: section.items.filter((item) => hasUserPermission(authStore.user, item.permission))
     }))
     .filter((section) => section.items.length)
+);
+const searchableModules = computed(() =>
+  visibleNavigationSections.value.flatMap((section) =>
+    section.items.map((item) => ({ ...item, group: section.title }))
+  )
+);
+const globalSearchResults = computed(() => {
+  const keyword = globalSearchQuery.value.toLocaleLowerCase('zh-CN');
+  if (!keyword) return [];
+  return searchableModules.value
+    .filter(
+      (item) =>
+        item.title.toLocaleLowerCase('zh-CN').includes(keyword) ||
+        item.group.toLocaleLowerCase('zh-CN').includes(keyword)
+    )
+    .slice(0, 6);
+});
+const operatorInitial = computed(() => authStore.displayName.trim().slice(0, 1) || '管');
+const operatorRole = computed(() =>
+  authStore.user?.roles?.includes('admin') ? '管理员' : '运营成员'
 );
 
 watch(
@@ -288,6 +366,23 @@ function closeMobileMenu() {
   mobileMenuOpen.value = false;
 }
 
+function closeGlobalSearch() {
+  window.setTimeout(() => {
+    globalSearchOpen.value = false;
+  }, 120);
+}
+
+async function openSearchResult(path: string) {
+  globalSearchOpen.value = false;
+  globalSearchQuery.value = '';
+  if (route.path !== path) await router.push(path);
+}
+
+function openFirstSearchResult() {
+  const firstResult = globalSearchResults.value[0];
+  if (firstResult) void openSearchResult(firstResult.route);
+}
+
 function toggleSidebar() {
   sidebarCollapsed.value = !sidebarCollapsed.value;
   if (!sidebarCollapsed.value && !openSectionKey.value) {
@@ -318,11 +413,18 @@ function setTheme(theme: V2Theme) {
 }
 
 function handleKeydown(event: KeyboardEvent) {
+  if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+    event.preventDefault();
+    globalSearchOpen.value = true;
+    document.querySelector<HTMLInputElement>('.v2-global-search input')?.focus();
+    return;
+  }
   if (event.key === 'Tab' || event.key === 'Enter' || event.key === ' ') {
     keyboardNavigation = true;
   }
   if (event.key === 'Escape') {
     closeMobileMenu();
+    notificationOpen.value = false;
   }
 }
 

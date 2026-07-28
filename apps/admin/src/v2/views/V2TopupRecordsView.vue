@@ -10,8 +10,14 @@
     <section v-if="filters.accountId" class="v2-topup-records-scope" aria-label="当前 ID 记录范围">
       <div>
         <span>当前只显示</span>
-        <strong>{{ filters.accountLabel || '指定 ID' }}</strong>
-        <small>完整加卡和余额流水均按该 ID 筛选</small>
+        <div class="v2-topup-records-scope__title">
+          <strong>{{ filters.accountLabel || '指定 ID' }}</strong>
+          <FeatureHelp
+            title="记录筛选范围"
+            text="完整加卡和余额流水均按该 ID 筛选。"
+            placement="right"
+          />
+        </div>
       </div>
       <AppButton size="small" variant="ghost" title="清除 ID 筛选" @click="clearAccountScope">
         <el-icon><Close /></el-icon>
@@ -118,6 +124,8 @@
         <template v-if="activeTab === 'giftCards'">
           <el-table
             :aria-busy="giftCardLoading"
+            scrollbar-always-on
+            show-overflow-tooltip
             class="v2-records-table v2-topup-records-table"
             :data="giftCards"
             row-key="id"
@@ -126,7 +134,7 @@
             <template #empty>
               <div class="v2-records-empty">
                 <strong>暂无加卡记录</strong>
-                <span>当前筛选条件下没有真实入账记录</span>
+                <span>当前筛选条件下没有入账记录</span>
                 <AppButton variant="ghost" @click="resetFilters">重置筛选</AppButton>
               </div>
             </template>
@@ -146,12 +154,10 @@
               <template #default="{ row }">¥{{ formatDecimal(row.exchangeRate, 8) }}</template>
             </el-table-column>
             <el-table-column label="加入 ID" min-width="190">
-              <template #default="{ row }">
-                <div class="v2-topup-records-account">
-                  <strong>{{ row.account.appleIdMasked }}</strong>
-                  <span>{{ row.account.country.name }}</span>
-                </div>
-              </template>
+              <template #default="{ row }">{{ row.account.appleIdMasked }}</template>
+            </el-table-column>
+            <el-table-column label="国家" min-width="105">
+              <template #default="{ row }">{{ row.account.country.name }}</template>
             </el-table-column>
             <el-table-column label="供应商" min-width="125">
               <template #default="{ row }">{{ row.supplier?.name || '-' }}</template>
@@ -271,7 +277,7 @@
             </article>
             <div v-if="!giftCards.length" class="v2-records-empty">
               <strong>暂无加卡记录</strong>
-              <span>当前筛选条件下没有真实入账记录</span>
+              <span>当前筛选条件下没有入账记录</span>
             </div>
           </div>
 
@@ -280,6 +286,7 @@
             <el-pagination
               v-model:current-page="giftCardQuery.page"
               v-model:page-size="giftCardQuery.pageSize"
+              v-pagination-label
               background
               :page-sizes="[10, 20, 50, 100]"
               layout="sizes, prev, pager, next"
@@ -293,6 +300,8 @@
         <template v-else>
           <el-table
             :aria-busy="ledgerLoading"
+            scrollbar-always-on
+            show-overflow-tooltip
             class="v2-records-table v2-topup-ledger-table"
             :data="ledgerEntries"
             row-key="id"
@@ -320,12 +329,10 @@
               <template #default="{ row }">{{ row.giftCard?.codeMasked || '-' }}</template>
             </el-table-column>
             <el-table-column label="ID 账号" min-width="185">
-              <template #default="{ row }">
-                <div class="v2-topup-records-account">
-                  <strong>{{ row.account.appleIdMasked }}</strong>
-                  <span>{{ row.account.country.name }}</span>
-                </div>
-              </template>
+              <template #default="{ row }">{{ row.account.appleIdMasked }}</template>
+            </el-table-column>
+            <el-table-column label="国家" min-width="105">
+              <template #default="{ row }">{{ row.account.country.name }}</template>
             </el-table-column>
             <el-table-column
               prop="balanceAmount"
@@ -339,10 +346,11 @@
                 </strong>
               </template>
             </el-table-column>
-            <el-table-column label="余额快照" min-width="155">
-              <template #default="{ row }">
-                {{ formatDecimal(row.balanceBefore) }} → {{ formatDecimal(row.balanceAfter) }}
-              </template>
+            <el-table-column label="变动前余额" min-width="120">
+              <template #default="{ row }">{{ formatDecimal(row.balanceBefore) }}</template>
+            </el-table-column>
+            <el-table-column label="变动后余额" min-width="120">
+              <template #default="{ row }">{{ formatDecimal(row.balanceAfter) }}</template>
             </el-table-column>
             <el-table-column prop="costAmount" label="成本变动" min-width="125" sortable="custom">
               <template #default="{ row }">
@@ -351,10 +359,11 @@
                 </strong>
               </template>
             </el-table-column>
-            <el-table-column label="成本快照" min-width="170">
-              <template #default="{ row }">
-                ¥{{ formatDecimal(row.costBefore) }} → ¥{{ formatDecimal(row.costAfter) }}
-              </template>
+            <el-table-column label="变动前成本" min-width="125">
+              <template #default="{ row }">¥{{ formatDecimal(row.costBefore) }}</template>
+            </el-table-column>
+            <el-table-column label="变动后成本" min-width="125">
+              <template #default="{ row }">¥{{ formatDecimal(row.costAfter) }}</template>
             </el-table-column>
             <el-table-column label="平均成本" min-width="135">
               <template #default="{ row }">
@@ -426,6 +435,7 @@
             <el-pagination
               v-model:current-page="ledgerQuery.page"
               v-model:page-size="ledgerQuery.pageSize"
+              v-pagination-label
               background
               :page-sizes="[10, 20, 50, 100]"
               layout="sizes, prev, pager, next"
@@ -538,6 +548,7 @@ import { ElMessage } from 'element-plus/es/components/message/index.mjs';
 import { useRoute, useRouter } from 'vue-router';
 import { getApiErrorMessage } from '@/api/client';
 import AppButton from '@/components/ui/AppButton.vue';
+import FeatureHelp from '@/components/ui/FeatureHelp.vue';
 import { useAuthStore } from '@/stores/auth';
 import { hasUserPermission } from '@/utils/permissions';
 import { idBusinessV2BalancesApi } from '@/v2/api/balances';

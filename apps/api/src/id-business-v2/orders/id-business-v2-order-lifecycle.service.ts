@@ -41,7 +41,6 @@ const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3
 const IDEMPOTENCY_KEY_PATTERN = /^[A-Za-z0-9._:-]{8,100}$/;
 const DECIMAL_PATTERN = /^\d+(\.\d{1,4})?$/;
 const MAX_AMOUNT = new PrismaNamespace.Decimal('99999999999999.9999');
-const MAX_SORT_ORDER = 1_000_000;
 const ROUNDING_MODE = PrismaNamespace.Decimal.ROUND_HALF_UP;
 const FULLY_EDITABLE_STATUSES = new Set<IdBusinessV2OrderStatus>(['draft', 'pending']);
 const EDITABLE_STATUSES = new Set<IdBusinessV2OrderStatus>([
@@ -206,8 +205,6 @@ export class IdBusinessV2OrderLifecycleService {
             )
           : null;
         const website = this.resolveWebsiteAccount(dto, order);
-        const sortOrder =
-          dto.sortOrder === undefined ? order.sortOrder : this.normalizeSortOrder(dto.sortOrder);
         const remark =
           dto.remark === undefined
             ? order.remark
@@ -243,7 +240,6 @@ export class IdBusinessV2OrderLifecycleService {
             profitAmount,
             openedAt,
             dueAt,
-            sortOrder,
             remark,
             updatedByUserId: operator?.id
           }
@@ -326,7 +322,6 @@ export class IdBusinessV2OrderLifecycleService {
               profitAmount: profitAmount?.toString() ?? null,
               openedAt,
               dueAt,
-              sortOrder,
               remark,
               lockScope,
               lockRecreated: lockSensitiveChanged,
@@ -978,7 +973,6 @@ export class IdBusinessV2OrderLifecycleService {
       profitAmount: order.profitAmount?.toString() ?? null,
       openedAt: order.openedAt,
       dueAt: order.dueAt,
-      sortOrder: order.sortOrder,
       remark: order.remark,
       status: order.status,
       statusChangedAt: order.statusChangedAt,
@@ -1019,7 +1013,6 @@ export class IdBusinessV2OrderLifecycleService {
       'openedAt',
       'dueAt',
       'lockScope',
-      'sortOrder',
       'remark'
     ];
     if (!mutableKeys.some((key) => dto[key] !== undefined)) {
@@ -1097,14 +1090,6 @@ export class IdBusinessV2OrderLifecycleService {
       return value;
     }
     throw new BadRequestException('锁定范围无效');
-  }
-
-  private normalizeSortOrder(value: unknown) {
-    const sortOrder = Number(value);
-    if (!Number.isInteger(sortOrder) || Math.abs(sortOrder) > MAX_SORT_ORDER) {
-      throw new BadRequestException(`排序必须是 ${-MAX_SORT_ORDER} 到 ${MAX_SORT_ORDER} 的整数`);
-    }
-    return sortOrder;
   }
 
   private normalizeReason(value: unknown) {

@@ -1,5 +1,12 @@
 <template>
   <section class="v2-records-page">
+    <V2StatusStrip
+      :items="renewalStatusStripItems"
+      :active-key="query.dueStatus"
+      aria-label="当前页续费到期分布"
+      @select="selectDueStatus"
+    />
+
     <section class="v2-records-toolbar v2-renewals-toolbar" aria-label="续费记录筛选">
       <el-input
         v-model="query.keyword"
@@ -104,6 +111,8 @@
       <section class="v2-records-list">
         <el-table
           :aria-busy="loading"
+          scrollbar-always-on
+          show-overflow-tooltip
           class="v2-records-table"
           :data="items"
           row-key="id"
@@ -117,22 +126,19 @@
           </template>
 
           <el-table-column
-            prop="sortOrder"
-            label="排序"
-            width="68"
+            prop="customer"
+            label="客户"
+            min-width="120"
             fixed="left"
             sortable="custom"
-          />
-          <el-table-column prop="customer" label="客户" min-width="120" sortable="custom">
+          >
             <template #default="{ row }">{{ row.customer.name }}</template>
           </el-table-column>
           <el-table-column prop="account" label="ID账号" min-width="165" sortable="custom">
-            <template #default="{ row }">
-              <div class="v2-renewal-account">
-                <strong>{{ row.account.appleIdMasked }}</strong>
-                <span>{{ row.account.country.name }}</span>
-              </div>
-            </template>
+            <template #default="{ row }">{{ row.account.appleIdMasked }}</template>
+          </el-table-column>
+          <el-table-column label="国家" min-width="105">
+            <template #default="{ row }">{{ row.account.country.name }}</template>
           </el-table-column>
           <el-table-column label="客户网站账号" min-width="150">
             <template #default="{ row }">{{ row.maskedWebsiteAccount || '-' }}</template>
@@ -240,6 +246,7 @@
           <el-pagination
             v-model:current-page="query.page"
             v-model:page-size="query.pageSize"
+            v-pagination-label
             background
             :page-sizes="[10, 20, 50, 100]"
             layout="sizes, prev, pager, next"
@@ -452,6 +459,7 @@ import V2ConfirmDialog from '@/v2/components/V2ConfirmDialog.vue';
 import V2FormDrawer from '@/v2/components/V2FormDrawer.vue';
 import V2AsyncRegion from '@/v2/components/V2AsyncRegion.vue';
 import V2FilterDisclosure from '@/v2/components/V2FilterDisclosure.vue';
+import V2StatusStrip, { type V2StatusStripItem } from '@/v2/components/V2StatusStrip.vue';
 import type {
   V2ManualRenewalOptions,
   V2RenewalDueStatus,
@@ -580,6 +588,24 @@ const canSubmitRenewal = computed(() => {
     form.dueAt.getTime() > Date.now()
   );
 });
+const renewalStatusStripItems = computed<V2StatusStripItem[]>(() => {
+  const counts = new Map<V2RenewalDueStatus, number>();
+  for (const item of items.value) {
+    counts.set(item.status.code, (counts.get(item.status.code) ?? 0) + 1);
+  }
+  const tones: Record<V2RenewalDueStatus, V2StatusStripItem['tone']> = {
+    due_within_1_hour: 'danger',
+    due_within_23_hours: 'warning',
+    due_within_7_days: 'primary',
+    expired: 'danger'
+  };
+  return dueStatusOptions.map((option) => ({
+    key: option.value,
+    label: option.value === 'expired' ? option.label : option.label.replace('到期', ''),
+    count: counts.get(option.value) ?? 0,
+    tone: tones[option.value]
+  }));
+});
 const confirmationMessage = computed(() => {
   const renewal = selectedRenewal.value;
   const service = availableServices.value.find((item) => item.id === form.serviceOptionId);
@@ -679,6 +705,12 @@ function handleFilterChange() {
   void loadWorkbench();
 }
 
+function selectDueStatus(key: string) {
+  const dueStatus = key as V2RenewalDueStatus;
+  query.dueStatus = query.dueStatus === dueStatus ? '' : dueStatus;
+  handleFilterChange();
+}
+
 function handlePageSizeChange() {
   query.page = 1;
   void loadWorkbench();
@@ -686,7 +718,6 @@ function handlePageSizeChange() {
 
 function handleSortChange(sort: { prop?: string; order?: 'ascending' | 'descending' | null }) {
   const supported: Array<NonNullable<V2RenewalWorkbenchQuery['sortBy']>> = [
-    'sortOrder',
     'customer',
     'account',
     'currentBalance',
@@ -764,7 +795,6 @@ async function submitRenewal() {
       openedAt: form.openedAt.toISOString(),
       dueAt: form.dueAt.toISOString(),
       idempotencyKey: idempotencyKey.value,
-      sortOrder: renewal.sortOrder,
       remark: form.remark.trim() || null
     });
     ElMessage.success(

@@ -54,7 +54,7 @@
   }
 }
 
-@media (max-width: 760px) {
+@media (max-width: 900px) {
   .v2-activation-detail dl {
     grid-template-columns: 1fr;
   }

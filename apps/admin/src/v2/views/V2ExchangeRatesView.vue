@@ -184,7 +184,14 @@
           @retry="loadRuns"
         >
           <section class="v2-exchange-list">
-            <el-table :aria-busy="runLoading" class="v2-exchange-table" :data="runs" row-key="id">
+            <el-table
+              :aria-busy="runLoading"
+              scrollbar-always-on
+              show-overflow-tooltip
+              class="v2-exchange-table"
+              :data="runs"
+              row-key="id"
+            >
               <template #empty>
                 <div class="v2-records-empty">
                   <strong>暂无联网采集记录</strong>
@@ -297,6 +304,7 @@
               <el-pagination
                 v-model:current-page="runQuery.page"
                 v-model:page-size="runQuery.pageSize"
+                v-pagination-label
                 background
                 :page-sizes="[10, 20, 50, 100]"
                 layout="sizes, prev, pager, next"
@@ -344,6 +352,8 @@
           <section class="v2-exchange-list">
             <el-table
               :aria-busy="manualLoading"
+              scrollbar-always-on
+              show-overflow-tooltip
               class="v2-exchange-table"
               :data="manualEntries"
               row-key="id"
@@ -357,15 +367,23 @@
               <el-table-column label="记录时间" width="170" fixed="left">
                 <template #default="{ row }">{{ formatDate(row.recordedAt) }}</template>
               </el-table-column>
-              <el-table-column label="Binance 买入 / 卖出" min-width="178">
+              <el-table-column label="Binance 买入" min-width="130">
                 <template #default="{ row }">
-                  {{ formatRate(row.binanceMerchantBuyRateToRmb) }} /
+                  {{ formatRate(row.binanceMerchantBuyRateToRmb) }}
+                </template>
+              </el-table-column>
+              <el-table-column label="Binance 卖出" min-width="130">
+                <template #default="{ row }">
                   {{ formatRate(row.binanceMerchantSellRateToRmb) }}
                 </template>
               </el-table-column>
-              <el-table-column label="OKX 买入 / 卖出" min-width="168">
+              <el-table-column label="OKX 买入" min-width="120">
                 <template #default="{ row }">
-                  {{ formatRate(row.okxMerchantBuyRateToRmb) }} /
+                  {{ formatRate(row.okxMerchantBuyRateToRmb) }}
+                </template>
+              </el-table-column>
+              <el-table-column label="OKX 卖出" min-width="120">
+                <template #default="{ row }">
                   {{ formatRate(row.okxMerchantSellRateToRmb) }}
                 </template>
               </el-table-column>
@@ -450,6 +468,7 @@
               <el-pagination
                 v-model:current-page="manualQuery.page"
                 v-model:page-size="manualQuery.pageSize"
+                v-pagination-label
                 background
                 :page-sizes="[10, 20, 50, 100]"
                 layout="sizes, prev, pager, next"
@@ -547,7 +566,13 @@
             </div>
             <div v-if="runDetail.error" class="v2-exchange-detail__wide">
               <dt>失败原因</dt>
-              <dd>{{ runDetail.error.message || runDetail.error.code }}</dd>
+              <dd>{{ failureLabel(runDetail) }}</dd>
+            </div>
+            <div v-if="runDetail.error" class="v2-exchange-detail__wide">
+              <dt>技术代码</dt>
+              <dd>
+                <code>{{ runDetail.error.code }}</code>
+              </dd>
             </div>
           </dl>
           <section
@@ -584,17 +609,22 @@
               </div>
             </dl>
             <div class="v2-exchange-samples">
-              <el-table :data="provider.validSamples" size="small" row-key="sourceAdId">
+              <el-table
+                scrollbar-always-on
+                show-overflow-tooltip
+                :data="provider.validSamples"
+                size="small"
+                row-key="sourceAdId"
+              >
                 <el-table-column prop="sourceAdId" label="公开广告编号" min-width="180" />
                 <el-table-column label="价格" width="92">
                   <template #default="{ row }">{{ formatRate(row.priceToRmb) }}</template>
                 </el-table-column>
-                <el-table-column label="成交限额" min-width="160">
-                  <template #default="{ row }"
-                    >¥{{ formatAmount(row.minAmountRmb) }} - ¥{{
-                      formatAmount(row.maxAmountRmb)
-                    }}</template
-                  >
+                <el-table-column label="最低成交额" min-width="120">
+                  <template #default="{ row }">¥{{ formatAmount(row.minAmountRmb) }}</template>
+                </el-table-column>
+                <el-table-column label="最高成交额" min-width="120">
+                  <template #default="{ row }">¥{{ formatAmount(row.maxAmountRmb) }}</template>
                 </el-table-column>
                 <el-table-column prop="completedOrderCount" label="完成订单" width="96" />
                 <el-table-column label="完成率" width="88">
@@ -723,6 +753,27 @@ import '@/v2/styles/exchange-rates.css';
 
 const RATE_PATTERN = /^\d{1,10}(?:\.\d{1,8})?$/;
 const defaultIntervals = [5, 15, 30, 60, 180, 360, 720, 1440];
+const failureReasonByCode: Record<string, string> = {
+  binance_otc_http_error: '平台接口返回异常',
+  binance_otc_timeout: '请求超时',
+  binance_otc_network_error: '网络连接失败',
+  binance_otc_invalid_response: '返回数据格式异常',
+  binance_otc_provider_error: '平台拒绝了采集请求',
+  binance_otc_empty_side: '未返回有效报价',
+  binance_otc_invalid_target: '成交额参数无效',
+  okx_otc_http_error: '平台接口返回异常',
+  okx_otc_timeout: '请求超时',
+  okx_otc_network_error: '网络连接失败',
+  okx_otc_invalid_response: '返回数据格式异常',
+  okx_otc_provider_error: '平台拒绝了采集请求',
+  okx_otc_empty_side: '未返回有效报价',
+  okx_otc_invalid_target: '成交额参数无效',
+  otc_average_provider_collection_failed: '至少一个平台采集失败',
+  otc_average_invalid_collection: '采集结果无效',
+  otc_average_insufficient_valid_quotes: '有效报价数量不足',
+  exchange_rate_stale_run_recovered: '超时采集任务已自动终止',
+  exchange_rate_unexpected_failure: '采集过程发生未知错误'
+};
 const authStore = useAuthStore();
 const activeTab = ref<'automatic' | 'manual'>('automatic');
 const overview = ref<V2ExchangeRateOverview | null>(null);
@@ -779,9 +830,9 @@ const manualForm = reactive({
 const latestFailureDescription = computed(() => {
   const run = overview.value?.latestRun;
   if (!run?.error) return '';
-  return `${providerLabel(run.error.provider)} ${sideLabel(run.error.side)}：${
-    run.error.message || run.error.code
-  }。上次成功值已标记过期，不会自动带入加卡。`;
+  return `${providerLabel(run.error.provider)} ${sideLabel(run.error.side)}：${failureReason(
+    run.error
+  )}。上次成功值已标记过期，不会自动带入加卡。`;
 });
 const manualPreview = computed(() => {
   const values = [
@@ -1088,9 +1139,14 @@ function sideLabel(side: string | null | undefined) {
   if (side === 'merchant_sell') return '商家卖出';
   return '';
 }
-function failureLabel(run: V2ExchangeRateRun) {
+function failureLabel(run: Pick<V2ExchangeRateRun, 'error'>) {
   if (!run.error) return '-';
-  return `${providerLabel(run.error.provider)} ${sideLabel(run.error.side)} ${run.error.code}`.trim();
+  return `${providerLabel(run.error.provider)} ${sideLabel(run.error.side)} ${failureReason(
+    run.error
+  )}`.trim();
+}
+function failureReason(error: NonNullable<V2ExchangeRateRun['error']>) {
+  return failureReasonByCode[error.code] || error.message || '采集失败，请查看批次详情';
 }
 function operatorName(entry: V2ExchangeRateEntry) {
   return entry.createdBy?.displayName || entry.createdBy?.username || '-';

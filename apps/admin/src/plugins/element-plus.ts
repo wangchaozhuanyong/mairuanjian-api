@@ -21,6 +21,7 @@ export const V2_WORKSPACE_COMPONENTS = [
   'ElInput',
   'ElOption',
   'ElPagination',
+  'ElPopover',
   'ElSelect',
   'ElTable',
   'ElTableColumn',
@@ -50,7 +51,7 @@ const ElTableWithDefaults = defineComponent({
       h(
         AsyncElTable,
         {
-          fit: false,
+          fit: true,
           tableLayout: 'auto',
           ...attrs
         },

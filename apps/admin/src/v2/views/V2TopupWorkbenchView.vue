@@ -89,6 +89,8 @@
       <section class="v2-records-list">
         <el-table
           :aria-busy="loading"
+          scrollbar-always-on
+          show-overflow-tooltip
           class="v2-records-table v2-topup-table"
           :data="items"
           row-key="id"
@@ -104,32 +106,25 @@
 
           <el-table-column
             prop="appleId"
-            label="ID 账号 / 国家"
-            min-width="218"
+            label="ID 账号"
+            min-width="190"
             fixed="left"
             sortable="custom"
           >
             <template #default="{ row }">
-              <div class="v2-table-stack">
-                <strong class="v2-topup-account">{{ row.appleIdMasked }}</strong>
-                <span>{{ row.country.name }} · 排序 {{ row.sortOrder }}</span>
-              </div>
+              <strong class="v2-topup-account v2-table-cell">{{ row.appleIdMasked }}</strong>
             </template>
           </el-table-column>
-          <el-table-column
-            prop="currentBalance"
-            label="余额 / 平均成本"
-            min-width="148"
-            sortable="custom"
-          >
-            <template #default="{ row }">
-              <div class="v2-table-stack v2-table-stack--money">
-                <strong>{{ formatDecimal(row.currentBalance) }}</strong>
-                <span>均本 ¥{{ formatDecimal(row.averageCost, 8) }}</span>
-              </div>
-            </template>
+          <el-table-column label="国家" min-width="105">
+            <template #default="{ row }">{{ row.country.name }}</template>
           </el-table-column>
-          <el-table-column label="业务记录" min-width="180">
+          <el-table-column prop="currentBalance" label="余额" min-width="105" sortable="custom">
+            <template #default="{ row }">{{ formatDecimal(row.currentBalance) }}</template>
+          </el-table-column>
+          <el-table-column label="平均成本" min-width="130">
+            <template #default="{ row }">¥{{ formatDecimal(row.averageCost, 8) }}</template>
+          </el-table-column>
+          <el-table-column label="加卡记录" min-width="125">
             <template #default="{ row }">
               <div class="v2-topup-record-links">
                 <AppButton
@@ -151,31 +146,39 @@
                 >
                   <el-icon><RefreshLeft /></el-icon>
                 </AppButton>
-                <AppButton
-                  size="small"
-                  variant="ghost"
-                  title="查看该 ID 的完整余额变动"
-                  @click="openAccountRecords(row, 'ledger')"
-                >
-                  <el-icon><DataAnalysis /></el-icon>
-                  流水 {{ row.balanceChangeCount }}
-                </AppButton>
               </div>
             </template>
           </el-table-column>
-          <el-table-column label="最近活动" min-width="142">
+          <el-table-column label="余额流水" min-width="125">
             <template #default="{ row }">
-              <div class="v2-table-stack">
-                <span :title="row.lastTopupAt ? formatDate(row.lastTopupAt) : undefined">
-                  加卡 {{ formatElapsed(row.lastTopupAt) }}
-                </span>
-                <span>更新 {{ formatElapsed(row.updatedAt) }}</span>
-              </div>
+              <AppButton
+                size="small"
+                variant="ghost"
+                title="查看该 ID 的完整余额变动"
+                @click="openAccountRecords(row, 'ledger')"
+              >
+                <el-icon><DataAnalysis /></el-icon>
+                流水 {{ row.balanceChangeCount }}
+              </AppButton>
             </template>
+          </el-table-column>
+          <el-table-column label="最近加卡" min-width="130">
+            <template #default="{ row }">
+              <span :title="row.lastTopupAt ? formatDate(row.lastTopupAt) : undefined">
+                {{ formatElapsed(row.lastTopupAt) }}
+              </span>
+            </template>
+          </el-table-column>
+          <el-table-column prop="updatedAt" label="更新时间" min-width="130" sortable="custom">
+            <template #default="{ row }">{{ formatElapsed(row.updatedAt) }}</template>
           </el-table-column>
           <el-table-column label="当前业务" min-width="185">
             <template #default="{ row }">
-              <div v-if="row.currentServices.length" class="v2-topup-service-tags">
+              <div
+                v-if="row.currentServices.length"
+                class="v2-topup-service-tags"
+                :title="row.currentServices.map(servicePath).join('、')"
+              >
                 <el-tag
                   v-for="service in row.currentServices"
                   :key="service.id"
@@ -218,7 +221,7 @@
             <header>
               <div>
                 <strong>{{ item.appleIdMasked }}</strong>
-                <span>{{ item.country.name }} / 排序 {{ item.sortOrder }}</span>
+                <span>{{ item.country.name }}</span>
               </div>
               <el-tag :type="item.status.code === 'normal' ? 'success' : 'warning'" effect="plain">
                 {{ item.status.name }}
@@ -345,6 +348,7 @@
           <el-pagination
             v-model:current-page="query.page"
             v-model:page-size="query.pageSize"
+            v-pagination-label
             background
             :page-sizes="[10, 20, 50, 100]"
             layout="sizes, prev, pager, next"
@@ -763,8 +767,8 @@ const query = reactive({
   balanceMin: '',
   balanceMax: '',
   onlyNormal: true,
-  sortBy: 'sortOrder' as V2TopupWorkbenchSortBy,
-  sortOrder: 'asc' as 'asc' | 'desc'
+  sortBy: 'updatedAt' as V2TopupWorkbenchSortBy,
+  sortOrder: 'desc' as 'asc' | 'desc'
 });
 
 async function loadInitialData() {
@@ -866,8 +870,8 @@ function resetFilters() {
     balanceMin: '',
     balanceMax: '',
     onlyNormal: true,
-    sortBy: 'sortOrder',
-    sortOrder: 'asc'
+    sortBy: 'updatedAt',
+    sortOrder: 'desc'
   });
   void loadWorkbench();
 }
@@ -878,17 +882,11 @@ function handlePageSizeChange() {
 }
 
 function handleSortChange(sort: { prop?: string; order?: 'ascending' | 'descending' | null }) {
-  const supported = [
-    'sortOrder',
-    'appleId',
-    'currentBalance',
-    'balanceCostAmount',
-    'updatedAt'
-  ] as const;
+  const supported = ['appleId', 'currentBalance', 'balanceCostAmount', 'updatedAt'] as const;
   query.sortBy =
     sort.prop && supported.includes(sort.prop as (typeof supported)[number])
       ? (sort.prop as V2TopupWorkbenchSortBy)
-      : 'sortOrder';
+      : 'updatedAt';
   query.sortOrder = sort.order === 'descending' ? 'desc' : 'asc';
   query.page = 1;
   void loadWorkbench();

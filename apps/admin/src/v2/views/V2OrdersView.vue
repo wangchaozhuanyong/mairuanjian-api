@@ -87,6 +87,8 @@
       <section class="v2-records-list">
         <el-table
           :aria-busy="loading"
+          scrollbar-always-on
+          show-overflow-tooltip
           class="v2-records-table"
           :data="items"
           row-key="id"
@@ -108,50 +110,43 @@
             sortable="custom"
           >
             <template #default="{ row }">
-              <div class="v2-table-stack">
-                <strong class="v2-order-number">{{ row.orderNo }}</strong>
-                <span class="v2-order-date">{{ formatDate(row.createdAt) }}</span>
-              </div>
+              <strong class="v2-order-number v2-table-cell">{{ row.orderNo }}</strong>
             </template>
           </el-table-column>
-          <el-table-column label="客户 / 业务" min-width="185">
+          <el-table-column prop="createdAt" label="创建时间" min-width="165" sortable="custom">
+            <template #default="{ row }">{{ formatDate(row.createdAt) }}</template>
+          </el-table-column>
+          <el-table-column label="客户" min-width="140">
             <template #default="{ row }">
-              <div class="v2-table-stack">
-                <strong>{{ row.customer.name }}</strong>
-                <span>{{ row.service.name }}</span>
-              </div>
+              <strong class="v2-table-cell">{{ row.customer.name }}</strong>
             </template>
           </el-table-column>
-          <el-table-column label="使用 ID" min-width="190">
+          <el-table-column label="业务" min-width="150">
+            <template #default="{ row }">{{ row.service.name }}</template>
+          </el-table-column>
+          <el-table-column label="使用 ID" min-width="190" show-overflow-tooltip>
             <template #default="{ row }">
-              <div class="v2-table-stack">
-                <strong>{{ row.account?.appleIdMasked || '-' }}</strong>
-                <span>{{ row.maskedWebsiteAccount || '未填写网站账号' }}</span>
-              </div>
+              <strong class="v2-table-cell">{{ row.account?.appleIdMasked || '-' }}</strong>
             </template>
           </el-table-column>
-          <el-table-column
-            prop="receivedAmount"
-            label="实收 / 利润"
-            min-width="132"
-            sortable="custom"
-          >
+          <el-table-column label="客户网站账号" min-width="170" show-overflow-tooltip>
+            <template #default="{ row }">{{ row.maskedWebsiteAccount || '-' }}</template>
+          </el-table-column>
+          <el-table-column prop="receivedAmount" label="实收金额" min-width="120" sortable="custom">
+            <template #default="{ row }">¥{{ formatDecimal(row.receivedAmount) }}</template>
+          </el-table-column>
+          <el-table-column prop="profitAmount" label="利润" min-width="115" sortable="custom">
             <template #default="{ row }">
-              <div class="v2-table-stack v2-table-stack--money">
-                <strong>¥{{ formatDecimal(row.receivedAmount) }}</strong>
-                <span :class="profitClass(row.profitAmount)">
-                  利润 ¥{{ formatNullableDecimal(row.profitAmount) }}
-                </span>
-              </div>
+              <strong :class="profitClass(row.profitAmount)">
+                ¥{{ formatNullableDecimal(row.profitAmount) }}
+              </strong>
             </template>
           </el-table-column>
-          <el-table-column prop="dueAt" label="开通 / 到期" min-width="170" sortable="custom">
-            <template #default="{ row }">
-              <div class="v2-table-stack">
-                <span>开 {{ formatDate(row.openedAt) }}</span>
-                <strong>到 {{ formatDate(row.dueAt) }}</strong>
-              </div>
-            </template>
+          <el-table-column prop="openedAt" label="开通时间" min-width="165" sortable="custom">
+            <template #default="{ row }">{{ formatDate(row.openedAt) }}</template>
+          </el-table-column>
+          <el-table-column prop="dueAt" label="到期时间" min-width="165" sortable="custom">
+            <template #default="{ row }">{{ formatDate(row.dueAt) }}</template>
           </el-table-column>
           <el-table-column prop="status" label="状态" width="108" sortable="custom">
             <template #default="{ row }">
@@ -369,6 +364,7 @@
           <el-pagination
             v-model:current-page="query.page"
             v-model:page-size="query.pageSize"
+            v-pagination-label
             background
             :page-sizes="[10, 20, 50, 100]"
             layout="sizes, prev, pager, next"

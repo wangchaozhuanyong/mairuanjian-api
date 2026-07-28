@@ -10,12 +10,33 @@
       @retry="loadEntryOptions()"
     >
       <el-alert
-        v-if="!entryOptions.countries.length || !entryOptions.customers.length"
+        v-if="missingOptionsConfiguration || missingCustomersConfiguration"
+        class="v2-order-entry-prerequisite-alert"
         type="warning"
         :title="emptyConfigurationMessage"
         show-icon
         :closable="false"
-      />
+      >
+        <div class="v2-order-entry-prerequisite-actions">
+          <span>请先补全缺失资料，再继续创建订单。</span>
+          <div>
+            <AppButton
+              v-if="missingOptionsConfiguration && canManageOptions"
+              variant="ghost"
+              @click="router.push('/v2/options')"
+            >
+              前往选项设置
+            </AppButton>
+            <AppButton
+              v-if="missingCustomersConfiguration && canViewCustomers"
+              variant="ghost"
+              @click="router.push('/v2/customers')"
+            >
+              前往客户管理
+            </AppButton>
+          </div>
+        </div>
+      </el-alert>
 
       <section class="v2-order-entry-workspace">
         <el-form
@@ -26,26 +47,22 @@
           label-position="top"
           status-icon
         >
-          <header class="v2-order-entry-section-header">
-            <div>
-              <h2>订单资料</h2>
-              <span>订单号由系统生成</span>
-            </div>
-            <AppButton
-              icon-only
-              title="重置表单"
-              :disabled="submitting || consuming || hasPendingConsumption"
-              @click="resetForm()"
-            >
-              <el-icon><RefreshLeft /></el-icon>
-            </AppButton>
-          </header>
+          <V2SectionHeading
+            class="v2-order-entry-section-header"
+            title="订单资料"
+            help="订单号由系统自动生成，提交前无需手工填写。"
+          />
 
           <div class="v2-order-entry-grid">
-            <div class="v2-order-entry-group-title">
-              <strong>业务与对象</strong>
-              <span>先选择业务，系统会按国家、状态和余额自动匹配可用 ID</span>
-            </div>
+            <V2SectionHeading
+              as="div"
+              level="h3"
+              class="v2-order-entry-group-title"
+              :step="1"
+              compact
+              title="业务与对象"
+              help="先选择业务，系统会按国家、状态和余额自动匹配可用 ID。"
+            />
             <el-form-item label="国家" prop="countryId">
               <el-select
                 v-model="form.countryId"
@@ -147,10 +164,15 @@
               </el-select>
             </el-form-item>
 
-            <div class="v2-order-entry-group-title">
-              <strong>客户与结算</strong>
-              <span>补充客户账号、收款平台与本次实收金额</span>
-            </div>
+            <V2SectionHeading
+              as="div"
+              level="h3"
+              class="v2-order-entry-group-title"
+              :step="2"
+              compact
+              title="客户与结算"
+              help="补充客户账号、收款平台与本次实收金额。"
+            />
             <el-form-item label="客户网站账号">
               <el-input
                 v-model="form.websiteAccount"
@@ -202,10 +224,15 @@
               </div>
             </el-form-item>
 
-            <div class="v2-order-entry-group-title">
-              <strong>周期与备注</strong>
-              <span>核对开通周期后再提交，创建成功会返回账务回执</span>
-            </div>
+            <V2SectionHeading
+              as="div"
+              level="h3"
+              class="v2-order-entry-group-title"
+              :step="3"
+              compact
+              title="周期与备注"
+              help="核对开通周期后再提交，创建成功会返回账务回执。"
+            />
             <el-form-item label="开通时间" prop="openedAt">
               <el-date-picker
                 v-model="form.openedAt"
@@ -255,21 +282,38 @@
         </el-form>
 
         <aside class="v2-order-entry-candidates" aria-label="自动匹配 ID">
-          <header class="v2-order-entry-section-header">
+          <V2SectionHeading
+            class="v2-order-entry-section-header"
+            title="实时核算"
+            help="根据当前订单内容自动匹配可用 ID，并预览余额、成本、手续费与利润。"
+          />
+
+          <dl class="v2-order-entry-live-summary">
             <div>
-              <h2>自动匹配</h2>
-              <span>{{ selectedCountry?.name || '未选择国家' }}</span>
+              <dt>匹配 Apple ID</dt>
+              <dd>{{ selectedCandidate?.appleIdMasked || '等待匹配' }}</dd>
             </div>
-            <AppButton
-              icon-only
-              title="重新匹配"
-              :loading="matchingLoading"
-              :disabled="!canMatch"
-              @click="loadCandidates"
-            >
-              <el-icon><Refresh /></el-icon>
-            </AppButton>
-          </header>
+            <div>
+              <dt>国家 / 地区</dt>
+              <dd>{{ selectedCountry?.name || '-' }}</dd>
+            </div>
+            <div>
+              <dt>账号余额（可用）</dt>
+              <dd>{{ formatDecimal(selectedCandidate?.currentBalance ?? '0') }}</dd>
+            </div>
+            <div class="is-divider">
+              <dt>预计消耗成本</dt>
+              <dd>¥{{ formatDecimal(selectedCandidate?.balanceCostAmount ?? '0') }}</dd>
+            </div>
+            <div>
+              <dt>平台手续费</dt>
+              <dd>¥{{ platformFeePreview }}</dd>
+            </div>
+            <div class="is-profit">
+              <dt>预计利润</dt>
+              <dd>¥{{ estimatedProfitPreview }}</dd>
+            </div>
+          </dl>
 
           <V2AsyncRegion
             variant="section"
@@ -379,15 +423,18 @@
 
 <script setup lang="ts">
 import { computed, nextTick, onActivated, onDeactivated, reactive, ref, watch } from 'vue';
-import { CircleCheck, Refresh, RefreshLeft } from '@element-plus/icons-vue';
+import { CircleCheck } from '@element-plus/icons-vue';
 import { ElMessage } from 'element-plus/es/components/message/index.mjs';
 import type { FormInstance, FormRules } from 'element-plus';
 import { useRouter } from 'vue-router';
 import { getApiErrorMessage } from '@/api/client';
 import AppButton from '@/components/ui/AppButton.vue';
+import { useAuthStore } from '@/stores/auth';
+import { hasUserPermission } from '@/utils/permissions';
 import { idBusinessV2OrdersApi } from '@/v2/api/orders';
 import { useV2ModuleRefresh } from '@/v2/composables/useV2Query';
 import V2AsyncRegion from '@/v2/components/V2AsyncRegion.vue';
+import V2SectionHeading from '@/v2/components/V2SectionHeading.vue';
 import type {
   ConsumeV2OrderResult,
   CreateV2OrderResult,
@@ -400,6 +447,7 @@ import { calculateOneMonthInclusiveDueAt } from '@/v2/utils/subscriptionPeriod';
 import '@/v2/styles/order-entry.css';
 
 const router = useRouter();
+const authStore = useAuthStore();
 const formRef = ref<FormInstance>();
 const optionsLoading = ref(true);
 const optionsError = ref('');
@@ -444,6 +492,19 @@ const selectedSettlementPlatform = computed(
     ) ?? null
 );
 const candidateItems = computed<V2OrderCandidate[]>(() => matchingResult.value?.items ?? []);
+const selectedCandidate = computed(
+  () => candidateItems.value.find((candidate) => candidate.id === form.accountId) ?? null
+);
+const missingOptionsConfiguration = computed(() => !entryOptions.value.countries.length);
+const missingCustomersConfiguration = computed(() => !entryOptions.value.customers.length);
+const canManageOptions = computed(() =>
+  hasUserPermission(authStore.user, 'data.dictionary.manage')
+);
+const canViewCustomers = computed(
+  () =>
+    hasUserPermission(authStore.user, 'customer.view') ||
+    hasUserPermission(authStore.user, 'customer.create')
+);
 const canMatch = computed(
   () => Boolean(form.serviceOptionId) && isPositiveDecimal(form.balanceAmount)
 );
@@ -476,6 +537,19 @@ const platformFeePreview = computed(() => {
   if (!Number.isFinite(fixedFee) || !Number.isFinite(percentageFee)) return '0.0000';
   return (fixedFee + (receivedAmount * percentageFee) / 100).toFixed(4);
 });
+const estimatedProfitPreview = computed(() => {
+  const receivedAmount = Number(form.receivedAmount);
+  const platformFee = Number(platformFeePreview.value);
+  const balanceCost = Number(selectedCandidate.value?.balanceCostAmount ?? 0);
+  if (
+    !Number.isFinite(receivedAmount) ||
+    !Number.isFinite(platformFee) ||
+    !Number.isFinite(balanceCost)
+  ) {
+    return '0.00';
+  }
+  return (receivedAmount - platformFee - balanceCost).toFixed(2);
+});
 const matchingEmptyMessage = computed(() => {
   const counts = matchingResult.value?.counts;
   if (!counts) return '';
@@ -486,8 +560,8 @@ const matchingEmptyMessage = computed(() => {
 });
 const emptyConfigurationMessage = computed(() => {
   const missing: string[] = [];
-  if (!entryOptions.value.countries.length) missing.push('国家与业务');
-  if (!entryOptions.value.customers.length) missing.push('客户');
+  if (missingOptionsConfiguration.value) missing.push('国家与业务');
+  if (missingCustomersConfiguration.value) missing.push('客户');
   return `暂无可用${missing.join('、')}资料`;
 });
 

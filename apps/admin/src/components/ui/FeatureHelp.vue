@@ -10,12 +10,14 @@
       <button
         v-bind="attrs"
         class="feature-help"
-        :aria-expanded="visible"
+        :aria-expanded="visible ? 'true' : 'false'"
+        aria-haspopup="true"
         :aria-label="accessibilityLabel"
         type="button"
         @blur="hide"
         @click.stop.prevent="toggle"
         @focus="show"
+        @keydown.esc.stop.prevent="close"
         @keydown.enter.prevent="toggle"
         @keydown.space.prevent="toggle"
         @mouseenter="show"
@@ -59,6 +61,7 @@ const props = withDefaults(
 
 const attrs = useAttrs();
 const visible = ref(false);
+const pinned = ref(false);
 const helpItems = computed(() => {
   const items = Array.isArray(props.text) ? props.text : [props.text];
   return items.map((item) => item.trim()).filter(Boolean);
@@ -74,15 +77,22 @@ function show() {
 }
 
 function hide() {
+  if (pinned.value) return;
   visible.value = false;
 }
 
 function toggle() {
-  visible.value = !visible.value;
+  pinned.value = !pinned.value;
+  visible.value = pinned.value;
+}
+
+function close() {
+  pinned.value = false;
+  visible.value = false;
 }
 
 function closeFromDocument() {
-  visible.value = false;
+  close();
 }
 
 onMounted(() => {

@@ -11,14 +11,37 @@
   gap: 8px;
 }
 
+.v2-order-entry-prerequisite-alert .el-alert__content {
+  width: 100%;
+}
+
+.v2-order-entry-prerequisite-actions {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.v2-order-entry-prerequisite-actions > span {
+  color: var(--v2-text-soft);
+  font-size: 12px;
+}
+
+.v2-order-entry-prerequisite-actions > div {
+  display: flex;
+  flex: 0 0 auto;
+  gap: 8px;
+}
+
 .v2-order-entry-workspace {
   display: grid;
   min-width: 0;
-  grid-template-columns: minmax(0, 1.55fr) minmax(300px, 0.7fr);
+  grid-template-columns: minmax(0, 1.65fr) minmax(340px, 0.72fr);
   border: 1px solid var(--v2-border);
   border-radius: var(--v3-radius);
   background: var(--v2-surface);
-  box-shadow: var(--v3-shadow-sm);
+  box-shadow: none;
 }
 
 .v2-order-entry-form,
@@ -34,37 +57,11 @@
   max-height: calc(100dvh - 108px);
   overflow: auto;
   border-left: 1px solid var(--v2-border);
-  background: var(--v2-surface-muted);
+  background: var(--v2-surface);
 }
 
 .v2-order-entry-section-header {
-  display: flex;
-  min-width: 0;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
   margin-bottom: 18px;
-}
-
-.v2-order-entry-section-header > div {
-  display: grid;
-  min-width: 0;
-  gap: 3px;
-}
-
-.v2-order-entry-section-header h2 {
-  margin: 0;
-  color: var(--v2-text);
-  font-size: 15px;
-  font-weight: 700;
-}
-
-.v2-order-entry-section-header span {
-  overflow: hidden;
-  color: var(--v2-text-soft);
-  font-size: 12px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .v2-order-entry-grid {
@@ -75,14 +72,10 @@
 }
 
 .v2-order-entry-group-title {
-  display: flex;
   min-width: 0;
   grid-column: 1 / -1;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 12px;
   margin: 8px 0 4px;
-  padding: 10px 0 8px;
+  padding: 4px 0;
   border-top: 1px solid var(--v2-border-soft);
 }
 
@@ -90,20 +83,6 @@
   margin-top: 0;
   padding-top: 0;
   border-top: 0;
-}
-
-.v2-order-entry-group-title strong {
-  color: var(--v2-text);
-  font-size: 13px;
-  font-weight: 700;
-}
-
-.v2-order-entry-group-title span {
-  overflow: hidden;
-  color: var(--v2-text-soft);
-  font-size: 11px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .v2-order-entry-grid .el-select,
@@ -159,6 +138,57 @@
 .v2-order-entry-actions strong {
   color: var(--el-color-warning);
   font-size: 13px;
+}
+
+.v2-order-entry-live-summary {
+  display: grid;
+  margin: 0 0 16px;
+  gap: 0;
+}
+
+.v2-order-entry-live-summary > div {
+  display: flex;
+  min-height: 38px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  border-bottom: 1px solid var(--v2-border-soft);
+}
+
+.v2-order-entry-live-summary > div.is-divider {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--v2-border);
+}
+
+.v2-order-entry-live-summary dt,
+.v2-order-entry-live-summary dd {
+  margin: 0;
+  font-size: 12px;
+}
+
+.v2-order-entry-live-summary dt {
+  color: var(--v2-text-soft);
+}
+
+.v2-order-entry-live-summary dd {
+  max-width: 58%;
+  overflow: hidden;
+  color: var(--v2-text);
+  font-weight: var(--v3-font-weight-semibold);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.v2-order-entry-live-summary .is-profit {
+  min-height: 58px;
+  border-bottom: 0;
+}
+
+.v2-order-entry-live-summary .is-profit dd {
+  color: var(--v2-success);
+  font-size: 24px;
+  font-weight: var(--v3-font-weight-bold);
 }
 
 .v2-order-entry-counts {
@@ -326,6 +356,15 @@
 }
 
 @media (max-width: 620px) {
+  .v2-order-entry-prerequisite-actions {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .v2-order-entry-prerequisite-actions > div {
+    flex-wrap: wrap;
+  }
+
   .v2-order-entry-form,
   .v2-order-entry-candidates {
     padding: 14px;
@@ -334,12 +373,6 @@
   .v2-order-entry-grid,
   .v2-order-entry-result {
     grid-template-columns: 1fr;
-  }
-
-  .v2-order-entry-group-title {
-    align-items: flex-start;
-    flex-direction: column;
-    gap: 4px;
   }
 
   .v2-order-entry-actions {

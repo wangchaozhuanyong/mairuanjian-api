@@ -7,7 +7,6 @@ export interface CreateIdBusinessV2CustomerDto {
   sourceOptionId?: string | null;
   tagOptionIds?: string[];
   serviceOptionIds?: string[];
-  sortOrder?: number;
   recordStatus?: IdBusinessV2RecordStatus | string;
   remark?: string | null;
 }

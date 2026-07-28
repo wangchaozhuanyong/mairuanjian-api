@@ -31,7 +31,6 @@ function makeAccount(overrides: Record<string, unknown> = {}) {
     appleIdMasked: 'us***@example.com',
     currentBalance: new Prisma.Decimal(20),
     balanceCostAmount: new Prisma.Decimal(50),
-    sortOrder: 10,
     updatedAt: new Date('2026-07-26T08:00:00.000Z'),
     countryOption: country,
     statusOption: status,
@@ -126,6 +125,12 @@ describe('IdBusinessV2TopupWorkbenchService', () => {
         }
       ]
     });
+    expect(result.items[0]).not.toHaveProperty('sortOrder');
+    expect(prisma.idBusinessV2Account.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        orderBy: [{ updatedAt: 'desc' }, { id: 'desc' }]
+      })
+    );
   });
 
   it('treats an active activation without a due date as current', async () => {
@@ -205,7 +210,11 @@ describe('IdBusinessV2TopupWorkbenchService', () => {
     const call = prisma.idBusinessV2Account.findMany.mock.calls[0]?.[0];
     expect(call.skip).toBe(10);
     expect(call.take).toBe(10);
-    expect(call.orderBy).toEqual([{ currentBalance: 'desc' }, { updatedAt: 'desc' }]);
+    expect(call.orderBy).toEqual([
+      { currentBalance: 'desc' },
+      { updatedAt: 'desc' },
+      { id: 'desc' }
+    ]);
     expect(call.where.currentBalance.gte.toString()).toBe('5.25');
     expect(call.where.currentBalance.lte.toString()).toBe('40');
   });

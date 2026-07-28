@@ -14,6 +14,7 @@ import 'element-plus/es/components/loading/style/css.mjs';
 import 'element-plus/es/components/message/style/css.mjs';
 import 'element-plus/es/components/message-box/style/css.mjs';
 import 'element-plus/es/components/pagination/style/css.mjs';
+import 'element-plus/es/components/popover/style/css.mjs';
 import 'element-plus/es/components/radio/style/css.mjs';
 import 'element-plus/es/components/select/style/css.mjs';
 import 'element-plus/es/components/skeleton/style/css.mjs';
@@ -40,6 +41,7 @@ async function bootstrapV2() {
         V2_WORKSPACE_COMPONENTS
       },
       { setAppRuntimeError, shouldIgnoreRuntimeError },
+      { v2PaginationLabel },
       { v2Router }
     ] = await Promise.all([
       import('vue'),
@@ -47,6 +49,7 @@ async function bootstrapV2() {
       import('./V2App.vue'),
       import('./plugins/element-plus'),
       import('./runtime/appRuntimeError'),
+      import('./v2/directives/paginationLabel'),
       import('./v2-router')
     ]);
     const app = createApp(V2App);
@@ -69,6 +72,7 @@ async function bootstrapV2() {
     const { useAuthStore } = await import('./stores/auth');
     await useAuthStore(pinia).initializeSession();
     app.use(elementPlusPlugin);
+    app.directive('pagination-label', v2PaginationLabel);
     app.use(v2Router);
     await v2Router.isReady();
     await preloadElementPlusComponents(

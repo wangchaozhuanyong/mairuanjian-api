@@ -87,7 +87,6 @@ const CUSTOMER_SORT_FIELDS: Record<
   string,
   keyof Prisma.IdBusinessV2CustomerOrderByWithRelationInput
 > = {
-  sortOrder: 'sortOrder',
   name: 'name',
   wechat: 'wechat',
   recordStatus: 'recordStatus',
@@ -189,7 +188,6 @@ export class IdBusinessV2CustomersService {
         phoneTail: phone ? phone.slice(-8) : null,
         wechat: this.normalizeNullableString(dto.wechat),
         sourceOptionId: sourceOption?.id ?? null,
-        sortOrder: this.normalizeSortOrder(dto.sortOrder),
         recordStatus: this.parseRecordStatus(dto.recordStatus, false) ?? 'active',
         remark: this.normalizeNullableString(dto.remark),
         createdByUserId: operator?.id,
@@ -267,7 +265,6 @@ export class IdBusinessV2CustomersService {
         phoneTail: phone === undefined ? undefined : (phone?.slice(-8) ?? null),
         wechat: dto.wechat === undefined ? undefined : this.normalizeNullableString(dto.wechat),
         sourceOptionId: sourceOption === undefined ? undefined : (sourceOption?.id ?? null),
-        sortOrder: dto.sortOrder === undefined ? undefined : this.normalizeSortOrder(dto.sortOrder),
         recordStatus:
           dto.recordStatus === undefined
             ? undefined
@@ -410,11 +407,18 @@ export class IdBusinessV2CustomersService {
   }
 
   private buildOrderBy(query: ListIdBusinessV2CustomersQuery) {
-    const field = CUSTOMER_SORT_FIELDS[query.sortBy ?? 'sortOrder'] ?? 'sortOrder';
+    const field = query.sortBy ? CUSTOMER_SORT_FIELDS[query.sortBy] : undefined;
+    if (!field) {
+      return [
+        { updatedAt: 'desc' },
+        { id: 'desc' }
+      ] satisfies Prisma.IdBusinessV2CustomerOrderByWithRelationInput[];
+    }
     const direction = query.sortOrder === 'desc' ? 'desc' : 'asc';
     return [
       { [field]: direction },
-      { updatedAt: 'desc' }
+      { updatedAt: 'desc' },
+      { id: 'desc' }
     ] as Prisma.IdBusinessV2CustomerOrderByWithRelationInput[];
   }
 
@@ -458,15 +462,6 @@ export class IdBusinessV2CustomersService {
     return normalized;
   }
 
-  private normalizeSortOrder(value: unknown) {
-    if (value === undefined || value === null || value === '') return 0;
-    const parsed = Number(value);
-    if (!Number.isInteger(parsed) || parsed < 0 || parsed > 99999) {
-      throw new BadRequestException('排序必须是 0 到 99999 的整数');
-    }
-    return parsed;
-  }
-
   private normalizeRevealReason(value: unknown) {
     const reason = this.normalizeNullableString(value);
     if (!reason) throw new BadRequestException('查看原因不能为空');
@@ -504,7 +499,6 @@ export class IdBusinessV2CustomersService {
       tags: customer.tags.map((item) => item.option),
       serviceOptionIds: customer.services.map((item) => item.optionId),
       services: customer.services.map((item) => item.option),
-      sortOrder: customer.sortOrder,
       recordStatus: customer.recordStatus,
       remark: customer.remark,
       createdAt: customer.createdAt,

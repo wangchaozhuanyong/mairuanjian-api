@@ -24,7 +24,6 @@ const ACTIVE_RENEWAL_OPERATION_STATUSES = [
 
 const MATCHING_ACCOUNT_SELECT = {
   id: true,
-  sortOrder: true,
   appleIdMasked: true,
   currentBalance: true,
   balanceCostAmount: true,
@@ -133,9 +132,6 @@ export class IdBusinessV2OrderMatchingService {
           select: MATCHING_ACCOUNT_SELECT,
           take: limit,
           orderBy: [
-            {
-              sortOrder: 'asc'
-            },
             {
               currentBalance: 'asc'
             },
@@ -283,7 +279,6 @@ export class IdBusinessV2OrderMatchingService {
   private toCandidateResponse(account: MatchingAccount, requiredBalance: PrismaNamespace.Decimal) {
     return {
       id: account.id,
-      sortOrder: account.sortOrder,
       appleIdMasked: account.appleIdMasked,
       country: account.countryOption,
       status: account.statusOption,

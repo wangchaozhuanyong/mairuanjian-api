@@ -13,7 +13,7 @@ export function getPreferredV2Theme(): V2Theme {
   } catch {
     // Storage can be unavailable in restricted browser contexts.
   }
-  return 'dark';
+  return 'light';
 }
 
 export function applyV2Theme(theme: V2Theme) {

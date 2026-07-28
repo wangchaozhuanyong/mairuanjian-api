@@ -333,6 +333,7 @@ export function isRequestCanceled(error: unknown) {
 function isAuthGateBypassRequest(url: string) {
   return (
     url.includes('/auth/login') ||
+    url.includes('/health/ready') ||
     url.includes('/maintenance/mode/public') ||
     url.startsWith('data:') ||
     url.startsWith('blob:')

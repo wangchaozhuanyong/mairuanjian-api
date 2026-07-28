@@ -48,7 +48,7 @@
   overflow-wrap: anywhere;
   color: var(--v2-accent);
   font-size: 30px;
-  font-weight: 750;
+  font-weight: var(--v3-font-weight-bold);
   letter-spacing: 0;
   line-height: 1.15;
 }
@@ -90,7 +90,7 @@
 }
 
 .v2-exchange-rate-pairs dd {
-  font-weight: 650;
+  font-weight: var(--v3-font-weight-semibold);
 }
 
 .v2-exchange-tabs {
@@ -186,7 +186,7 @@
 .v2-exchange-detail__primary dd {
   color: var(--v2-accent);
   font-size: 20px;
-  font-weight: 750;
+  font-weight: var(--v3-font-weight-bold);
 }
 
 .v2-exchange-detail__wide {
@@ -259,7 +259,7 @@
   }
 }
 
-@media (max-width: 720px) {
+@media (max-width: 900px) {
   .v2-exchange-header-actions {
     flex-wrap: wrap;
   }

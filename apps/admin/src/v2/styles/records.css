@@ -50,6 +50,21 @@
   flex-wrap: wrap;
 }
 
+.v2-records-security-note {
+  display: flex;
+  min-height: 30px;
+  align-items: center;
+  gap: 7px;
+  margin: -4px 2px -2px;
+  color: var(--v2-text-soft);
+  font-size: 11px;
+}
+
+.v2-records-security-note .el-icon {
+  color: var(--v2-accent);
+  font-size: 14px;
+}
+
 .v2-sr-only {
   position: absolute;
   width: 1px;
@@ -96,6 +111,12 @@
   flex-wrap: wrap;
 }
 
+.v2-records-table .v2-record-tags {
+  flex-wrap: nowrap;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
 .v2-sensitive-cell {
   justify-content: space-between;
 }
@@ -111,7 +132,7 @@
   border: 1px solid var(--v2-border);
   border-radius: var(--v3-radius);
   background: var(--v2-surface);
-  box-shadow: var(--v3-shadow-sm);
+  box-shadow: none;
 }
 
 .v2-records-table {
@@ -195,7 +216,7 @@
   }
 }
 
-@media (max-width: 760px) {
+@media (max-width: 900px) {
   .v2-records-toolbar,
   .v2-records-toolbar--accounts {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -214,7 +235,7 @@
     grid-column: 1 / -1;
   }
 
-  .v2-records-toolbar__actions .app-button:not(.app-button--icon-only) {
+  .v2-records-toolbar__actions .app-button:not(.app-button--icon) {
     flex: 1 1 calc(50% - 6px);
   }
 

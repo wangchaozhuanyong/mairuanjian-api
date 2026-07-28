@@ -2338,7 +2338,6 @@ model IdBusinessV2Customer {
   phoneTail       String?                  @map("phone_tail") @db.VarChar(8)
   wechat          String?                  @db.VarChar(120)
   sourceOptionId  String?                  @map("source_option_id") @db.Uuid
-  sortOrder       Int                      @default(0) @map("sort_order")
   recordStatus    IdBusinessV2RecordStatus @default(active) @map("record_status")
   remark          String?                  @db.Text
   createdByUserId String?                  @map("created_by_user_id") @db.Uuid
@@ -2359,7 +2358,7 @@ model IdBusinessV2Customer {
   @@index([phoneHash])
   @@index([phoneTail])
   @@index([sourceOptionId])
-  @@index([recordStatus, sortOrder])
+  @@index([recordStatus, updatedAt])
   @@index([deletedAt])
   @@map("id_business_v2_customers")
 }
@@ -2407,7 +2406,6 @@ model IdBusinessV2Account {
   currentBalance        Decimal                  @default(0) @map("current_balance") @db.Decimal(18, 4)
   balanceCostAmount     Decimal                  @default(0) @map("balance_cost_amount") @db.Decimal(18, 4)
   purchaseCost          Decimal                  @default(0) @map("purchase_cost") @db.Decimal(18, 4)
-  sortOrder             Int                      @default(0) @map("sort_order")
   recordStatus          IdBusinessV2RecordStatus @default(active) @map("record_status")
   remark                String?                  @db.Text
   createdByUserId       String?                  @map("created_by_user_id") @db.Uuid
@@ -2434,7 +2432,7 @@ model IdBusinessV2Account {
   @@index([countryOptionId])
   @@index([statusOptionId])
   @@index([supplierOptionId])
-  @@index([recordStatus, sortOrder])
+  @@index([recordStatus, updatedAt])
   @@index([deletedAt])
   @@map("id_business_v2_accounts")
 }
@@ -2543,7 +2541,6 @@ model IdBusinessV2Order {
   openedAt                   DateTime?               @map("opened_at") @db.Timestamptz(6)
   dueAt                      DateTime?               @map("due_at") @db.Timestamptz(6)
   idempotencyKey             String                  @unique @map("idempotency_key") @db.VarChar(160)
-  sortOrder                  Int                     @default(0) @map("sort_order")
   remark                     String?                 @db.Text
   createdByUserId            String?                 @map("created_by_user_id") @db.Uuid
   updatedByUserId            String?                 @map("updated_by_user_id") @db.Uuid
@@ -2571,7 +2568,6 @@ model IdBusinessV2Order {
   @@index([status, statusChangedAt])
   @@index([openedAt])
   @@index([dueAt])
-  @@index([sortOrder])
   @@index([createdByUserId])
   @@index([deletedAt])
   @@map("id_business_v2_orders")
@@ -2624,7 +2620,6 @@ model IdBusinessV2Activation {
   statusChangedAt         DateTime                      @default(now()) @map("status_changed_at") @db.Timestamptz(6)
   autoRenewalStatus       IdBusinessV2AutoRenewalStatus @default(unknown) @map("auto_renewal_status")
   autoRenewalChangedAt    DateTime?                     @map("auto_renewal_changed_at") @db.Timestamptz(6)
-  sortOrder               Int                           @default(0) @map("sort_order")
   remark                  String?                       @db.Text
   createdByUserId         String?                       @map("created_by_user_id") @db.Uuid
   updatedByUserId         String?                       @map("updated_by_user_id") @db.Uuid
@@ -2646,7 +2641,6 @@ model IdBusinessV2Activation {
   @@index([serviceOptionId])
   @@index([status, dueAt])
   @@index([openedAt])
-  @@index([sortOrder])
   @@index([createdByUserId])
   @@map("id_business_v2_activations")
 }

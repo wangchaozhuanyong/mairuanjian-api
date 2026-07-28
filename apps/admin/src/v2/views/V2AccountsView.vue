@@ -97,6 +97,11 @@
       </div>
     </section>
 
+    <p class="v2-records-security-note">
+      <el-icon><Lock /></el-icon>
+      敏感资料默认脱敏，查看、复制和导出都会写入审计日志。
+    </p>
+
     <V2AsyncRegion
       :loading="loading || isInitialLoading"
       :resolved="hasLoadedOnce"
@@ -109,6 +114,8 @@
       <section class="v2-records-list">
         <el-table
           :aria-busy="loading"
+          scrollbar-always-on
+          show-overflow-tooltip
           class="v2-records-table"
           :data="items"
           row-key="id"
@@ -122,43 +129,46 @@
             </div>
           </template>
 
-          <el-table-column prop="appleId" label="ID 账号" min-width="220" sortable="custom">
+          <el-table-column
+            prop="appleId"
+            label="ID 账号"
+            min-width="220"
+            sortable="custom"
+            show-overflow-tooltip
+          >
             <template #default="{ row }">
-              <div class="v2-table-stack">
-                <strong>{{ row.appleIdMasked }}</strong>
-                <span>排序 {{ row.sortOrder }}</span>
-              </div>
+              <strong class="v2-table-cell">{{ row.appleIdMasked }}</strong>
             </template>
           </el-table-column>
           <el-table-column label="国家" min-width="110">
             <template #default="{ row }">{{ row.country.name }}</template>
           </el-table-column>
+          <el-table-column prop="currentBalance" label="余额" min-width="110" sortable="custom">
+            <template #default="{ row }">{{ formatDecimal(row.currentBalance) }}</template>
+          </el-table-column>
           <el-table-column
-            prop="currentBalance"
-            label="余额 / 成本"
-            min-width="138"
+            prop="balanceCostAmount"
+            label="人民币成本"
+            min-width="130"
             sortable="custom"
           >
-            <template #default="{ row }">
-              <div class="v2-table-stack v2-table-stack--money">
-                <strong>{{ formatDecimal(row.currentBalance) }}</strong>
-                <span>成本 ¥{{ formatDecimal(row.balanceCostAmount) }}</span>
-              </div>
-            </template>
+            <template #default="{ row }">¥{{ formatDecimal(row.balanceCostAmount) }}</template>
           </el-table-column>
           <el-table-column label="供应商" min-width="120">
             <template #default="{ row }">{{ row.supplier?.name || '-' }}</template>
           </el-table-column>
-          <el-table-column label="状态" min-width="128">
+          <el-table-column label="ID 状态" min-width="110">
             <template #default="{ row }">
-              <div class="v2-table-stack v2-table-stack--tags">
-                <el-tag :type="row.status.code === 'normal' ? 'success' : 'warning'" effect="plain">
-                  {{ row.status.name }}
-                </el-tag>
-                <el-tag :type="row.recordStatus === 'active' ? 'success' : 'info'" effect="plain">
-                  {{ row.recordStatus === 'active' ? '启用' : '停用' }}
-                </el-tag>
-              </div>
+              <el-tag :type="row.status.code === 'normal' ? 'success' : 'warning'" effect="plain">
+                {{ row.status.name }}
+              </el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column prop="recordStatus" label="资料状态" min-width="110" sortable="custom">
+            <template #default="{ row }">
+              <el-tag :type="row.recordStatus === 'active' ? 'success' : 'info'" effect="plain">
+                {{ row.recordStatus === 'active' ? '启用' : '停用' }}
+              </el-tag>
             </template>
           </el-table-column>
           <el-table-column prop="updatedAt" label="更新时间" min-width="165" sortable="custom">
@@ -286,6 +296,7 @@
           <el-pagination
             v-model:current-page="query.page"
             v-model:page-size="query.pageSize"
+            v-pagination-label
             background
             :page-sizes="[10, 20, 50, 100]"
             layout="sizes, prev, pager, next"
@@ -423,20 +434,9 @@
             placeholder="说明本次余额或人民币成本修正原因"
           />
         </el-form-item>
-        <div class="v2-record-form-grid">
-          <el-form-item label="排序">
-            <el-input-number
-              v-model="form.sortOrder"
-              :min="0"
-              :max="99999"
-              :step="10"
-              controls-position="right"
-            />
-          </el-form-item>
-          <el-form-item label="资料状态">
-            <el-switch v-model="form.active" active-text="启用" inactive-text="停用" />
-          </el-form-item>
-        </div>
+        <el-form-item label="资料状态">
+          <el-switch v-model="form.active" active-text="启用" inactive-text="停用" />
+        </el-form-item>
         <el-form-item label="备注">
           <el-input v-model="form.remark" type="textarea" :rows="3" maxlength="500" />
         </el-form-item>
@@ -470,6 +470,7 @@
 
       <el-table
         v-if="importFailures.length"
+        show-overflow-tooltip
         :data="importFailures"
         max-height="300"
         size="small"
@@ -565,6 +566,7 @@ import { computed, reactive, ref } from 'vue';
 import {
   Delete,
   Edit,
+  Lock,
   MoreFilled,
   Plus,
   Refresh,
@@ -608,7 +610,6 @@ interface AccountFormState {
   balanceCostAmount: string;
   balanceAdjustmentReason: string;
   purchaseCost: number;
-  sortOrder: number;
   active: boolean;
   remark: string;
 }
@@ -629,7 +630,6 @@ const ACCOUNT_IMPORT_HEADERS = [
   '余额',
   '人民币成本',
   'ID购买成本',
-  '排序',
   '资料状态',
   '备注'
 ] as const;
@@ -671,8 +671,7 @@ const query = reactive({
   statusOptionId: '',
   supplierOptionId: '',
   recordStatus: '' as V2RecordStatus | '',
-  sortBy: 'sortOrder' as
-    | 'sortOrder'
+  sortBy: 'updatedAt' as
     | 'appleId'
     | 'currentBalance'
     | 'balanceCostAmount'
@@ -680,7 +679,7 @@ const query = reactive({
     | 'recordStatus'
     | 'createdAt'
     | 'updatedAt',
-  sortOrder: 'asc' as 'asc' | 'desc'
+  sortOrder: 'desc' as 'asc' | 'desc'
 });
 
 const form = reactive<AccountFormState>(emptyForm());
@@ -777,7 +776,6 @@ function emptyForm(): AccountFormState {
     balanceCostAmount: '0',
     balanceAdjustmentReason: '',
     purchaseCost: 0,
-    sortOrder: 0,
     active: true,
     remark: ''
   };
@@ -852,7 +850,6 @@ function handlePageSizeChange() {
 
 function handleSortChange(sort: { prop?: string; order?: 'ascending' | 'descending' | null }) {
   const supported = [
-    'sortOrder',
     'appleId',
     'currentBalance',
     'balanceCostAmount',
@@ -864,7 +861,7 @@ function handleSortChange(sort: { prop?: string; order?: 'ascending' | 'descendi
   query.sortBy =
     sort.prop && supported.includes(sort.prop as (typeof supported)[number])
       ? (sort.prop as typeof query.sortBy)
-      : 'sortOrder';
+      : 'updatedAt';
   query.sortOrder = sort.order === 'descending' ? 'desc' : 'asc';
   query.page = 1;
   void loadAccounts();
@@ -971,7 +968,6 @@ function prepareImportFile(filename: string, csvRows: string[][]) {
         currentBalance: parseImportDecimal(value('余额'), '余额'),
         balanceCostAmount: parseImportDecimal(value('人民币成本'), '人民币成本'),
         purchaseCost: parseImportDecimal(value('ID购买成本'), 'ID购买成本'),
-        sortOrder: parseImportSortOrder(value('排序')),
         recordStatus: parseImportRecordStatus(value('资料状态')),
         remark: value('备注') || null
       });
@@ -1021,15 +1017,6 @@ function parseImportDecimal(rawValue: string, label: string) {
   const value = rawValue || '0';
   if (!/^\d+(\.\d{1,4})?$/.test(value)) {
     throw new Error(`${label}必须是最多 4 位小数的非负数字`);
-  }
-  return value;
-}
-
-function parseImportSortOrder(rawValue: string) {
-  if (!rawValue) return 0;
-  const value = Number(rawValue);
-  if (!Number.isInteger(value) || value < 0 || value > 99999) {
-    throw new Error('排序必须是 0 到 99999 的整数');
   }
   return value;
 }
@@ -1097,7 +1084,6 @@ async function exportAccounts() {
         { header: '余额', value: (row) => row.currentBalance },
         { header: '人民币成本', value: (row) => row.balanceCostAmount },
         { header: 'ID购买成本', value: (row) => row.purchaseCost },
-        { header: '排序', value: (row) => row.sortOrder },
         {
           header: '资料状态',
           value: (row) => (row.recordStatus === 'active' ? '启用' : '停用')
@@ -1157,7 +1143,6 @@ function openEdit(item: V2Account) {
     balanceCostAmount: item.balanceCostAmount,
     balanceAdjustmentReason: '',
     purchaseCost: Number(item.purchaseCost),
-    sortOrder: item.sortOrder,
     active: item.recordStatus === 'active',
     remark: item.remark ?? ''
   });
@@ -1171,7 +1156,6 @@ async function submitForm() {
     statusOptionId: form.statusOptionId,
     supplierOptionId: form.supplierOptionId || null,
     purchaseCost: form.purchaseCost,
-    sortOrder: form.sortOrder,
     recordStatus: (form.active ? 'active' : 'disabled') as V2RecordStatus,
     remark: form.remark.trim() || null
   };

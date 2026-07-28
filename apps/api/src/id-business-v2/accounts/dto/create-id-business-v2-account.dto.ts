@@ -11,7 +11,6 @@ export interface CreateIdBusinessV2AccountDto {
   currentBalance?: string | number;
   balanceCostAmount?: string | number;
   purchaseCost?: string | number;
-  sortOrder?: number;
   recordStatus?: IdBusinessV2RecordStatus | string;
   remark?: string | null;
 }

@@ -34,24 +34,31 @@
 .v2-topup-records-scope > div {
   display: grid;
   min-width: 0;
-  grid-template-columns: auto minmax(0, auto);
-  align-items: baseline;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
   gap: 3px 8px;
 }
 
-.v2-topup-records-scope span,
-.v2-topup-records-scope small {
+.v2-topup-records-scope span {
   color: var(--v2-text-soft);
   font-size: 11px;
 }
 
-.v2-topup-records-scope strong {
+.v2-topup-records-scope__title {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 2px;
+}
+
+.v2-topup-records-scope__title strong {
+  min-width: 0;
   overflow-wrap: anywhere;
   font-size: 13px;
 }
 
-.v2-topup-records-scope small {
-  grid-column: 1 / -1;
+.v2-topup-records-scope__title .feature-help {
+  margin-left: 0;
 }
 
 .v2-topup-records-toolbar {
@@ -145,7 +152,7 @@
   }
 }
 
-@media (max-width: 760px) {
+@media (max-width: 900px) {
   .v2-topup-records .v2-module-header {
     align-items: flex-start;
     flex-direction: column;

@@ -5,8 +5,15 @@
     :aria-busy="state === 'loading'"
   >
     <div v-if="state === 'loading'" class="v2-page-state__skeleton" aria-hidden="true">
-      <span class="v2-page-state__skeleton-title" />
-      <span v-for="index in 6" :key="index" />
+      <div class="v2-page-state__skeleton-toolbar">
+        <span class="v2-page-state__skeleton-search" />
+        <span v-for="index in 3" :key="`filter-${index}`" />
+        <span class="v2-page-state__skeleton-action" />
+      </div>
+      <div class="v2-page-state__skeleton-table">
+        <span class="v2-page-state__skeleton-head" />
+        <span v-for="index in 8" :key="`row-${index}`" />
+      </div>
     </div>
     <template v-else>
       <strong>{{ title }}</strong>

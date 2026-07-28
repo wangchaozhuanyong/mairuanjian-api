@@ -48,7 +48,6 @@ export interface V2RenewalWorkbenchItem {
     operationType: 'topup' | 'open' | 'cancel';
     status: 'waiting_worker' | 'processing' | 'waiting_verification' | 'waiting_manual';
   } | null;
-  sortOrder: number;
   updatedAt: string;
 }
 
@@ -62,14 +61,7 @@ export interface V2RenewalWorkbenchQuery {
   dueStatus?: V2RenewalDueStatus | '';
   dueFrom?: string;
   dueTo?: string;
-  sortBy?:
-    | 'sortOrder'
-    | 'customer'
-    | 'account'
-    | 'currentBalance'
-    | 'service'
-    | 'openedAt'
-    | 'dueAt';
+  sortBy?: 'customer' | 'account' | 'currentBalance' | 'service' | 'openedAt' | 'dueAt';
   sortOrder?: 'asc' | 'desc';
 }
 
@@ -137,7 +129,6 @@ export interface V2ManualRenewalPayload {
   openedAt: string;
   dueAt: string;
   idempotencyKey: string;
-  sortOrder?: number;
   remark?: string | null;
 }
 
@@ -152,7 +143,6 @@ export interface V2ManualRenewalResult {
     openedAt: string;
     dueAt: string | null;
     status: string;
-    sortOrder: number;
     createdAt: string;
   };
   ledgerEntry: {

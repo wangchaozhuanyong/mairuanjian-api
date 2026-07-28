@@ -246,6 +246,7 @@ async function checkBrowserRuntime() {
       '后台刷新失败清空了已有页面'
     );
     await page.unroute('**/api/id-business-v2/orders?**');
+    await page.waitForTimeout(250);
     allowExpected503 = false;
 
     await navigateAndMeasure(page, '/v2/workbench/order-entry');

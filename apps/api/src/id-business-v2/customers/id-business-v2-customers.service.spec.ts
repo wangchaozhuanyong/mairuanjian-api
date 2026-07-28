@@ -29,7 +29,6 @@ function makeCustomer(overrides: Record<string, unknown> = {}) {
     phoneTail: '00138000',
     wechat: 'wx-test',
     sourceOptionId: source.id,
-    sortOrder: 10,
     recordStatus: 'active',
     remark: null,
     createdByUserId: operator.id,
@@ -101,6 +100,20 @@ describe('IdBusinessV2CustomersService', () => {
     auditLogsService.create.mockResolvedValue({ id: 'audit-1' });
   });
 
+  it('lists customers by stable business order without exposing a numeric sort value', async () => {
+    prisma.idBusinessV2Customer.findMany.mockResolvedValue([makeCustomer()]);
+    prisma.idBusinessV2Customer.count.mockResolvedValue(1);
+
+    const result = await service.list({});
+
+    expect(result.items[0]).not.toHaveProperty('sortOrder');
+    expect(prisma.idBusinessV2Customer.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        orderBy: [{ updatedAt: 'desc' }, { id: 'desc' }]
+      })
+    );
+  });
+
   it('encrypts customer phone, stores option relations and keeps plaintext out of audit', async () => {
     prisma.idBusinessV2Customer.create.mockResolvedValue(makeCustomer());
 
@@ -110,8 +123,7 @@ describe('IdBusinessV2CustomersService', () => {
         phone: '138 0013 8000',
         sourceOptionId: source.id,
         tagOptionIds: [tag.id],
-        serviceOptionIds: [serviceOption.id],
-        sortOrder: 10
+        serviceOptionIds: [serviceOption.id]
       },
       operator
     );
