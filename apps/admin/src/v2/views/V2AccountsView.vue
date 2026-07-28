@@ -106,16 +106,20 @@
     </section>
 
     <el-alert
-      v-if="listError && items.length"
+      v-if="listError && hasLoadedOnce"
       type="error"
       :title="listError"
       show-icon
       :closable="false"
     />
 
-    <V2PageState v-if="loading && !items.length" state="loading" title="正在加载 ID 资料" />
     <V2PageState
-      v-else-if="listError && !items.length"
+      v-if="isInitialLoading && !items.length"
+      state="loading"
+      title="正在加载 ID 资料"
+    />
+    <V2PageState
+      v-else-if="listError && !items.length && !hasLoadedOnce"
       state="error"
       title="ID 资料加载失败"
       :message="listError"
@@ -125,7 +129,7 @@
 
     <section v-else class="v2-records-list">
       <el-table
-        v-loading="loading"
+        :aria-busy="loading"
         class="v2-records-table"
         :data="items"
         row-key="id"
@@ -622,7 +626,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onActivated, reactive, ref } from 'vue';
+import { computed, reactive, ref } from 'vue';
 import {
   Delete,
   Download,
@@ -634,14 +638,14 @@ import {
   VideoPause,
   VideoPlay
 } from '@element-plus/icons-vue';
-import { ElMessage } from 'element-plus';
+import { ElMessage } from 'element-plus/es/components/message/index.mjs';
 import AppButton from '@/components/ui/AppButton.vue';
 import { getApiErrorMessage } from '@/api/client';
 import { useAuthStore } from '@/stores/auth';
 import { exportRowsToCsv } from '@/utils/exportCsv';
 import { hasUserPermission } from '@/utils/permissions';
 import { idBusinessV2AccountsApi } from '@/v2/api/accounts';
-import { idBusinessV2OptionsApi } from '@/v2/api/options';
+import { useV2ActivationRefresh } from '@/v2/composables/useV2Query';
 import V2ConfirmDialog from '@/v2/components/V2ConfirmDialog.vue';
 import V2FormDrawer from '@/v2/components/V2FormDrawer.vue';
 import V2PageState from '@/v2/components/V2PageState.vue';
@@ -845,19 +849,31 @@ function emptyForm(): AccountFormState {
 }
 
 async function loadInitialData() {
+  const requestSequence = ++loadSequence;
+  loading.value = true;
+  listError.value = '';
   try {
-    const [countries, statuses, suppliers] = await Promise.all([
-      idBusinessV2OptionsApi.listSelectors('country'),
-      idBusinessV2OptionsApi.listSelectors('id_status'),
-      idBusinessV2OptionsApi.listSelectors('id_supplier')
-    ]);
-    countryOptions.value = countries.items;
-    statusOptions.value = statuses.items;
-    supplierOptions.value = suppliers.items;
+    const result = await idBusinessV2AccountsApi.bootstrap({
+      ...query,
+      keyword: query.keyword.trim() || undefined,
+      countryOptionId: query.countryOptionId || undefined,
+      statusOptionId: query.statusOptionId || undefined,
+      supplierOptionId: query.supplierOptionId || undefined,
+      recordStatus: query.recordStatus || undefined
+    });
+    if (requestSequence !== loadSequence) return;
+    items.value = result.list.items;
+    total.value = result.list.total;
+    countryOptions.value = result.options.countries;
+    statusOptions.value = result.options.statuses;
+    supplierOptions.value = result.options.suppliers;
   } catch (error) {
-    ElMessage.error(getApiErrorMessage(error));
+    if (requestSequence !== loadSequence) return;
+    listError.value = getApiErrorMessage(error);
+  } finally {
+    if (requestSequence === loadSequence) loading.value = false;
   }
-  await loadAccounts();
+  if (listError.value) throw new Error(listError.value);
 }
 
 async function loadAccounts() {
@@ -1352,5 +1368,9 @@ function formatDate(value: string) {
   }).format(new Date(value));
 }
 
-onActivated(loadInitialData);
+const { hasLoadedOnce, isInitialLoading } = useV2ActivationRefresh({
+  scope: 'accounts',
+  tier: 'critical',
+  load: loadInitialData
+});
 </script>

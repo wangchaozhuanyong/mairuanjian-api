@@ -1324,3 +1324,9 @@
 补充验证记录：2026-07-01 PDT 真实能力矩阵的 Apple 动作/余额 Worker 口径已对齐当前内置默认执行器架构。页面不再写成“配置 `APPLE_BALANCE_WORKER_COMMAND` / `APPLE_ACTION_WORKER_COMMAND` 后才会调用外部执行器”，而是明确默认已有内置 Worker 起点，也可显式配置命令；入口存在只代表可消费任务，不代表 Apple 页面动作或官网实时余额已验收。显式禁用 Worker 时才退回系统快照/人工核实，生产通过仍必须依赖当前配置指纹下的 `applePageEvidence`、合同检查、真实 smoke 和 `automation:full-ready`。`check:capability-boundaries` 已补防回退检查，避免页面文案再次把内置起点、系统快照和生产证据混在一起。
 
 补充验证记录：2026-07-01 PDT 发布阻塞报告继续补齐“下一步/修复顺序”可见性。`npm run release:blockers` 的人类可读输出和 `--json` 结构化报告现在都会输出去重后的 `nextActions` 与 `repairSteps`，把生产库证据、Git 基线、自动化证据、Telegram 后补和最终 `release:ready` 门禁串成可执行顺序；后台 `POST /api/ops/release/blockers/run` 会脱敏后透传，`LaunchAuditView` 在实时发布阻塞报告里直接展示。该链路仍是只读报告，不写数据库、不登录 Apple、不请求平台 API、不改发布模式，也不会把 semi_auto deferred 或生产证据缺失当成上线通过；它只让“还没做完什么、下一步跑什么”在页面上看得见。
+
+## Phase 19 - V2 后台即时导航体验
+
+- [x] T1901 重构 V2 启动外壳、路由预取、分级内存查询与零白屏切换
+
+说明：T1901 仅调整 V2 前端运行机制，不修改后端 API、数据库、权限模型和业务规则。同步启动外壳会持续到路由和高频组件就绪；十个 V2 页面使用 15 秒、60 秒、5 分钟和 30 秒分级新鲜期，回访保留页面数据、筛选、分页、滚动和未提交草稿。后台刷新不会清空已有数据或遮挡表格；选项请求跨页面共享，写操作成功后精确失效相关查询范围。新增 `acceptance:v2-navigation-performance`，覆盖桌面、移动端、弱网资源/API 延迟、点击反馈、空白帧、回访重复请求和表单状态连续性。

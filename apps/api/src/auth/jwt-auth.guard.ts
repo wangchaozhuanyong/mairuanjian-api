@@ -10,6 +10,7 @@ import { JwtService } from '@nestjs/jwt';
 import { SecurityService } from '../security/security.service';
 import { UsersService } from '../users/users.service';
 import { IS_PUBLIC_KEY } from './auth.decorators';
+import { SupabaseAuthService } from './supabase-auth.service';
 import type { AuthenticatedUser, JwtPayload } from './auth.types';
 
 interface RequestWithAuthHeader {
@@ -28,7 +29,8 @@ export class JwtAuthGuard implements CanActivate {
     private readonly reflector: Reflector,
     private readonly jwtService: JwtService,
     private readonly usersService: UsersService,
-    private readonly securityService: SecurityService
+    private readonly securityService: SecurityService,
+    private readonly supabaseAuthService: SupabaseAuthService
   ) {}
 
   async canActivate(context: ExecutionContext) {
@@ -49,6 +51,19 @@ export class JwtAuthGuard implements CanActivate {
     }
 
     try {
+      if (this.supabaseAuthService.isEnabled()) {
+        const userId = await this.supabaseAuthService.authenticateAccessToken(token);
+        const ipAllowed = await this.securityService.isRequestIpAllowed(request.ip, [
+          'admin',
+          'api'
+        ]);
+        if (!ipAllowed) {
+          throw new ForbiddenException('当前 IP 不在白名单内，无法访问。');
+        }
+        request.user = await this.usersService.getAuthenticatedUser(userId);
+        return true;
+      }
+
       const payload = await this.jwtService.verifyAsync<JwtPayload>(token);
       const active = await this.securityService.isAccessTokenActive(token);
       if (!active) {

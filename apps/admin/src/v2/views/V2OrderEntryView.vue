@@ -13,9 +13,9 @@
       </div>
     </header>
 
-    <V2PageState v-if="optionsLoading" state="loading" title="正在加载订单录入资料" />
+    <V2PageState v-if="isInitialLoading" state="loading" title="正在加载订单录入资料" />
     <V2PageState
-      v-else-if="optionsError"
+      v-else-if="optionsError && !entryOptions.countries.length"
       state="error"
       title="订单录入资料加载失败"
       :message="optionsError"
@@ -24,6 +24,13 @@
     </V2PageState>
 
     <template v-else>
+      <el-alert
+        v-if="optionsError"
+        type="error"
+        :title="`订单录入资料后台更新失败：${optionsError}`"
+        :closable="false"
+        show-icon
+      />
       <el-alert
         v-if="!entryOptions.countries.length || !entryOptions.customers.length"
         type="warning"
@@ -386,11 +393,13 @@
 <script setup lang="ts">
 import { computed, nextTick, onActivated, onDeactivated, reactive, ref, watch } from 'vue';
 import { CircleCheck, Refresh, RefreshLeft } from '@element-plus/icons-vue';
-import { ElMessage, type FormInstance, type FormRules } from 'element-plus';
+import { ElMessage } from 'element-plus/es/components/message/index.mjs';
+import type { FormInstance, FormRules } from 'element-plus';
 import { useRouter } from 'vue-router';
 import { getApiErrorMessage } from '@/api/client';
 import AppButton from '@/components/ui/AppButton.vue';
 import { idBusinessV2OrdersApi } from '@/v2/api/orders';
+import { useV2ActivationRefresh } from '@/v2/composables/useV2Query';
 import V2PageState from '@/v2/components/V2PageState.vue';
 import V2WorkbenchTabs from '@/v2/components/V2WorkbenchTabs.vue';
 import type {
@@ -425,6 +434,7 @@ const entryOptions = ref<V2OrderEntryOptions>({
 });
 const form = reactive(createInitialForm());
 let customerSearchTimer: ReturnType<typeof setTimeout> | undefined;
+let optionsLoadSequence = 0;
 let matchingTimer: ReturnType<typeof setTimeout> | undefined;
 let matchingSequence = 0;
 let resumeCandidateMatch = false;
@@ -594,10 +604,12 @@ function handleOpenedAtChange(openedAt: Date | null) {
 }
 
 async function loadEntryOptions(customerKeyword = '') {
+  const requestSequence = ++optionsLoadSequence;
   optionsLoading.value = !entryOptions.value.countries.length;
   optionsError.value = '';
   try {
     const result = await idBusinessV2OrdersApi.getEntryOptions(customerKeyword || undefined);
+    if (requestSequence !== optionsLoadSequence) return;
     const selectedCustomer = entryOptions.value.customers.find(
       (customer) => customer.id === form.customerId
     );
@@ -610,10 +622,13 @@ async function loadEntryOptions(customerKeyword = '') {
           : result.customers
     };
   } catch (error) {
+    if (requestSequence !== optionsLoadSequence) return;
     optionsError.value = getApiErrorMessage(error);
   } finally {
-    optionsLoading.value = false;
-    customerSearching.value = false;
+    if (requestSequence === optionsLoadSequence) {
+      optionsLoading.value = false;
+      customerSearching.value = false;
+    }
   }
 }
 
@@ -805,6 +820,7 @@ function createConsumptionIdempotencyKey() {
 }
 
 function stopDeferredTasks() {
+  optionsLoadSequence += 1;
   if (customerSearchTimer) {
     clearTimeout(customerSearchTimer);
     customerSearchTimer = undefined;
@@ -823,11 +839,19 @@ function stopDeferredTasks() {
 }
 
 onActivated(() => {
-  void loadEntryOptions();
   if (resumeCandidateMatch && canMatch.value) {
     resumeCandidateMatch = false;
     scheduleCandidateMatch();
   }
 });
 onDeactivated(stopDeferredTasks);
+
+const { isInitialLoading } = useV2ActivationRefresh({
+  scope: 'order-entry-options',
+  tier: 'reference',
+  load: async () => {
+    await loadEntryOptions();
+    if (optionsError.value) throw new Error(optionsError.value);
+  }
+});
 </script>

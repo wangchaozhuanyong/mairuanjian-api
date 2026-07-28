@@ -15,6 +15,7 @@ import type { AuthenticatedUser } from '../../auth/auth.types';
 import type { CreateIdBusinessV2CustomerDto } from './dto/create-id-business-v2-customer.dto';
 import type { RevealIdBusinessV2CustomerPhoneDto } from './dto/reveal-id-business-v2-customer-phone.dto';
 import type { UpdateIdBusinessV2CustomerDto } from './dto/update-id-business-v2-customer.dto';
+import { IdBusinessV2OptionsService } from '../options/id-business-v2-options.service';
 import { IdBusinessV2CustomersService } from './id-business-v2-customers.service';
 
 interface RequestWithAuditMeta {
@@ -24,7 +25,10 @@ interface RequestWithAuditMeta {
 
 @Controller('id-business-v2/customers')
 export class IdBusinessV2CustomersController {
-  constructor(private readonly customersService: IdBusinessV2CustomersService) {}
+  constructor(
+    private readonly customersService: IdBusinessV2CustomersService,
+    private readonly optionsService: IdBusinessV2OptionsService
+  ) {}
 
   @Get()
   @RequirePermissions('customer.view')
@@ -50,6 +54,46 @@ export class IdBusinessV2CustomersController {
       sortBy,
       sortOrder
     });
+  }
+
+  @Get('bootstrap')
+  @RequirePermissions('customer.view')
+  async bootstrap(
+    @Query('page') page?: string,
+    @Query('pageSize') pageSize?: string,
+    @Query('keyword') keyword?: string,
+    @Query('sourceOptionId') sourceOptionId?: string,
+    @Query('tagOptionId') tagOptionId?: string,
+    @Query('serviceOptionId') serviceOptionId?: string,
+    @Query('recordStatus') recordStatus?: string,
+    @Query('sortBy') sortBy?: string,
+    @Query('sortOrder') sortOrder?: string
+  ) {
+    const [list, sources, tags, services] = await Promise.all([
+      this.customersService.list({
+        page,
+        pageSize,
+        keyword,
+        sourceOptionId,
+        tagOptionId,
+        serviceOptionId,
+        recordStatus,
+        sortBy,
+        sortOrder
+      }),
+      this.optionsService.listSelectors('customer_source'),
+      this.optionsService.listSelectors('customer_tag'),
+      this.optionsService.listSelectors('service')
+    ]);
+    return {
+      list,
+      options: {
+        sources: sources.items,
+        tags: tags.items,
+        services: services.items
+      },
+      generatedAt: new Date().toISOString()
+    };
   }
 
   @Get(':id')

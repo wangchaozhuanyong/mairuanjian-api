@@ -18,6 +18,52 @@ export class IdBusinessV2ExchangeRatesController {
     private readonly worker: IdBusinessV2ExchangeRateWorker
   ) {}
 
+  @Get('bootstrap')
+  async bootstrap(
+    @Query('runPage') runPage?: string,
+    @Query('runPageSize') runPageSize?: string,
+    @Query('runKeyword') runKeyword?: string,
+    @Query('runStatus') runStatus?: string,
+    @Query('runTriggerType') runTriggerType?: string,
+    @Query('runCollectedFrom') runCollectedFrom?: string,
+    @Query('runCollectedTo') runCollectedTo?: string,
+    @Query('manualPage') manualPage?: string,
+    @Query('manualPageSize') manualPageSize?: string,
+    @Query('manualKeyword') manualKeyword?: string,
+    @Query('manualRecordedFrom') manualRecordedFrom?: string,
+    @Query('manualRecordedTo') manualRecordedTo?: string
+  ) {
+    const [overview, runtime, runs, manualEntries] = await Promise.all([
+      this.queryService.getOverview(),
+      this.worker.getRuntime(),
+      this.queryService.listRuns({
+        page: runPage,
+        pageSize: runPageSize,
+        keyword: runKeyword,
+        status: runStatus,
+        triggerType: runTriggerType,
+        collectedFrom: runCollectedFrom,
+        collectedTo: runCollectedTo
+      }),
+      this.exchangeRatesService.list({
+        page: manualPage,
+        pageSize: manualPageSize,
+        keyword: manualKeyword,
+        recordedFrom: manualRecordedFrom,
+        recordedTo: manualRecordedTo,
+        sortBy: 'recordedAt',
+        sortOrder: 'desc'
+      })
+    ]);
+    return {
+      overview,
+      runtime,
+      runs,
+      manualEntries,
+      generatedAt: new Date().toISOString()
+    };
+  }
+
   @Get()
   list(
     @Query('page') page?: string,

@@ -9,6 +9,34 @@ import {
 import { ElLoading } from 'element-plus/es/components/loading/index.mjs';
 
 type ComponentLoader = () => Promise<Component>;
+const componentLoaders = new Map<string, ComponentLoader>();
+export const V2_LOGIN_COMPONENTS = ['ElButton', 'ElForm', 'ElFormItem', 'ElIcon', 'ElInput'];
+export const V2_WORKSPACE_COMPONENTS = [
+  'ElAlert',
+  'ElButton',
+  'ElDatePicker',
+  'ElForm',
+  'ElFormItem',
+  'ElIcon',
+  'ElInput',
+  'ElOption',
+  'ElPagination',
+  'ElSelect',
+  'ElTable',
+  'ElTableColumn',
+  'ElTag'
+];
+
+function memoizeLoader(loader: ComponentLoader): ComponentLoader {
+  let promise: Promise<Component> | null = null;
+  return () => {
+    promise ??= loader().catch((error) => {
+      promise = null;
+      throw error;
+    });
+    return promise;
+  };
+}
 
 const AsyncElTable = defineAsyncComponent(() =>
   import('element-plus/es/components/table/index.mjs').then((module) => module.ElTable)
@@ -236,9 +264,20 @@ const components: Array<[string, ComponentLoader]> = [
 export const elementPlusPlugin: Plugin = {
   install(app: App) {
     for (const [name, loadComponent] of components) {
-      app.component(name, defineAsyncComponent(loadComponent));
+      const memoizedLoader = memoizeLoader(loadComponent);
+      componentLoaders.set(name, memoizedLoader);
+      app.component(name, defineAsyncComponent(memoizedLoader));
     }
 
     app.use(ElLoading);
   }
 };
+
+export async function preloadElementPlusComponents(names: string[]) {
+  await Promise.all(
+    names.map((name) => {
+      const loader = componentLoaders.get(name);
+      return loader ? loader() : Promise.resolve();
+    })
+  );
+}

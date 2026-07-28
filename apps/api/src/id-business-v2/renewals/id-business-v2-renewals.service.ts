@@ -162,14 +162,16 @@ export class IdBusinessV2RenewalsService {
       ]
     };
 
-    const items = await this.prisma.idBusinessV2Activation.findMany({
-      where,
-      include: RENEWAL_INCLUDE,
-      skip: pagination.skip,
-      take: pagination.take,
-      orderBy: this.buildOrderBy(query)
-    });
-    const total = await this.prisma.idBusinessV2Activation.count({ where });
+    const [items, total] = await Promise.all([
+      this.prisma.idBusinessV2Activation.findMany({
+        where,
+        include: RENEWAL_INCLUDE,
+        skip: pagination.skip,
+        take: pagination.take,
+        orderBy: this.buildOrderBy(query)
+      }),
+      this.prisma.idBusinessV2Activation.count({ where })
+    ]);
 
     return {
       items: items.map((item) => this.toResponse(item, now)),

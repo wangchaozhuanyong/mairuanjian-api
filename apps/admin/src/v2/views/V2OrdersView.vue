@@ -85,16 +85,16 @@
     </section>
 
     <el-alert
-      v-if="listError && items.length"
+      v-if="listError && hasLoadedOnce"
       type="error"
       :title="listError"
       show-icon
       :closable="false"
     />
 
-    <V2PageState v-if="loading && !items.length" state="loading" title="正在加载订单" />
+    <V2PageState v-if="isInitialLoading && !items.length" state="loading" title="正在加载订单" />
     <V2PageState
-      v-else-if="listError && !items.length"
+      v-else-if="listError && !items.length && !hasLoadedOnce"
       state="error"
       title="订单加载失败"
       :message="listError"
@@ -104,7 +104,7 @@
 
     <section v-else class="v2-records-list">
       <el-table
-        v-loading="loading"
+        :aria-busy="loading"
         class="v2-records-table"
         :data="items"
         row-key="id"
@@ -632,7 +632,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onActivated, reactive, ref } from 'vue';
+import { computed, reactive, ref } from 'vue';
 import {
   CircleCheck,
   Coin,
@@ -642,11 +642,13 @@ import {
   Search,
   View
 } from '@element-plus/icons-vue';
-import { ElMessage, ElMessageBox, type TagProps } from 'element-plus';
+import { ElMessage } from 'element-plus/es/components/message/index.mjs';
+import { ElMessageBox } from 'element-plus/es/components/message-box/index.mjs';
+import type { TagProps } from 'element-plus';
 import AppButton from '@/components/ui/AppButton.vue';
 import { getApiErrorMessage } from '@/api/client';
-import { idBusinessV2OptionsApi } from '@/v2/api/options';
 import { idBusinessV2OrdersApi } from '@/v2/api/orders';
+import { useV2ActivationRefresh } from '@/v2/composables/useV2Query';
 import V2OrderEditDrawer from '@/v2/components/V2OrderEditDrawer.vue';
 import V2OrderRefundDialog from '@/v2/components/V2OrderRefundDialog.vue';
 import V2PageState from '@/v2/components/V2PageState.vue';
@@ -718,20 +720,31 @@ const query = reactive({
 });
 
 async function loadInitialData() {
-  const optionsResult = await Promise.allSettled([
-    idBusinessV2OptionsApi.listSelectors('service'),
-    idBusinessV2OptionsApi.listSelectors('settlement_platform')
-  ]);
-  if (optionsResult[0].status === 'fulfilled') {
-    serviceOptions.value = optionsResult[0].value.items;
+  const requestSequence = ++loadSequence;
+  loading.value = true;
+  listError.value = '';
+  try {
+    const result = await idBusinessV2OrdersApi.bootstrap({
+      ...query,
+      keyword: query.keyword.trim() || undefined,
+      serviceOptionId: query.serviceOptionId || undefined,
+      settlementPlatformOptionId: query.settlementPlatformOptionId || undefined,
+      status: query.status || undefined,
+      openedFrom: openedRange.value[0] || undefined,
+      openedTo: openedRange.value[1] || undefined
+    });
+    if (requestSequence !== loadSequence) return;
+    items.value = result.list.items;
+    total.value = result.list.total;
+    serviceOptions.value = result.options.services;
+    settlementOptions.value = result.options.settlementPlatforms;
+  } catch (error) {
+    if (requestSequence !== loadSequence) return;
+    listError.value = getApiErrorMessage(error);
+  } finally {
+    if (requestSequence === loadSequence) loading.value = false;
   }
-  if (optionsResult[1].status === 'fulfilled') {
-    settlementOptions.value = optionsResult[1].value.items;
-  }
-  if (optionsResult.some((result) => result.status === 'rejected')) {
-    ElMessage.error('部分筛选选项加载失败');
-  }
-  await loadOrders();
+  if (listError.value) throw new Error(listError.value);
 }
 
 async function loadOrders() {
@@ -1125,5 +1138,9 @@ function formatDate(value: string | null) {
   }).format(new Date(value));
 }
 
-onActivated(loadInitialData);
+const { hasLoadedOnce, isInitialLoading } = useV2ActivationRefresh({
+  scope: 'orders',
+  tier: 'critical',
+  load: loadInitialData
+});
 </script>

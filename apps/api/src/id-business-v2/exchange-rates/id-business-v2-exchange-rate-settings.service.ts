@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable, ServiceUnavailableException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import type { AuthenticatedUser } from '../../auth/auth.types';
 import { PrismaService } from '../../common/prisma/prisma.service';
@@ -37,6 +37,9 @@ export class IdBusinessV2ExchangeRateSettingsService {
     }
     if (typeof dto.autoEnabled !== 'boolean') {
       throw new BadRequestException('自动采集开关格式无效');
+    }
+    if (dto.autoEnabled && !this.isNetworkEnabled()) {
+      throw new ServiceUnavailableException('免费手工版暂未启用自动汇率采集');
     }
     if (!Number.isInteger(dto.intervalMinutes) || !ALLOWED_INTERVALS.has(dto.intervalMinutes)) {
       throw new BadRequestException('采集周期必须是允许的分钟数');

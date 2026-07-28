@@ -12,6 +12,8 @@ import { getTransientReadRetryDelay } from './transientReadRetry';
 
 export { TOKEN_STORAGE_KEY };
 
+const supabaseFunctionRegion = String(import.meta.env.VITE_SUPABASE_FUNCTION_REGION ?? '').trim();
+
 export const http = axios.create({
   baseURL: import.meta.env.VITE_API_BASE_URL ?? '/api',
   timeout: 15000
@@ -108,6 +110,10 @@ http.interceptors.request.use((config) => {
 
   if (token) {
     config.headers.Authorization = `Bearer ${token}`;
+  }
+
+  if (supabaseFunctionRegion) {
+    config.headers['x-region'] = supabaseFunctionRegion;
   }
 
   return config;

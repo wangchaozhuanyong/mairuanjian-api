@@ -166,6 +166,9 @@ export class IdBusinessV2ExchangeRateWorker implements OnModuleInit, OnModuleDes
   }
 
   private assertNetworkEnabled() {
+    if (process.env.ID_BUSINESS_V2_FREE_MANUAL_MODE === 'true') {
+      throw new ServiceUnavailableException('免费手工版暂未启用自动汇率采集');
+    }
     if (!this.settingsService.isNetworkEnabled()) {
       throw new ServiceUnavailableException('汇率网络采集已被环境紧急开关关闭');
     }

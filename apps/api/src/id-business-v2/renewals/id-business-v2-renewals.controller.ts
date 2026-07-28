@@ -42,6 +42,51 @@ export class IdBusinessV2RenewalsController {
     });
   }
 
+  @Get('workbench/bootstrap')
+  async bootstrapWorkbench(
+    @Query('page') page?: string,
+    @Query('pageSize') pageSize?: string,
+    @Query('keyword') keyword?: string,
+    @Query('customerId') customerId?: string,
+    @Query('serviceOptionId') serviceOptionId?: string,
+    @Query('accountId') accountId?: string,
+    @Query('dueStatus') dueStatus?: string,
+    @Query('dueFrom') dueFrom?: string,
+    @Query('dueTo') dueTo?: string,
+    @Query('sortBy') sortBy?: string,
+    @Query('sortOrder') sortOrder?: string,
+    @CurrentUser() operator?: AuthenticatedUser
+  ) {
+    const canRenew =
+      operator?.permissions.includes('apple.renewal_task.update') &&
+      operator.permissions.includes('apple.order.create');
+    const [list, filters, manualOptions] = await Promise.all([
+      this.renewalsService.listWorkbench({
+        page,
+        pageSize,
+        keyword,
+        customerId,
+        serviceOptionId,
+        accountId,
+        dueStatus,
+        dueFrom,
+        dueTo,
+        sortBy,
+        sortOrder
+      }),
+      this.renewalsService.listFilterOptions(),
+      canRenew ? this.manualRenewalService.listOptions() : Promise.resolve(null)
+    ]);
+    return {
+      list,
+      options: {
+        filters,
+        manualRenewal: manualOptions
+      },
+      generatedAt: new Date().toISOString()
+    };
+  }
+
   @Get('workbench/filter-options')
   listFilterOptions() {
     return this.renewalsService.listFilterOptions();

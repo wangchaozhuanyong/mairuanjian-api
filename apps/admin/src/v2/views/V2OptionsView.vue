@@ -11,12 +11,12 @@
       </div>
     </header>
 
-    <div v-if="typesLoading" class="v2-options-initial-state">
+    <div v-if="isInitialLoading" class="v2-options-initial-state">
       <V2PageState state="loading" title="正在加载选项类型" />
     </div>
 
     <V2PageState
-      v-else-if="typesError"
+      v-else-if="typesError && !typeDefinitions.length"
       state="error"
       title="选项类型加载失败"
       :message="typesError"
@@ -25,6 +25,13 @@
     </V2PageState>
 
     <template v-else>
+      <el-alert
+        v-if="typesError"
+        type="error"
+        :title="`选项类型后台更新失败：${typesError}`"
+        :closable="false"
+        show-icon
+      />
       <div class="v2-options-type-strip">
         <el-radio-group v-model="selectedType" @change="handleTypeChange">
           <el-radio-button
@@ -73,7 +80,7 @@
       </section>
 
       <el-alert
-        v-if="listError && items.length"
+        v-if="listError && hasLoadedOnce"
         class="v2-options-refresh-error"
         type="error"
         :title="listError"
@@ -81,10 +88,10 @@
         :closable="false"
       />
 
-      <V2PageState v-if="loading && !items.length" state="loading" title="正在加载选项" />
+      <V2PageState v-if="isInitialLoading && !items.length" state="loading" title="正在加载选项" />
 
       <V2PageState
-        v-else-if="listError && !items.length"
+        v-else-if="listError && !items.length && !hasLoadedOnce"
         state="error"
         title="选项数据加载失败"
         :message="listError"
@@ -95,7 +102,7 @@
       <section v-else class="v2-options-list">
         <el-table
           :key="selectedType"
-          v-loading="loading"
+          :aria-busy="loading"
           class="v2-options-table"
           :data="items"
           row-key="id"
@@ -473,12 +480,14 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onActivated, reactive, ref } from 'vue';
+import { computed, reactive, ref } from 'vue';
 import { Delete, Edit, Plus, Refresh, Search } from '@element-plus/icons-vue';
-import { ElMessage, type FormInstance, type FormRules } from 'element-plus';
+import { ElMessage } from 'element-plus/es/components/message/index.mjs';
+import type { FormInstance, FormRules } from 'element-plus';
 import AppButton from '@/components/ui/AppButton.vue';
 import { getApiErrorMessage } from '@/api/client';
 import { idBusinessV2OptionsApi } from '@/v2/api/options';
+import { useV2ActivationRefresh } from '@/v2/composables/useV2Query';
 import V2ConfirmDialog from '@/v2/components/V2ConfirmDialog.vue';
 import V2FormDrawer from '@/v2/components/V2FormDrawer.vue';
 import V2PageState from '@/v2/components/V2PageState.vue';
@@ -601,20 +610,40 @@ function createEmptyForm(): OptionFormState {
 }
 
 async function loadInitialData() {
-  typesLoading.value = true;
+  typesLoading.value = !typeDefinitions.value.length;
   typesError.value = '';
+  const requestSequence = ++loadSequence;
+  loading.value = true;
+  listError.value = '';
 
   try {
-    const result = await idBusinessV2OptionsApi.listTypes();
-    typeDefinitions.value = result.items;
-    if (!result.items.some((item) => item.type === selectedType.value)) {
-      selectedType.value = result.items[0]?.type ?? 'id_status';
+    const result = await idBusinessV2OptionsApi.bootstrap({
+      page: query.page,
+      pageSize: query.pageSize,
+      keyword: query.keyword.trim() || undefined,
+      type: selectedType.value,
+      status: query.status,
+      sortBy: query.sortBy,
+      sortOrder: query.sortOrder
+    });
+    if (requestSequence !== loadSequence) return;
+    typeDefinitions.value = result.types.items;
+    if (!result.types.items.some((item) => item.type === selectedType.value)) {
+      selectedType.value = result.types.items[0]?.type ?? 'id_status';
+      await loadOptions();
+    } else {
+      items.value = result.list.items;
+      total.value = result.list.total;
     }
-    await loadOptions();
   } catch (error) {
     typesError.value = getApiErrorMessage(error);
+    listError.value = typesError.value;
   } finally {
     typesLoading.value = false;
+    if (requestSequence === loadSequence) loading.value = false;
+  }
+  if (typesError.value || listError.value) {
+    throw new Error(typesError.value || listError.value);
   }
 }
 
@@ -859,7 +888,11 @@ function formatDate(value: string) {
   }).format(new Date(value));
 }
 
-onActivated(loadInitialData);
+const { hasLoadedOnce, isInitialLoading } = useV2ActivationRefresh({
+  scope: 'options',
+  tier: 'reference',
+  load: loadInitialData
+});
 </script>
 
 <style scoped>

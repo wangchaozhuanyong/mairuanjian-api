@@ -92,16 +92,20 @@
     </section>
 
     <el-alert
-      v-if="listError && items.length"
+      v-if="listError && hasLoadedOnce"
       type="error"
       :title="listError"
       show-icon
       :closable="false"
     />
 
-    <V2PageState v-if="loading && !items.length" state="loading" title="正在加载加卡工作台" />
     <V2PageState
-      v-else-if="listError && !items.length"
+      v-if="isInitialLoading && !items.length"
+      state="loading"
+      title="正在加载加卡工作台"
+    />
+    <V2PageState
+      v-else-if="listError && !items.length && !hasLoadedOnce"
       state="error"
       title="加卡工作台加载失败"
       :message="listError"
@@ -111,7 +115,7 @@
 
     <section v-else class="v2-records-list">
       <el-table
-        v-loading="loading"
+        :aria-busy="loading"
         class="v2-records-table v2-topup-table"
         :data="items"
         row-key="id"
@@ -662,7 +666,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onActivated, reactive, ref } from 'vue';
+import { computed, reactive, ref } from 'vue';
 import {
   DataAnalysis,
   Plus,
@@ -672,7 +676,7 @@ import {
   Tickets,
   WarningFilled
 } from '@element-plus/icons-vue';
-import { ElMessage } from 'element-plus';
+import { ElMessage } from 'element-plus/es/components/message/index.mjs';
 import { useRouter } from 'vue-router';
 import { getApiErrorMessage } from '@/api/client';
 import AppButton from '@/components/ui/AppButton.vue';
@@ -680,7 +684,7 @@ import { useAuthStore } from '@/stores/auth';
 import { hasUserPermission } from '@/utils/permissions';
 import { idBusinessV2BalancesApi } from '@/v2/api/balances';
 import { idBusinessV2ExchangeRatesApi } from '@/v2/api/exchangeRates';
-import { idBusinessV2OptionsApi } from '@/v2/api/options';
+import { useV2ActivationRefresh } from '@/v2/composables/useV2Query';
 import V2ConfirmDialog from '@/v2/components/V2ConfirmDialog.vue';
 import V2FormDrawer from '@/v2/components/V2FormDrawer.vue';
 import V2PageState from '@/v2/components/V2PageState.vue';
@@ -803,17 +807,29 @@ const query = reactive({
 });
 
 async function loadInitialData() {
+  const requestSequence = ++loadSequence;
+  loading.value = true;
+  listError.value = '';
   try {
-    const [countries, suppliers] = await Promise.all([
-      idBusinessV2OptionsApi.listSelectors('country'),
-      idBusinessV2OptionsApi.listSelectors('topup_supplier')
-    ]);
-    countryOptions.value = countries.items;
-    topupSupplierOptions.value = suppliers.items;
+    const result = await idBusinessV2BalancesApi.bootstrapTopupWorkbench({
+      ...query,
+      countryOptionId: query.countryOptionId || undefined,
+      balancePreset: query.balancePreset || undefined,
+      balanceMin: query.balanceMin.trim() || undefined,
+      balanceMax: query.balanceMax.trim() || undefined
+    });
+    if (requestSequence !== loadSequence) return;
+    items.value = result.list.items;
+    total.value = result.list.total;
+    countryOptions.value = result.options.countries;
+    topupSupplierOptions.value = result.options.suppliers;
   } catch (error) {
-    ElMessage.error(getApiErrorMessage(error));
+    if (requestSequence !== loadSequence) return;
+    listError.value = getApiErrorMessage(error);
+  } finally {
+    if (requestSequence === loadSequence) loading.value = false;
   }
-  await loadWorkbench();
+  if (listError.value) throw new Error(listError.value);
 }
 
 async function loadWorkbench() {
@@ -1191,5 +1207,9 @@ function formatElapsed(value: string | null) {
   return `${Math.max(2, Math.floor(hours / 24))} 天前`;
 }
 
-onActivated(loadInitialData);
+const { hasLoadedOnce, isInitialLoading } = useV2ActivationRefresh({
+  scope: 'balances',
+  tier: 'critical',
+  load: loadInitialData
+});
 </script>

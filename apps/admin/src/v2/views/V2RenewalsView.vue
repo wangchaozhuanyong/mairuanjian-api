@@ -103,9 +103,21 @@
       </div>
     </section>
 
-    <V2PageState v-if="loading && !items.length" state="loading" title="正在加载续费记录" />
+    <el-alert
+      v-if="listError && hasLoadedOnce"
+      type="error"
+      :title="listError"
+      show-icon
+      :closable="false"
+    />
+
     <V2PageState
-      v-else-if="listError && !items.length"
+      v-if="isInitialLoading && !items.length"
+      state="loading"
+      title="正在加载续费记录"
+    />
+    <V2PageState
+      v-else-if="listError && !items.length && !hasLoadedOnce"
       state="error"
       title="续费记录加载失败"
       :message="listError"
@@ -115,7 +127,7 @@
 
     <section v-else class="v2-records-list">
       <el-table
-        v-loading="loading"
+        :aria-busy="loading"
         class="v2-records-table"
         :data="items"
         row-key="id"
@@ -444,14 +456,15 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onActivated, reactive, ref, watch } from 'vue';
+import { computed, reactive, ref, watch } from 'vue';
 import { CirclePlus, Refresh, Search } from '@element-plus/icons-vue';
-import { ElMessage } from 'element-plus';
+import { ElMessage } from 'element-plus/es/components/message/index.mjs';
 import { getApiErrorMessage } from '@/api/client';
 import AppButton from '@/components/ui/AppButton.vue';
 import { useAuthStore } from '@/stores/auth';
 import { hasUserPermission } from '@/utils/permissions';
 import { idBusinessV2RenewalsApi } from '@/v2/api/renewals';
+import { useV2ActivationRefresh } from '@/v2/composables/useV2Query';
 import V2ConfirmDialog from '@/v2/components/V2ConfirmDialog.vue';
 import V2FormDrawer from '@/v2/components/V2FormDrawer.vue';
 import V2PageState from '@/v2/components/V2PageState.vue';
@@ -593,23 +606,43 @@ const confirmationMessage = computed(() => {
   }”，立即扣减系统 ID 余额 ${form.balanceAmount}，余额将变为 ${balanceAfterPreview.value}，并生成已完成订单和续费记录。`;
 });
 
-onActivated(() => {
-  void loadInitialData();
-});
-
 async function loadInitialData() {
-  const results = await Promise.allSettled([
-    loadWorkbench(),
-    idBusinessV2RenewalsApi.listFilterOptions(),
-    canRenew.value ? loadManualRenewalOptions() : Promise.resolve()
-  ]);
-  const filterResult = results[1];
-  if (filterResult.status === 'fulfilled') {
-    Object.assign(filterOptions, filterResult.value);
-  } else {
-    ElMessage.error('续费筛选选项加载失败');
+  const sequence = ++loadSequence;
+  loading.value = true;
+  listError.value = '';
+  try {
+    const result = await idBusinessV2RenewalsApi.bootstrapWorkbench({
+      ...query,
+      keyword: query.keyword.trim() || undefined,
+      customerId: query.customerId || undefined,
+      serviceOptionId: query.serviceOptionId || undefined,
+      accountId: query.accountId || undefined,
+      dueStatus: query.dueStatus || undefined,
+      dueFrom: dueRange.value[0] || undefined,
+      dueTo: dueRange.value[1] || undefined
+    });
+    if (sequence !== loadSequence) return;
+    items.value = result.list.items;
+    total.value = result.list.total;
+    evaluatedAt.value = result.list.evaluatedAt;
+    Object.assign(filterOptions, result.options.filters);
+    if (result.options.manualRenewal) {
+      Object.assign(options, result.options.manualRenewal);
+    }
+  } catch (error) {
+    if (sequence !== loadSequence) return;
+    listError.value = getApiErrorMessage(error);
+  } finally {
+    if (sequence === loadSequence) loading.value = false;
   }
+  if (listError.value) throw new Error(listError.value);
 }
+
+const { hasLoadedOnce, isInitialLoading } = useV2ActivationRefresh({
+  scope: 'renewals',
+  tier: 'critical',
+  load: loadInitialData
+});
 
 async function loadManualRenewalOptions() {
   optionsLoading.value = true;

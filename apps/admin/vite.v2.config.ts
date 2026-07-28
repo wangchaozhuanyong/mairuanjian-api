@@ -1,4 +1,4 @@
-import { existsSync, renameSync, unlinkSync } from 'node:fs';
+import { existsSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { fileURLToPath, URL } from 'node:url';
 import vue from '@vitejs/plugin-vue';
 import { defineConfig, loadEnv } from 'vite';
@@ -8,7 +8,8 @@ const v2HtmlEntry = fileURLToPath(new URL('./v2.html', import.meta.url));
 const v2BuiltHtml = fileURLToPath(new URL('./dist-v2/v2.html', import.meta.url));
 const v2BuiltIndex = fileURLToPath(new URL('./dist-v2/index.html', import.meta.url));
 const legacyPagesWorker = fileURLToPath(new URL('./dist-v2/_worker.js', import.meta.url));
-const legacyPagesRedirects = fileURLToPath(new URL('./dist-v2/_redirects', import.meta.url));
+const pagesRedirects = fileURLToPath(new URL('./dist-v2/_redirects', import.meta.url));
+const pagesHeaders = fileURLToPath(new URL('./dist-v2/_headers', import.meta.url));
 
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, workspaceRoot, '');
@@ -45,9 +46,24 @@ export default defineConfig(({ mode }) => {
           if (existsSync(legacyPagesWorker)) {
             unlinkSync(legacyPagesWorker);
           }
-          if (existsSync(legacyPagesRedirects)) {
-            unlinkSync(legacyPagesRedirects);
-          }
+          writeFileSync(pagesRedirects, '/* /index.html 200\n', 'utf8');
+          writeFileSync(
+            pagesHeaders,
+            [
+              '/index.html',
+              '  Cache-Control: no-store, max-age=0',
+              '',
+              '/assets/*',
+              '  Cache-Control: public, max-age=31536000, immutable',
+              '',
+              '/*',
+              '  X-Content-Type-Options: nosniff',
+              '  Referrer-Policy: strict-origin-when-cross-origin',
+              '  X-Frame-Options: DENY',
+              ''
+            ].join('\n'),
+            'utf8'
+          );
         }
       },
       vue()

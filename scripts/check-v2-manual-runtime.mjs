@@ -14,17 +14,18 @@ const sourceChecks = [
     excludes: ["from './app.module'", 'AppleAutomationTasksModule', 'BullModule']
   },
   {
-    name: 'v2-env-disables-apple-automation-but-allows-exchange-networking',
+    name: 'v2-free-manual-env-disables-all-background-networking',
     file: 'apps/api/src/config/v2-env.validation.ts',
     includes: [
       "FIRST_RELEASE_MODE: 'semi_auto'",
       "APPLE_WEB_CHECK_WORKER_ENABLED: 'false'",
       "APPLE_ACTION_WORKER_DISABLED: 'true'",
       "ID_BUSINESS_V2_APPLE_WORKER_ENABLED: 'false'",
+      "ID_BUSINESS_V2_EXCHANGE_RATE_AUTO_ENABLED: 'false'",
+      "ID_BUSINESS_V2_EXCHANGE_RATE_RUN_ON_STARTUP: 'false'",
       "APPLE_BALANCE_WORKER_DISABLED: 'true'",
       "APPLE_GIFT_CARD_OCR_ENABLED: 'false'"
-    ],
-    excludes: ["ID_BUSINESS_V2_EXCHANGE_RATE_AUTO_ENABLED: 'false'"]
+    ]
   },
   {
     name: 'v2-renewal-module-registers-only-manual-services',
@@ -60,7 +61,7 @@ const sourceChecks = [
   {
     name: 'v2-exchange-page-separates-automatic-and-manual-history',
     file: 'apps/admin/src/v2/views/V2ExchangeRatesView.vue',
-    includes: ['立即采集', '自动采集记录', '人工记录', '采集设置'],
+    includes: ['立即采集', '自动采集记录', '人工记录', '采集设置', '免费手工版暂未启用自动采集'],
     excludes: ['员工手工录入']
   },
   {

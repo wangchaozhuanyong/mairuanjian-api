@@ -4,6 +4,7 @@ import { PrismaClient } from '@cloudflare-prisma/client';
 import { AsyncLocalStorage } from 'node:async_hooks';
 
 const prismaRequestContext = new AsyncLocalStorage<PrismaClient>();
+let supabaseEdgeClient: PrismaClient | null = null;
 const NEST_LIFECYCLE_PROPERTIES = new Set<PropertyKey>([
   'then',
   'onModuleInit',
@@ -26,7 +27,11 @@ export class CloudflarePrismaService {
           return Reflect.get(target, property, receiver);
         }
 
-        const client = prismaRequestContext.getStore();
+        const client =
+          prismaRequestContext.getStore() ??
+          (process.env.SUPABASE_EDGE_FUNCTION === 'true'
+            ? getSupabaseEdgePrismaClient()
+            : undefined);
         if (!client) {
           throw new Error('Cloudflare Prisma client is only available during a request');
         }
@@ -58,7 +63,12 @@ function createPrismaOptions(runtimeConnectionString?: string) {
       connectionString,
       max: 1,
       connectionTimeoutMillis: 10_000,
-      idleTimeoutMillis: 1_000
+      idleTimeoutMillis: 30_000
     })
   };
+}
+
+function getSupabaseEdgePrismaClient() {
+  supabaseEdgeClient ??= new PrismaClient(createPrismaOptions());
+  return supabaseEdgeClient;
 }

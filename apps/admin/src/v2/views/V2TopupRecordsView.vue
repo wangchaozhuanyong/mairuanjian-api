@@ -116,7 +116,7 @@
     </section>
 
     <el-alert
-      v-if="activeError && activeItems.length"
+      v-if="activeError && hasLoadedOnce"
       type="error"
       :title="activeError"
       show-icon
@@ -124,12 +124,12 @@
     />
 
     <V2PageState
-      v-if="activeLoading && !activeItems.length"
+      v-if="isInitialLoading && !activeItems.length"
       state="loading"
       :title="activeTab === 'giftCards' ? '正在加载加卡记录' : '正在加载余额变动'"
     />
     <V2PageState
-      v-else-if="activeError && !activeItems.length"
+      v-else-if="activeError && !activeItems.length && !hasLoadedOnce"
       state="error"
       :title="activeTab === 'giftCards' ? '加卡记录加载失败' : '余额变动加载失败'"
       :message="activeError"
@@ -140,7 +140,7 @@
     <section v-else class="v2-records-list">
       <template v-if="activeTab === 'giftCards'">
         <el-table
-          v-loading="giftCardLoading"
+          :aria-busy="giftCardLoading"
           class="v2-records-table v2-topup-records-table"
           :data="giftCards"
           row-key="id"
@@ -315,7 +315,7 @@
 
       <template v-else>
         <el-table
-          v-loading="ledgerLoading"
+          :aria-busy="ledgerLoading"
           class="v2-records-table v2-topup-ledger-table"
           :data="ledgerEntries"
           row-key="id"
@@ -539,7 +539,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onActivated, reactive, ref } from 'vue';
+import { computed, reactive, ref } from 'vue';
 import {
   Back,
   CircleClose,
@@ -549,14 +549,14 @@ import {
   RefreshLeft,
   Search
 } from '@element-plus/icons-vue';
-import { ElMessage } from 'element-plus';
+import { ElMessage } from 'element-plus/es/components/message/index.mjs';
 import { useRoute, useRouter } from 'vue-router';
 import { getApiErrorMessage } from '@/api/client';
 import AppButton from '@/components/ui/AppButton.vue';
 import { useAuthStore } from '@/stores/auth';
 import { hasUserPermission } from '@/utils/permissions';
 import { idBusinessV2BalancesApi } from '@/v2/api/balances';
-import { idBusinessV2OptionsApi } from '@/v2/api/options';
+import { useV2ActivationRefresh } from '@/v2/composables/useV2Query';
 import V2ConfirmDialog from '@/v2/components/V2ConfirmDialog.vue';
 import V2FormDrawer from '@/v2/components/V2FormDrawer.vue';
 import V2PageState from '@/v2/components/V2PageState.vue';
@@ -659,17 +659,77 @@ const reversalMessage = computed(() => {
 });
 
 async function loadInitialData() {
-  try {
-    const [countries, suppliers] = await Promise.all([
-      idBusinessV2OptionsApi.listSelectors('country'),
-      idBusinessV2OptionsApi.listSelectors('topup_supplier')
-    ]);
-    countryOptions.value = countries.items;
-    topupSupplierOptions.value = suppliers.items;
-  } catch (error) {
-    ElMessage.error(getApiErrorMessage(error));
+  const selectedTab = activeTab.value;
+  const requestSequence =
+    selectedTab === 'giftCards' ? ++giftCardLoadSequence : ++ledgerLoadSequence;
+  if (selectedTab === 'giftCards') {
+    giftCardLoading.value = true;
+    giftCardError.value = '';
+  } else {
+    ledgerLoading.value = true;
+    ledgerError.value = '';
   }
-  await loadActiveTab();
+  try {
+    const common = {
+      keyword: filters.keyword.trim() || undefined,
+      accountId: filters.accountId || undefined,
+      countryOptionId: filters.countryOptionId || undefined,
+      supplierOptionId: filters.supplierOptionId || undefined,
+      dateFrom: filters.dateRange[0] || undefined,
+      dateTo: filters.dateRange[1] || undefined
+    };
+    const result =
+      selectedTab === 'giftCards'
+        ? await idBusinessV2BalancesApi.bootstrapRecords({
+            tab: 'giftCards',
+            ...common,
+            page: giftCardQuery.page,
+            pageSize: giftCardQuery.pageSize,
+            status: giftCardQuery.status || undefined,
+            sortBy: giftCardQuery.sortBy,
+            sortOrder: giftCardQuery.sortOrder
+          })
+        : await idBusinessV2BalancesApi.bootstrapRecords({
+            tab: 'ledger',
+            ...common,
+            page: ledgerQuery.page,
+            pageSize: ledgerQuery.pageSize,
+            entryType: ledgerQuery.entryType || undefined,
+            sortBy: ledgerQuery.sortBy,
+            sortOrder: ledgerQuery.sortOrder
+          });
+    if (
+      (selectedTab === 'giftCards' && requestSequence !== giftCardLoadSequence) ||
+      (selectedTab === 'ledger' && requestSequence !== ledgerLoadSequence)
+    ) {
+      return;
+    }
+    countryOptions.value = result.options.countries;
+    topupSupplierOptions.value = result.options.suppliers;
+    if (result.tab === 'giftCards') {
+      giftCards.value = result.list.items;
+      giftCardTotal.value = result.list.total;
+    } else {
+      ledgerEntries.value = result.list.items;
+      ledgerTotal.value = result.list.total;
+    }
+  } catch (error) {
+    if (selectedTab === 'giftCards') {
+      if (requestSequence === giftCardLoadSequence) {
+        giftCardError.value = getApiErrorMessage(error);
+      }
+    } else if (requestSequence === ledgerLoadSequence) {
+      ledgerError.value = getApiErrorMessage(error);
+    }
+  } finally {
+    if (selectedTab === 'giftCards' && requestSequence === giftCardLoadSequence) {
+      giftCardLoading.value = false;
+    }
+    if (selectedTab === 'ledger' && requestSequence === ledgerLoadSequence) {
+      ledgerLoading.value = false;
+    }
+  }
+  if (activeError.value) throw new Error(activeError.value);
 }
 
 async function loadGiftCards() {
@@ -1005,7 +1065,9 @@ function readQueryString(value: unknown, maximumLength: number) {
   return typeof normalized === 'string' ? normalized.trim().slice(0, maximumLength) : '';
 }
 
-onActivated(() => {
-  void loadInitialData();
+const { hasLoadedOnce, isInitialLoading } = useV2ActivationRefresh({
+  scope: 'balance-records',
+  tier: 'critical',
+  load: loadInitialData
 });
 </script>

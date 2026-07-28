@@ -6,6 +6,13 @@ import {
   markAuthSessionFresh,
   TOKEN_STORAGE_KEY
 } from '@/auth/session';
+import {
+  clearSupabaseSession,
+  getSupabaseSession,
+  isSupabaseAuthConfigured,
+  setSupabaseSession,
+  subscribeSupabaseSession
+} from '@/auth/supabase';
 import type { CurrentUser } from '@/types/system';
 
 const CURRENT_USER_REFRESH_INTERVAL_MS = 60_000;
@@ -18,6 +25,7 @@ interface AuthState {
 }
 
 let currentUserPromise: Promise<void> | null = null;
+let supabaseSessionSubscribed = false;
 
 function readStoredCurrentUser() {
   try {
@@ -76,14 +84,39 @@ export const useAuthStore = defineStore('auth', {
       Date.now() - state.userLoadedAt > CURRENT_USER_REFRESH_INTERVAL_MS
   },
   actions: {
+    async initializeSession() {
+      if (!isSupabaseAuthConfigured()) return;
+
+      if (!supabaseSessionSubscribed) {
+        supabaseSessionSubscribed = true;
+        subscribeSupabaseSession((_event, session) => {
+          if (!session) {
+            this.clearLocalSession({ supabase: false });
+            return;
+          }
+          this.syncAccessToken(session.access_token);
+        });
+      }
+
+      const session = await getSupabaseSession();
+      if (!session) {
+        this.clearLocalSession({ supabase: false });
+        return;
+      }
+      this.syncAccessToken(session.access_token);
+    },
     async login(username: string, password: string, mfaCode?: string) {
       const data = await authApi.login(username, password, mfaCode);
-      this.token = data.accessToken;
+      if (isSupabaseAuthConfigured()) {
+        if (!data.refreshToken) {
+          throw new Error('登录成功，但服务端没有返回可续期的登录会话。');
+        }
+        await setSupabaseSession(data.accessToken, data.refreshToken);
+      }
+      this.syncAccessToken(data.accessToken);
       this.user = data.user;
       this.userLoadedAt = Date.now();
-      localStorage.setItem(TOKEN_STORAGE_KEY, data.accessToken);
       persistCurrentUser(data.user);
-      markAuthSessionFresh();
     },
     async loadCurrentUser(options: { force?: boolean } = {}) {
       if (!this.token) {
@@ -108,13 +141,21 @@ export const useAuthStore = defineStore('auth', {
 
       return currentUserPromise;
     },
-    clearLocalSession() {
+    syncAccessToken(accessToken: string) {
+      this.token = accessToken;
+      localStorage.setItem(TOKEN_STORAGE_KEY, accessToken);
+      markAuthSessionFresh();
+    },
+    clearLocalSession(options: { supabase?: boolean } = {}) {
       currentUserPromise = null;
       this.token = '';
       this.user = null;
       this.userLoadedAt = 0;
       this.userRefreshing = false;
       clearStoredAuthSession();
+      if ((options.supabase ?? true) && isSupabaseAuthConfigured()) {
+        void clearSupabaseSession().catch(() => undefined);
+      }
     },
     async logout(options: { remote?: boolean } = {}) {
       const shouldNotifyRemote = options.remote ?? true;
@@ -124,7 +165,10 @@ export const useAuthStore = defineStore('auth', {
           await authApi.logout();
         }
       } finally {
-        this.clearLocalSession();
+        if (isSupabaseAuthConfigured()) {
+          await clearSupabaseSession().catch(() => undefined);
+        }
+        this.clearLocalSession({ supabase: false });
       }
     }
   }

@@ -9,6 +9,15 @@ generator cloudflareClient {
   engineType = "client"
 }
 
+generator supabaseEdgeClient {
+  provider            = "prisma-client"
+  output              = "../src/generated/prisma-supabase-edge"
+  runtime             = "deno"
+  engineType          = "client"
+  moduleFormat        = "esm"
+  importFileExtension = "ts"
+}
+
 datasource db {
   provider = "postgresql"
   url      = env("DATABASE_URL")
@@ -613,6 +622,7 @@ model User {
   deletedAt    DateTime?  @map("deleted_at") @db.Timestamptz(6)
 
   userRoles                         UserRole[]
+  v2AuthIdentity                    V2AuthIdentity?
   auditLogs                         AuditLog[]
   attachments                       Attachment[]
   customersCreated                  Customer[]                         @relation("CustomerCreatedBy")
@@ -3160,6 +3170,25 @@ model AuditLog {
   @@index([objectType, objectId])
   @@index([createdAt])
   @@map("audit_logs")
+}
+
+model V2AuthIdentity {
+  id                  String    @id @default(uuid()) @db.Uuid
+  authUserId          String    @unique @map("auth_user_id") @db.Uuid
+  legacyUserId        String    @unique @map("legacy_user_id") @db.Uuid
+  usernameNormalized  String    @unique @map("username_normalized") @db.VarChar(100)
+  authEmail            String    @unique @map("auth_email") @db.VarChar(255)
+  enabled              Boolean   @default(true)
+  mustResetPassword    Boolean   @default(true) @map("must_reset_password")
+  lastAuthenticatedAt DateTime? @map("last_authenticated_at") @db.Timestamptz(6)
+  createdAt            DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt            DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  legacyUser User @relation(fields: [legacyUserId], references: [id], onDelete: Cascade)
+
+  @@index([enabled])
+  @@index([createdAt])
+  @@map("v2_auth_identities")
 }
 
 model Attachment {

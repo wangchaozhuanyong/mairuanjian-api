@@ -23,7 +23,15 @@
     </header>
 
     <el-alert
-      v-if="headerError"
+      v-if="freeManualMode"
+      type="info"
+      title="免费手工版暂未启用自动采集"
+      description="保留历史记录查看和人工汇率录入；自动汇率采集及采集设置不会执行。"
+      show-icon
+      :closable="false"
+    />
+    <el-alert
+      v-else-if="headerError"
       type="error"
       title="汇率状态加载失败"
       :description="headerError"
@@ -180,7 +188,7 @@
         </V2PageState>
 
         <section v-else class="v2-exchange-list">
-          <el-table v-loading="runLoading" class="v2-exchange-table" :data="runs" row-key="id">
+          <el-table :aria-busy="runLoading" class="v2-exchange-table" :data="runs" row-key="id">
             <template #empty>
               <div class="v2-records-empty">
                 <strong>暂无联网采集记录</strong>
@@ -340,7 +348,7 @@
         />
         <section v-else class="v2-exchange-list">
           <el-table
-            v-loading="manualLoading"
+            :aria-busy="manualLoading"
             class="v2-exchange-table"
             :data="manualEntries"
             row-key="id"
@@ -689,12 +697,13 @@
 <script setup lang="ts">
 import { computed, onActivated, onDeactivated, reactive, ref, watch } from 'vue';
 import { Plus, Refresh, Search, Setting, VideoPlay, View } from '@element-plus/icons-vue';
-import { ElMessage } from 'element-plus';
+import { ElMessage } from 'element-plus/es/components/message/index.mjs';
 import { getApiErrorMessage } from '@/api/client';
 import AppButton from '@/components/ui/AppButton.vue';
 import { useAuthStore } from '@/stores/auth';
 import { hasUserPermission } from '@/utils/permissions';
 import { idBusinessV2ExchangeRatesApi } from '@/v2/api/exchangeRates';
+import { useV2ActivationRefresh } from '@/v2/composables/useV2Query';
 import V2PageState from '@/v2/components/V2PageState.vue';
 import type {
   V2ExchangeRateEntry,
@@ -708,6 +717,7 @@ import '@/v2/styles/exchange-rates.css';
 
 const RATE_PATTERN = /^\d{1,10}(?:\.\d{1,8})?$/;
 const defaultIntervals = [5, 15, 30, 60, 180, 360, 720, 1440];
+const freeManualMode = import.meta.env.VITE_V2_FREE_MANUAL_MODE === 'true';
 const authStore = useAuthStore();
 const activeTab = ref<'automatic' | 'manual'>('automatic');
 const overview = ref<V2ExchangeRateOverview | null>(null);
@@ -737,8 +747,12 @@ const manualDetailVisible = ref(false);
 const manualDetail = ref<V2ExchangeRateEntry | null>(null);
 let pollingTimer: number | null = null;
 
-const canCollect = computed(() => hasUserPermission(authStore.user, 'apple.exchange_rate.collect'));
-const canManage = computed(() => hasUserPermission(authStore.user, 'apple.exchange_rate.manage'));
+const canCollect = computed(
+  () => !freeManualMode && hasUserPermission(authStore.user, 'apple.exchange_rate.collect')
+);
+const canManage = computed(
+  () => !freeManualMode && hasUserPermission(authStore.user, 'apple.exchange_rate.manage')
+);
 const canCreate = computed(() => hasUserPermission(authStore.user, 'apple.exchange_rate.create'));
 const runQuery = reactive({
   page: 1,
@@ -835,7 +849,44 @@ async function loadManualEntries() {
 }
 
 async function loadAll() {
-  await Promise.all([loadHeader(), loadRuns(), loadManualEntries()]);
+  headerLoading.value = true;
+  runLoading.value = true;
+  manualLoading.value = true;
+  headerError.value = '';
+  runError.value = '';
+  manualError.value = '';
+  try {
+    const result = await idBusinessV2ExchangeRatesApi.bootstrap({
+      runPage: runQuery.page,
+      runPageSize: runQuery.pageSize,
+      runKeyword: runQuery.keyword.trim() || undefined,
+      runStatus: runQuery.status || undefined,
+      runTriggerType: runQuery.triggerType || undefined,
+      runCollectedFrom: runDateRange.value[0] || undefined,
+      runCollectedTo: runDateRange.value[1] || undefined,
+      manualPage: manualQuery.page,
+      manualPageSize: manualQuery.pageSize,
+      manualKeyword: manualQuery.keyword.trim() || undefined,
+      manualRecordedFrom: manualDateRange.value[0] || undefined,
+      manualRecordedTo: manualDateRange.value[1] || undefined
+    });
+    overview.value = result.overview;
+    runtime.value = result.runtime;
+    runs.value = result.runs.items;
+    runTotal.value = result.runs.total;
+    manualEntries.value = result.manualEntries.items;
+    manualTotal.value = result.manualEntries.total;
+  } catch (error) {
+    const message = getApiErrorMessage(error);
+    headerError.value = message;
+    runError.value = message;
+    manualError.value = message;
+    throw error;
+  } finally {
+    headerLoading.value = false;
+    runLoading.value = false;
+    manualLoading.value = false;
+  }
 }
 
 function searchRuns() {
@@ -1037,7 +1088,6 @@ watch(activeTab, (tab) => {
 });
 function startPolling() {
   stopPolling();
-  void loadAll();
   pollingTimer = window.setInterval(() => {
     void loadHeader();
     if (activeTab.value === 'automatic') void loadRuns();
@@ -1050,6 +1100,11 @@ function stopPolling() {
   pollingTimer = null;
 }
 
+useV2ActivationRefresh({
+  scope: 'exchange-rates',
+  tier: 'live',
+  load: loadAll
+});
 onActivated(startPolling);
 onDeactivated(stopPolling);
 </script>

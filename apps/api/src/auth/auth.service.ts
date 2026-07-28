@@ -1,4 +1,4 @@
-import { Injectable, UnauthorizedException } from '@nestjs/common';
+import { Injectable, Optional, UnauthorizedException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { randomUUID } from 'node:crypto';
 import { AuditLogsService } from '../audit-logs/audit-logs.service';
@@ -6,6 +6,7 @@ import { PrismaService } from '../common/prisma/prisma.service';
 import { SecurityService } from '../security/security.service';
 import { UsersService } from '../users/users.service';
 import { verifyPassword } from './password-hasher';
+import { SupabaseAuthService } from './supabase-auth.service';
 import type { AuthenticatedUser, JwtPayload } from './auth.types';
 import type { LoginDto } from './dto/login.dto';
 
@@ -21,7 +22,8 @@ export class AuthService {
     private readonly jwtService: JwtService,
     private readonly usersService: UsersService,
     private readonly auditLogsService: AuditLogsService,
-    private readonly securityService: SecurityService
+    private readonly securityService: SecurityService,
+    @Optional() private readonly supabaseAuthService?: SupabaseAuthService
   ) {}
 
   async login(dto: LoginDto, requestMeta?: LoginRequestMeta) {
@@ -38,6 +40,10 @@ export class AuthService {
         userAgent: requestMeta?.userAgent
       });
       throw new UnauthorizedException('当前 IP 不在白名单内，无法登录。');
+    }
+
+    if (this.supabaseAuthService?.isEnabled()) {
+      return this.loginWithSupabase(dto, requestMeta);
     }
 
     const user = await this.prisma.user.findFirst({
@@ -158,6 +164,23 @@ export class AuthService {
   }
 
   async logout(accessToken?: string, user?: AuthenticatedUser) {
+    if (this.supabaseAuthService?.isEnabled()) {
+      await this.supabaseAuthService.logout(accessToken);
+      if (user) {
+        await this.auditLogsService.create({
+          userId: user.id,
+          module: 'auth',
+          action: 'logout',
+          objectType: 'user',
+          objectId: user.id,
+          remark: 'User logged out through Supabase Auth'
+        });
+      }
+      return {
+        loggedOut: true
+      };
+    }
+
     if (accessToken) {
       await this.securityService.revokeAccessToken(accessToken, user);
     }
@@ -191,6 +214,61 @@ export class AuthService {
       accessToken: this.jwtService.sign(payload),
       user
     };
+  }
+
+  private async loginWithSupabase(dto: LoginDto, requestMeta?: LoginRequestMeta) {
+    try {
+      const session = await this.supabaseAuthService!.login(
+        dto.username,
+        dto.password,
+        dto.mfaCode ?? undefined
+      );
+      const authenticatedUser = await this.usersService.getAuthenticatedUser(session.legacyUserId);
+
+      await Promise.all([
+        this.prisma.user.update({
+          where: {
+            id: authenticatedUser.id
+          },
+          data: {
+            lastLoginAt: new Date()
+          }
+        }),
+        this.auditLogsService.create({
+          userId: authenticatedUser.id,
+          module: 'auth',
+          action: 'login',
+          objectType: 'user',
+          objectId: authenticatedUser.id,
+          remark: 'User logged in through Supabase Auth'
+        }),
+        this.securityService.recordLoginAttempt({
+          username: authenticatedUser.username,
+          userId: authenticatedUser.id,
+          status: 'success',
+          ip: requestMeta?.ip,
+          userAgent: requestMeta?.userAgent
+        })
+      ]).catch(() => undefined);
+
+      return {
+        accessToken: session.accessToken,
+        refreshToken: session.refreshToken,
+        expiresAt: session.expiresAt,
+        user: authenticatedUser
+      };
+    } catch (error) {
+      await this.securityService
+        .recordLoginAttempt({
+          username: dto.username,
+          status: 'failed',
+          failureReason: 'supabase_auth_failed',
+          ip: requestMeta?.ip,
+          userAgent: requestMeta?.userAgent
+        })
+        .catch(() => undefined);
+      throw error;
+    }
   }
 
   private getTokenExpiresAt(accessToken: string) {

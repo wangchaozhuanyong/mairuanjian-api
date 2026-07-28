@@ -73,16 +73,20 @@
     </section>
 
     <el-alert
-      v-if="listError && items.length"
+      v-if="listError && hasLoadedOnce"
       type="error"
       :title="listError"
       show-icon
       :closable="false"
     />
 
-    <V2PageState v-if="loading && !items.length" state="loading" title="正在加载客户资料" />
     <V2PageState
-      v-else-if="listError && !items.length"
+      v-if="isInitialLoading && !items.length"
+      state="loading"
+      title="正在加载客户资料"
+    />
+    <V2PageState
+      v-else-if="listError && !items.length && !hasLoadedOnce"
       state="error"
       title="客户资料加载失败"
       :message="listError"
@@ -92,7 +96,7 @@
 
     <section v-else class="v2-records-list">
       <el-table
-        v-loading="loading"
+        :aria-busy="loading"
         class="v2-records-table"
         :data="items"
         row-key="id"
@@ -394,7 +398,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onActivated, reactive, ref } from 'vue';
+import { computed, reactive, ref } from 'vue';
 import {
   Delete,
   Edit,
@@ -405,13 +409,14 @@ import {
   VideoPlay,
   View
 } from '@element-plus/icons-vue';
-import { ElMessage, type FormInstance, type FormRules } from 'element-plus';
+import { ElMessage } from 'element-plus/es/components/message/index.mjs';
+import type { FormInstance, FormRules } from 'element-plus';
 import AppButton from '@/components/ui/AppButton.vue';
 import { getApiErrorMessage } from '@/api/client';
 import { useAuthStore } from '@/stores/auth';
 import { hasUserPermission } from '@/utils/permissions';
 import { idBusinessV2CustomersApi } from '@/v2/api/customers';
-import { idBusinessV2OptionsApi } from '@/v2/api/options';
+import { useV2ActivationRefresh } from '@/v2/composables/useV2Query';
 import V2ConfirmDialog from '@/v2/components/V2ConfirmDialog.vue';
 import V2FormDrawer from '@/v2/components/V2FormDrawer.vue';
 import V2PageState from '@/v2/components/V2PageState.vue';
@@ -501,19 +506,30 @@ function emptyForm(): CustomerFormState {
 }
 
 async function loadInitialData() {
+  const requestSequence = ++loadSequence;
+  loading.value = true;
+  listError.value = '';
   try {
-    const [sources, tags, services] = await Promise.all([
-      idBusinessV2OptionsApi.listSelectors('customer_source'),
-      idBusinessV2OptionsApi.listSelectors('customer_tag'),
-      idBusinessV2OptionsApi.listSelectors('service')
-    ]);
-    sourceOptions.value = sources.items;
-    tagOptions.value = tags.items;
-    serviceOptions.value = services.items;
+    const result = await idBusinessV2CustomersApi.bootstrap({
+      ...query,
+      keyword: query.keyword.trim() || undefined,
+      sourceOptionId: query.sourceOptionId || undefined,
+      tagOptionId: query.tagOptionId || undefined,
+      recordStatus: query.recordStatus || undefined
+    });
+    if (requestSequence !== loadSequence) return;
+    items.value = result.list.items;
+    total.value = result.list.total;
+    sourceOptions.value = result.options.sources;
+    tagOptions.value = result.options.tags;
+    serviceOptions.value = result.options.services;
   } catch (error) {
-    ElMessage.error(getApiErrorMessage(error));
+    if (requestSequence !== loadSequence) return;
+    listError.value = getApiErrorMessage(error);
+  } finally {
+    if (requestSequence === loadSequence) loading.value = false;
   }
-  await loadCustomers();
+  if (listError.value) throw new Error(listError.value);
 }
 
 async function loadCustomers() {
@@ -707,5 +723,9 @@ function formatDate(value: string) {
   }).format(new Date(value));
 }
 
-onActivated(loadInitialData);
+const { hasLoadedOnce, isInitialLoading } = useV2ActivationRefresh({
+  scope: 'customers',
+  tier: 'operational',
+  load: loadInitialData
+});
 </script>

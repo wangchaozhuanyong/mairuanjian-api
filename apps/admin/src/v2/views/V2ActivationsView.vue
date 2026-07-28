@@ -55,16 +55,20 @@
     </section>
 
     <el-alert
-      v-if="listError && items.length"
+      v-if="listError && hasLoadedOnce"
       type="error"
       :title="listError"
       show-icon
       :closable="false"
     />
 
-    <V2PageState v-if="loading && !items.length" state="loading" title="正在加载开通记录" />
     <V2PageState
-      v-else-if="listError && !items.length"
+      v-if="isInitialLoading && !items.length"
+      state="loading"
+      title="正在加载开通记录"
+    />
+    <V2PageState
+      v-else-if="listError && !items.length && !hasLoadedOnce"
       state="error"
       title="开通记录加载失败"
       :message="listError"
@@ -74,7 +78,7 @@
 
     <section v-else class="v2-records-list">
       <el-table
-        v-loading="loading"
+        :aria-busy="loading"
         class="v2-records-table"
         :data="items"
         row-key="id"
@@ -257,12 +261,13 @@
 </template>
 
 <script setup lang="ts">
-import { onActivated, reactive, ref } from 'vue';
+import { reactive, ref } from 'vue';
 import { Refresh, Search, View } from '@element-plus/icons-vue';
 import type { TagProps } from 'element-plus';
 import { getApiErrorMessage } from '@/api/client';
 import AppButton from '@/components/ui/AppButton.vue';
 import { idBusinessV2ActivationsApi } from '@/v2/api/activations';
+import { useV2ActivationRefresh } from '@/v2/composables/useV2Query';
 import V2PageState from '@/v2/components/V2PageState.vue';
 import type {
   V2Activation,
@@ -398,5 +403,12 @@ function formatNullableDecimal(value: string | null) {
   return trimmedFraction ? `${integer}.${trimmedFraction}` : integer;
 }
 
-onActivated(loadActivations);
+const { hasLoadedOnce, isInitialLoading } = useV2ActivationRefresh({
+  scope: 'activations',
+  tier: 'critical',
+  load: async () => {
+    await loadActivations();
+    if (listError.value) throw new Error(listError.value);
+  }
+});
 </script>

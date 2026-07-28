@@ -1,6 +1,7 @@
 import { Body, Controller, Delete, Get, Param, Patch, Post, Query } from '@nestjs/common';
 import { CurrentUser, RequirePermissions } from '../../auth/auth.decorators';
 import type { AuthenticatedUser } from '../../auth/auth.types';
+import { IdBusinessV2OptionsService } from '../options/id-business-v2-options.service';
 import type { CancelIdBusinessV2OrderDto } from './dto/cancel-id-business-v2-order.dto';
 import type { ConsumeIdBusinessV2OrderDto } from './dto/consume-id-business-v2-order.dto';
 import type { CreateIdBusinessV2OrderDto } from './dto/create-id-business-v2-order.dto';
@@ -22,7 +23,8 @@ export class IdBusinessV2OrdersController {
     private readonly orderEntryService: IdBusinessV2OrderEntryService,
     private readonly orderConsumptionService: IdBusinessV2OrderConsumptionService,
     private readonly orderCompletionService: IdBusinessV2OrderCompletionService,
-    private readonly orderLifecycleService: IdBusinessV2OrderLifecycleService
+    private readonly orderLifecycleService: IdBusinessV2OrderLifecycleService,
+    private readonly optionsService: IdBusinessV2OptionsService
   ) {}
 
   @Get()
@@ -55,6 +57,50 @@ export class IdBusinessV2OrdersController {
       sortBy,
       sortOrder
     });
+  }
+
+  @Get('bootstrap')
+  @RequirePermissions('apple.order.view')
+  async bootstrap(
+    @Query('page') page?: string,
+    @Query('pageSize') pageSize?: string,
+    @Query('keyword') keyword?: string,
+    @Query('customerId') customerId?: string,
+    @Query('serviceOptionId') serviceOptionId?: string,
+    @Query('accountId') accountId?: string,
+    @Query('settlementPlatformOptionId') settlementPlatformOptionId?: string,
+    @Query('status') status?: string,
+    @Query('openedFrom') openedFrom?: string,
+    @Query('openedTo') openedTo?: string,
+    @Query('sortBy') sortBy?: string,
+    @Query('sortOrder') sortOrder?: string
+  ) {
+    const [list, services, settlementPlatforms] = await Promise.all([
+      this.ordersService.list({
+        page,
+        pageSize,
+        keyword,
+        customerId,
+        serviceOptionId,
+        accountId,
+        settlementPlatformOptionId,
+        status,
+        openedFrom,
+        openedTo,
+        sortBy,
+        sortOrder
+      }),
+      this.optionsService.listSelectors('service'),
+      this.optionsService.listSelectors('settlement_platform')
+    ]);
+    return {
+      list,
+      options: {
+        services: services.items,
+        settlementPlatforms: settlementPlatforms.items
+      },
+      generatedAt: new Date().toISOString()
+    };
   }
 
   @Get('matching-candidates')

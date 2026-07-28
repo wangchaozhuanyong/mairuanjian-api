@@ -147,6 +147,7 @@
 }
 
 .v2-workspace {
+  position: relative;
   display: grid;
   min-width: 0;
   min-height: 100dvh;
@@ -189,6 +190,14 @@
   font-size: 12px;
 }
 
+.v2-query-activity {
+  font-variant-numeric: tabular-nums;
+}
+
+.v2-query-activity.is-error {
+  color: #b22f2f;
+}
+
 .v2-menu-button {
   display: none;
 }
@@ -200,8 +209,77 @@
 }
 
 .v2-content__inner {
+  position: relative;
   width: min(1440px, 100%);
+  min-height: calc(100dvh - 110px);
   margin: 0 auto;
+}
+
+.v2-route-progress {
+  position: absolute;
+  z-index: 12;
+  top: 57px;
+  right: 0;
+  left: 0;
+  overflow: hidden;
+  height: 2px;
+  pointer-events: none;
+}
+
+.v2-route-progress span {
+  display: block;
+  width: 34%;
+  height: 100%;
+  background: var(--v2-accent);
+  opacity: 0;
+  transform: translateX(-110%);
+}
+
+.v2-route-progress.is-active span {
+  opacity: 1;
+  animation: v2-route-progress 900ms ease-in-out infinite;
+}
+
+.v2-route-progress.is-error span {
+  width: 100%;
+  background: #c43838;
+  opacity: 1;
+  transform: none;
+}
+
+.v2-route-error {
+  display: flex;
+  min-height: 52px;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 14px;
+  padding: 10px 12px;
+  border: 1px solid #f2c4c4;
+  border-radius: 6px;
+  background: #fff6f6;
+  color: #8f2929;
+}
+
+.v2-route-error span {
+  flex: 1;
+  font-size: 13px;
+}
+
+.v2-live-region {
+  position: fixed;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+.v2-page-state__skeleton span {
+  display: block;
+  border-radius: 4px;
+  background: linear-gradient(90deg, #edf0f4 20%, #f7f8fa 45%, #edf0f4 70%);
+  background-size: 220% 100%;
+  animation: v2-skeleton-shimmer 1.2s ease-in-out infinite;
 }
 
 .v2-mobile-overlay {
@@ -450,6 +528,39 @@
   text-align: center;
 }
 
+.v2-page-state__skeleton {
+  display: grid;
+  width: min(860px, calc(100vw - 310px));
+  gap: 12px;
+}
+
+.v2-page-state__skeleton span {
+  width: 100%;
+  height: 14px;
+}
+
+.v2-page-state__skeleton .v2-page-state__skeleton-title {
+  width: 32%;
+  height: 22px;
+  margin-bottom: 8px;
+}
+
+@keyframes v2-route-progress {
+  from {
+    transform: translateX(-110%);
+  }
+
+  to {
+    transform: translateX(310%);
+  }
+}
+
+@keyframes v2-skeleton-shimmer {
+  to {
+    background-position: -120% 0;
+  }
+}
+
 .v2-form-drawer__body {
   min-width: 0;
 }
@@ -524,6 +635,18 @@
     padding: 14px 12px 24px;
   }
 
+  .v2-route-progress {
+    top: 53px;
+  }
+
+  .v2-route-skeleton__filters {
+    grid-template-columns: 1fr;
+  }
+
+  .v2-page-state__skeleton {
+    width: calc(100vw - 48px);
+  }
+
   .v2-module-header {
     align-items: flex-start;
   }
@@ -589,5 +712,10 @@
   .v2-navigation__item,
   .v2-workbench-tabs__item {
     transition: none;
+  }
+
+  .v2-route-progress.is-active span,
+  .v2-page-state__skeleton span {
+    animation: none;
   }
 }

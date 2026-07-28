@@ -5,9 +5,177 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <title>ID 业务管理</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      html,
+      body,
+      #app {
+        min-height: 100%;
+        margin: 0;
+      }
+      body {
+        overflow: hidden;
+        background: #f4f6f8;
+        color: #202a38;
+        font-family:
+          -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei',
+          sans-serif;
+      }
+      .v2-boot {
+        display: grid;
+        min-height: 100dvh;
+        grid-template-columns: 224px minmax(0, 1fr);
+        background: #f4f6f8;
+      }
+      .v2-boot__sidebar {
+        min-height: 100dvh;
+        padding: 14px 16px;
+        background: #18212d;
+      }
+      .v2-boot__brand {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        color: #fff;
+      }
+      .v2-boot__mark {
+        display: grid;
+        width: 34px;
+        height: 34px;
+        place-items: center;
+        border-radius: 6px;
+        background: #3568c9;
+        font-size: 13px;
+        font-weight: 800;
+      }
+      .v2-boot__brand-copy {
+        display: grid;
+        gap: 3px;
+        font-size: 14px;
+      }
+      .v2-boot__brand-copy small {
+        color: #8796aa;
+        font-size: 11px;
+      }
+      .v2-boot__nav {
+        display: grid;
+        gap: 10px;
+        margin-top: 32px;
+      }
+      .v2-boot__nav span {
+        display: block;
+        width: 76%;
+        height: 12px;
+        border-radius: 4px;
+        background: rgba(255, 255, 255, 0.09);
+      }
+      .v2-boot__workspace {
+        display: grid;
+        min-width: 0;
+        grid-template-rows: 58px minmax(0, 1fr);
+      }
+      .v2-boot__topbar {
+        border-bottom: 1px solid #dfe4ea;
+        background: #fff;
+      }
+      .v2-boot__content {
+        padding: 20px 22px;
+      }
+      .v2-boot__panel {
+        min-height: 420px;
+        padding: 18px;
+        border: 1px solid #dfe4ea;
+        border-radius: 6px;
+        background: #fff;
+      }
+      .v2-boot__status {
+        margin: 0 0 18px;
+        color: #697588;
+        font-size: 13px;
+      }
+      .v2-boot__line {
+        display: block;
+        height: 13px;
+        margin: 13px 0;
+        border-radius: 4px;
+        background: linear-gradient(90deg, #edf0f4 20%, #f7f8fa 45%, #edf0f4 70%);
+        background-size: 220% 100%;
+        animation: v2-boot-shimmer 1.2s ease-in-out infinite;
+      }
+      .v2-boot__line:first-of-type {
+        width: 32%;
+        height: 22px;
+      }
+      .v2-boot__retry {
+        min-height: 38px;
+        padding: 0 14px;
+        border: 0;
+        border-radius: 6px;
+        background: #3568c9;
+        color: #fff;
+        cursor: pointer;
+        font: inherit;
+      }
+      @keyframes v2-boot-shimmer {
+        to {
+          background-position: -120% 0;
+        }
+      }
+      @media (max-width: 760px) {
+        .v2-boot {
+          grid-template-columns: 1fr;
+        }
+        .v2-boot__sidebar {
+          display: none;
+        }
+        .v2-boot__workspace {
+          grid-template-rows: 54px minmax(0, 1fr);
+        }
+        .v2-boot__content {
+          padding: 14px 12px;
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .v2-boot__line {
+          animation: none;
+        }
+      }
+    </style>
   </head>
   <body>
-    <div id="app"></div>
+    <div id="app">
+      <div class="v2-boot" role="status" aria-live="polite">
+        <aside class="v2-boot__sidebar" aria-hidden="true">
+          <div class="v2-boot__brand">
+            <span class="v2-boot__mark">ID</span>
+            <span class="v2-boot__brand-copy"
+              ><strong>ID 业务管理</strong><small>业务台账</small></span
+            >
+          </div>
+          <div class="v2-boot__nav">
+            <span></span><span></span><span></span><span></span><span></span>
+          </div>
+        </aside>
+        <div class="v2-boot__workspace">
+          <header class="v2-boot__topbar"></header>
+          <main class="v2-boot__content">
+            <section class="v2-boot__panel">
+              <p class="v2-boot__status">正在加载页面结构和登录状态</p>
+              <span class="v2-boot__line"></span>
+              <span class="v2-boot__line"></span>
+              <span class="v2-boot__line"></span>
+              <span class="v2-boot__line"></span>
+              <span class="v2-boot__line"></span>
+              <button class="v2-boot__retry" type="button" hidden onclick="location.reload()">
+                重新加载
+              </button>
+            </section>
+          </main>
+        </div>
+      </div>
+    </div>
     <script type="module" src="/src/v2-main.ts"></script>
   </body>
 </html>

@@ -1,0 +1,308 @@
+* {
+  box-sizing: border-box;
+}
+
+:root {
+  --v3-bg: #f4f6f8;
+  --v3-surface: #ffffff;
+  --v3-surface-2: #f8fafb;
+  --v3-surface-3: #eef2f6;
+  --v3-text: #202a38;
+  --v3-text-soft: #697588;
+  --v3-muted: #8793a5;
+  --v3-border: #dfe4ea;
+  --v3-primary: #3568c9;
+  --v3-primary-2: #2857b1;
+  --v3-primary-soft: #edf3ff;
+  --v3-primary-border-soft: #d6e3fb;
+  --v3-green: #16824d;
+  --v3-green-soft: #eaf7f0;
+  --v3-green-border-soft: #bde8cf;
+  --v3-orange: #b66a12;
+  --v3-orange-soft: #fff5e8;
+  --v3-orange-border-soft: #f3d6ad;
+  --v3-red: #c43838;
+  --v3-red-soft: #fff0f0;
+  --v3-red-border-soft: #f2c4c4;
+  --v3-radius-sm: 6px;
+  --v3-radius: 8px;
+  --v3-radius-lg: 12px;
+  --v3-shadow-sm: 0 8px 18px rgba(24, 33, 45, 0.07);
+  --v3-shadow-md: 0 18px 38px rgba(24, 33, 45, 0.13);
+  --v3-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --v3-focus-ring: 0 0 0 3px rgba(53, 104, 201, 0.18);
+  --color-bg: var(--v3-bg);
+  --color-surface: var(--v3-surface);
+  --color-border: var(--v3-border);
+  --color-text: var(--v3-text);
+  --color-primary: var(--v3-primary);
+  --radius-md: var(--v3-radius);
+  --shadow-panel: var(--v3-shadow-md);
+  --el-color-primary: var(--v3-primary);
+  --el-color-success: var(--v3-green);
+  --el-color-warning: var(--v3-orange);
+  --el-color-danger: var(--v3-red);
+  --el-text-color-primary: var(--v3-text);
+  --el-text-color-regular: var(--v3-text-soft);
+  --el-border-color: var(--v3-border);
+  --el-border-radius-base: var(--v3-radius);
+}
+
+html,
+body,
+#app {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  overflow: hidden;
+  background: var(--color-bg);
+  color: var(--color-text);
+  font-family:
+    -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB',
+    'Microsoft YaHei', Arial, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+button,
+input,
+textarea,
+select {
+  font: inherit;
+}
+
+a {
+  color: inherit;
+  text-decoration: none;
+}
+
+h1,
+h2,
+h3,
+p {
+  margin-top: 0;
+}
+
+.login-page {
+  display: grid;
+  min-height: 100dvh;
+  place-items: center;
+  padding: 24px;
+  background: var(--color-bg);
+}
+
+.login-panel {
+  width: min(420px, 100%);
+  padding: 28px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-panel);
+}
+
+.login-heading {
+  margin-bottom: 24px;
+}
+
+.login-heading h1 {
+  margin-bottom: 0;
+  font-size: 26px;
+  line-height: 1.25;
+}
+
+.login-error {
+  display: grid;
+  min-width: 0;
+  gap: 4px;
+  margin: 0 0 14px;
+  padding: 12px 14px;
+  border: 1px solid var(--v3-red-border-soft);
+  border-radius: var(--v3-radius);
+  background: var(--v3-red-soft);
+  color: var(--v3-red);
+}
+
+.login-error strong {
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.35;
+}
+
+.login-error span {
+  color: #8f2929;
+  font-size: 13px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.eyebrow {
+  margin: 0 0 8px;
+  color: var(--color-primary);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.full-button,
+.full-input {
+  width: 100%;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+.app-button.el-button {
+  min-height: 38px;
+  padding: 0 12px;
+  border: 1px solid var(--v3-border);
+  border-radius: var(--v3-radius);
+  background: var(--v3-surface);
+  color: var(--v3-text);
+  font-size: 13px;
+  transition:
+    border-color 180ms var(--v3-ease),
+    background-color 180ms var(--v3-ease),
+    color 180ms var(--v3-ease),
+    box-shadow 180ms var(--v3-ease),
+    transform 180ms var(--v3-ease);
+}
+
+.app-button.el-button:hover {
+  transform: translateY(-1px);
+  border-color: #bdc7d3;
+  box-shadow: var(--v3-shadow-sm);
+}
+
+.app-button.el-button:active {
+  transform: translateY(1px);
+}
+
+.app-button.el-button:focus-visible {
+  outline: none;
+  box-shadow: var(--v3-focus-ring);
+}
+
+.app-button--primary.el-button {
+  border-color: var(--v3-primary);
+  background: var(--v3-primary);
+  color: #ffffff;
+}
+
+.app-button--primary.el-button:hover {
+  border-color: var(--v3-primary-2);
+  background: var(--v3-primary-2);
+  color: #ffffff;
+}
+
+.app-button--soft.el-button {
+  border-color: var(--v3-primary-border-soft);
+  background: var(--v3-primary-soft);
+  color: var(--v3-primary);
+}
+
+.app-button--danger.el-button {
+  border-color: var(--v3-red-border-soft);
+  background: var(--v3-red-soft);
+  color: var(--v3-red);
+}
+
+.app-button--success.el-button {
+  border-color: var(--v3-green);
+  background: var(--v3-green);
+  color: #ffffff;
+}
+
+.app-button--ghost.el-button {
+  background: transparent;
+}
+
+.app-button--icon.el-button {
+  width: 40px;
+  padding: 0;
+}
+
+.app-button.el-button.is-disabled,
+.app-button.el-button.is-loading {
+  transform: none;
+  box-shadow: none;
+}
+
+.app-route-error {
+  position: fixed;
+  z-index: 80;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: rgba(244, 246, 248, 0.94);
+  backdrop-filter: blur(6px);
+}
+
+.app-route-error__panel {
+  display: grid;
+  width: min(460px, 100%);
+  gap: 16px;
+  padding: 24px;
+  border: 1px solid var(--v3-orange-border-soft);
+  border-radius: var(--v3-radius-lg);
+  background: var(--v3-surface);
+  box-shadow: var(--v3-shadow-md);
+}
+
+.app-route-error__copy {
+  display: grid;
+  gap: 6px;
+}
+
+.app-route-error__copy strong {
+  font-size: 18px;
+}
+
+.app-route-error__copy p {
+  margin: 0;
+  color: var(--v3-text-soft);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.app-route-error__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.app-route-error__button {
+  min-height: 38px;
+  padding: 0 16px;
+  border: 1px solid var(--v3-border);
+  border-radius: var(--v3-radius-sm);
+  background: var(--v3-surface);
+  color: var(--v3-text);
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.app-route-error__button--primary {
+  border-color: var(--v3-orange);
+  background: var(--v3-orange);
+  color: #ffffff;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+    animation-duration: 1ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 1ms !important;
+  }
+}

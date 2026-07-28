@@ -13,6 +13,7 @@ import type { Prisma } from '@prisma/client';
 import { randomUUID } from 'node:crypto';
 import { AuditLogsService } from '../../audit-logs/audit-logs.service';
 import type { AuthenticatedUser } from '../../auth/auth.types';
+import { TimedMemoryCache } from '../../common/cache/timed-memory-cache';
 import { getPagination, type PaginationQuery } from '../../common/pagination';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import type { CreateIdBusinessV2OptionDto } from './dto/create-id-business-v2-option.dto';
@@ -82,9 +83,12 @@ const OPTION_SORT_FIELDS: Record<string, keyof Prisma.IdBusinessV2OptionOrderByW
     createdAt: 'createdAt',
     updatedAt: 'updatedAt'
   };
+const OPTION_SELECTOR_CACHE_TTL_MS = 5 * 60_000;
 
 @Injectable()
 export class IdBusinessV2OptionsService {
+  private readonly selectorCache = new TimedMemoryCache();
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly auditLogsService: AuditLogsService
@@ -141,6 +145,14 @@ export class IdBusinessV2OptionsService {
   async listSelectors(typeValue?: string, parentIdValue?: string) {
     const type = this.parseType(typeValue, true);
     const parentId = this.normalizeNullableString(parentIdValue);
+    return this.selectorCache.getOrSet(
+      `${type}:${parentId ?? ''}`,
+      OPTION_SELECTOR_CACHE_TTL_MS,
+      () => this.listSelectorsUncached(type, parentId)
+    );
+  }
+
+  private async listSelectorsUncached(type: IdBusinessV2OptionType, parentId: string | null) {
     const items = await this.prisma.idBusinessV2Option.findMany({
       where: {
         type,
@@ -428,6 +440,7 @@ export class IdBusinessV2OptionsService {
       remark: `创建 V2 选项：${option.name}`
     });
 
+    this.selectorCache.clear();
     return this.toResponse(option);
   }
 
@@ -497,6 +510,7 @@ export class IdBusinessV2OptionsService {
       remark: `修改 V2 选项：${existing.name}`
     });
 
+    this.selectorCache.clear();
     return this.toResponse(option);
   }
 
@@ -524,6 +538,7 @@ export class IdBusinessV2OptionsService {
       remark: `删除 V2 选项：${existing.name}`
     });
 
+    this.selectorCache.clear();
     return { deleted: true };
   }
 
