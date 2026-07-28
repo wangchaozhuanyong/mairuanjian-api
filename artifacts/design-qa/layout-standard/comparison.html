@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>V2 布局修复对比</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+
+      body {
+        margin: 0;
+        padding: 28px;
+        background: #eef2f7;
+        color: #172033;
+        font-family: Inter, 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif;
+      }
+
+      h1 {
+        margin: 0 0 22px;
+        font-size: 24px;
+      }
+
+      .comparison {
+        display: grid;
+        gap: 20px;
+      }
+
+      .row {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 14px;
+        padding: 14px;
+        border: 1px solid #d9e2ee;
+        border-radius: 12px;
+        background: #fff;
+      }
+
+      .label {
+        margin-bottom: 8px;
+        font-size: 14px;
+        font-weight: 700;
+      }
+
+      .label span {
+        margin-left: 8px;
+        color: #7a879a;
+        font-weight: 500;
+      }
+
+      .viewport {
+        overflow: hidden;
+        min-height: 104px;
+        border: 1px solid #dfe6ef;
+        border-radius: 8px;
+        background: #f8fafc;
+      }
+
+      img {
+        display: block;
+        width: 100%;
+        height: auto;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>V2 全站布局与标题说明规范修复：参考问题 / 修复结果</h1>
+    <div class="comparison">
+      <section class="row">
+        <div>
+          <div class="label">修复前 <span>状态条出现无效滚动槽</span></div>
+          <div class="viewport">
+            <img
+              src="file:///var/folders/y2/73zzsdhn3d78m_qqhkb2lrq80000gn/T/codex-clipboard-8015f0c5-2d89-4cd5-9e5e-fc28aba80fbb.png"
+              alt="修复前状态条"
+            />
+          </div>
+        </div>
+        <div>
+          <div class="label">修复后 <span>等宽 Grid，无滚动槽</span></div>
+          <div class="viewport">
+            <img src="./impl-renewals-status-strip-1920.png" alt="修复后状态条" />
+          </div>
+        </div>
+      </section>
+
+      <section class="row">
+        <div>
+          <div class="label">修复前 <span>表格右侧大面积空白</span></div>
+          <div class="viewport">
+            <img
+              src="file:///var/folders/y2/73zzsdhn3d78m_qqhkb2lrq80000gn/T/codex-clipboard-c90c9746-ed55-448c-90b7-2fc5c5afc555.png"
+              alt="修复前表格"
+            />
+          </div>
+        </div>
+        <div>
+          <div class="label">修复后 <span>表头自动填满容器</span></div>
+          <div class="viewport">
+            <img src="./impl-renewals-table-head-1920.png" alt="修复后表格" />
+          </div>
+        </div>
+      </section>
+
+      <section class="row">
+        <div>
+          <div class="label">修复前 <span>筛选区留空且存在幽灵列</span></div>
+          <div class="viewport">
+            <img
+              src="file:///var/folders/y2/73zzsdhn3d78m_qqhkb2lrq80000gn/T/codex-clipboard-45a58966-47ff-495c-bee9-4e888005acf3.png"
+              alt="修复前筛选栏"
+            />
+          </div>
+        </div>
+        <div>
+          <div class="label">修复后 <span>搜索吸收空间，操作靠右</span></div>
+          <div class="viewport">
+            <img src="./impl-renewals-toolbar-1920.png" alt="修复后筛选栏" />
+          </div>
+        </div>
+      </section>
+
+      <section class="row">
+        <div>
+          <div class="label">修复前 <span>副标题占高，存在无效图标按钮</span></div>
+          <div class="viewport">
+            <img
+              src="file:///var/folders/y2/73zzsdhn3d78m_qqhkb2lrq80000gn/T/codex-clipboard-07848c97-8c3c-4ed5-8c9a-ad2d8b55d1de.png"
+              alt="修复前标题区"
+            />
+          </div>
+        </div>
+        <div>
+          <div class="label">修复后 <span>问号承载说明，删除无效按钮</span></div>
+          <div class="viewport">
+            <img src="./impl-order-entry-headings-1440.png" alt="修复后标题区" />
+          </div>
+        </div>
+      </section>
+    </div>
+  </body>
+</html>

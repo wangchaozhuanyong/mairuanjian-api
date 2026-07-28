@@ -9,6 +9,15 @@ generator cloudflareClient {
   engineType = "client"
 }
 
+generator supabaseEdgeClient {
+  provider            = "prisma-client"
+  output              = "../src/generated/prisma-supabase-edge"
+  runtime             = "deno"
+  engineType          = "client"
+  moduleFormat        = "esm"
+  importFileExtension = "ts"
+}
+
 datasource db {
   provider = "postgresql"
   url      = env("DATABASE_URL")
@@ -613,6 +622,7 @@ model User {
   deletedAt    DateTime?  @map("deleted_at") @db.Timestamptz(6)
 
   userRoles                         UserRole[]
+  v2AuthIdentity                    V2AuthIdentity?
   auditLogs                         AuditLog[]
   attachments                       Attachment[]
   customersCreated                  Customer[]                         @relation("CustomerCreatedBy")
@@ -2328,7 +2338,6 @@ model IdBusinessV2Customer {
   phoneTail       String?                  @map("phone_tail") @db.VarChar(8)
   wechat          String?                  @db.VarChar(120)
   sourceOptionId  String?                  @map("source_option_id") @db.Uuid
-  sortOrder       Int                      @default(0) @map("sort_order")
   recordStatus    IdBusinessV2RecordStatus @default(active) @map("record_status")
   remark          String?                  @db.Text
   createdByUserId String?                  @map("created_by_user_id") @db.Uuid
@@ -2349,7 +2358,7 @@ model IdBusinessV2Customer {
   @@index([phoneHash])
   @@index([phoneTail])
   @@index([sourceOptionId])
-  @@index([recordStatus, sortOrder])
+  @@index([recordStatus, updatedAt])
   @@index([deletedAt])
   @@map("id_business_v2_customers")
 }
@@ -2397,7 +2406,6 @@ model IdBusinessV2Account {
   currentBalance        Decimal                  @default(0) @map("current_balance") @db.Decimal(18, 4)
   balanceCostAmount     Decimal                  @default(0) @map("balance_cost_amount") @db.Decimal(18, 4)
   purchaseCost          Decimal                  @default(0) @map("purchase_cost") @db.Decimal(18, 4)
-  sortOrder             Int                      @default(0) @map("sort_order")
   recordStatus          IdBusinessV2RecordStatus @default(active) @map("record_status")
   remark                String?                  @db.Text
   createdByUserId       String?                  @map("created_by_user_id") @db.Uuid
@@ -2424,7 +2432,7 @@ model IdBusinessV2Account {
   @@index([countryOptionId])
   @@index([statusOptionId])
   @@index([supplierOptionId])
-  @@index([recordStatus, sortOrder])
+  @@index([recordStatus, updatedAt])
   @@index([deletedAt])
   @@map("id_business_v2_accounts")
 }
@@ -2533,7 +2541,6 @@ model IdBusinessV2Order {
   openedAt                   DateTime?               @map("opened_at") @db.Timestamptz(6)
   dueAt                      DateTime?               @map("due_at") @db.Timestamptz(6)
   idempotencyKey             String                  @unique @map("idempotency_key") @db.VarChar(160)
-  sortOrder                  Int                     @default(0) @map("sort_order")
   remark                     String?                 @db.Text
   createdByUserId            String?                 @map("created_by_user_id") @db.Uuid
   updatedByUserId            String?                 @map("updated_by_user_id") @db.Uuid
@@ -2561,7 +2568,6 @@ model IdBusinessV2Order {
   @@index([status, statusChangedAt])
   @@index([openedAt])
   @@index([dueAt])
-  @@index([sortOrder])
   @@index([createdByUserId])
   @@index([deletedAt])
   @@map("id_business_v2_orders")
@@ -2614,7 +2620,6 @@ model IdBusinessV2Activation {
   statusChangedAt         DateTime                      @default(now()) @map("status_changed_at") @db.Timestamptz(6)
   autoRenewalStatus       IdBusinessV2AutoRenewalStatus @default(unknown) @map("auto_renewal_status")
   autoRenewalChangedAt    DateTime?                     @map("auto_renewal_changed_at") @db.Timestamptz(6)
-  sortOrder               Int                           @default(0) @map("sort_order")
   remark                  String?                       @db.Text
   createdByUserId         String?                       @map("created_by_user_id") @db.Uuid
   updatedByUserId         String?                       @map("updated_by_user_id") @db.Uuid
@@ -2636,7 +2641,6 @@ model IdBusinessV2Activation {
   @@index([serviceOptionId])
   @@index([status, dueAt])
   @@index([openedAt])
-  @@index([sortOrder])
   @@index([createdByUserId])
   @@map("id_business_v2_activations")
 }
@@ -2790,7 +2794,7 @@ model IdBusinessV2ExchangeRateSnapshot {
 model IdBusinessV2ExchangeRateSettings {
   id              Int       @id @default(1)
   autoEnabled     Boolean   @default(true) @map("auto_enabled")
-  intervalMinutes Int       @default(15) @map("interval_minutes")
+  intervalMinutes Int       @default(30) @map("interval_minutes")
   targetAmountRmb Decimal   @default(5000) @map("target_amount_rmb") @db.Decimal(18, 2)
   nextRunAt       DateTime? @map("next_run_at") @db.Timestamptz(6)
   updatedByUserId String?   @map("updated_by_user_id") @db.Uuid
@@ -3160,6 +3164,25 @@ model AuditLog {
   @@index([objectType, objectId])
   @@index([createdAt])
   @@map("audit_logs")
+}
+
+model V2AuthIdentity {
+  id                  String    @id @default(uuid()) @db.Uuid
+  authUserId          String    @unique @map("auth_user_id") @db.Uuid
+  legacyUserId        String    @unique @map("legacy_user_id") @db.Uuid
+  usernameNormalized  String    @unique @map("username_normalized") @db.VarChar(100)
+  authEmail            String    @unique @map("auth_email") @db.VarChar(255)
+  enabled              Boolean   @default(true)
+  mustResetPassword    Boolean   @default(true) @map("must_reset_password")
+  lastAuthenticatedAt DateTime? @map("last_authenticated_at") @db.Timestamptz(6)
+  createdAt            DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt            DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  legacyUser User @relation(fields: [legacyUserId], references: [id], onDelete: Cascade)
+
+  @@index([enabled])
+  @@index([createdAt])
+  @@map("v2_auth_identities")
 }
 
 model Attachment {

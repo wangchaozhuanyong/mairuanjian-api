@@ -257,6 +257,12 @@
   text-overflow: ellipsis;
 }
 
+.v2-topup-table .v2-topup-service-tags {
+  flex-wrap: nowrap;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
 .v2-topup-mobile-actions {
   justify-content: flex-end;
 }
@@ -275,7 +281,7 @@
   }
 }
 
-@media (max-width: 760px) {
+@media (max-width: 900px) {
   .v2-topup-workbench .v2-module-header {
     display: grid;
   }

@@ -16,11 +16,16 @@ export default [
       'apps/*/dist/**',
       'packages/*/dist/**',
       'apps/api/src/generated/prisma-cloudflare/**',
+      'apps/api/src/generated/prisma-supabase-edge/**',
       'design-prototypes/**',
       'qa-artifacts/**',
       '.wrangler/**',
       '.deploy/**',
-      '.secrets/**'
+      '.secrets/**',
+      'supabase/.branches/**',
+      'supabase/.temp/**',
+      'supabase/functions/.deno/**',
+      'supabase/functions/**/bundle.mjs'
     ]
   },
   js.configs.recommended,
@@ -57,6 +62,14 @@ export default [
   },
   {
     files: ['apps/admin/**/*.{ts,vue}'],
+    languageOptions: {
+      globals: {
+        ...globals.browser
+      }
+    }
+  },
+  {
+    files: ['scripts/acceptance-v2-navigation-performance.mjs'],
     languageOptions: {
       globals: {
         ...globals.browser

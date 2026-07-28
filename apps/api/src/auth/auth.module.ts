@@ -11,6 +11,7 @@ import { AuthController } from './auth.controller';
 import { AuthService } from './auth.service';
 import { JwtAuthGuard } from './jwt-auth.guard';
 import { PermissionsGuard } from './permissions.guard';
+import { SupabaseAuthService } from './supabase-auth.service';
 
 @Module({
   imports: [
@@ -40,6 +41,7 @@ import { PermissionsGuard } from './permissions.guard';
   controllers: [AuthController],
   providers: [
     AuthService,
+    SupabaseAuthService,
     JwtAuthGuard,
     PermissionsGuard,
     {

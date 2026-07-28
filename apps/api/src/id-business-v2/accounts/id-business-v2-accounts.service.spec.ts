@@ -34,7 +34,6 @@ function makeAccount(overrides: Record<string, unknown> = {}) {
     currentBalance: new Prisma.Decimal(0),
     balanceCostAmount: new Prisma.Decimal(0),
     purchaseCost: new Prisma.Decimal(35),
-    sortOrder: 10,
     recordStatus: 'active',
     remark: null,
     createdByUserId: operator.id,
@@ -111,6 +110,20 @@ describe('IdBusinessV2AccountsService', () => {
       .mockResolvedValueOnce(status)
       .mockResolvedValueOnce(supplier);
     auditLogsService.create.mockResolvedValue({ id: 'audit-1' });
+  });
+
+  it('lists IDs by stable business order without exposing a numeric sort value', async () => {
+    prisma.idBusinessV2Account.findMany.mockResolvedValue([makeAccount()]);
+    prisma.idBusinessV2Account.count.mockResolvedValue(1);
+
+    const result = await service.list({});
+
+    expect(result.items[0]).not.toHaveProperty('sortOrder');
+    expect(prisma.idBusinessV2Account.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        orderBy: [{ updatedAt: 'desc' }, { id: 'desc' }]
+      })
+    );
   });
 
   it('encrypts every sensitive field and exposes only masked values', async () => {

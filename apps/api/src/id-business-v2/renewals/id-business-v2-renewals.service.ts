@@ -162,14 +162,16 @@ export class IdBusinessV2RenewalsService {
       ]
     };
 
-    const items = await this.prisma.idBusinessV2Activation.findMany({
-      where,
-      include: RENEWAL_INCLUDE,
-      skip: pagination.skip,
-      take: pagination.take,
-      orderBy: this.buildOrderBy(query)
-    });
-    const total = await this.prisma.idBusinessV2Activation.count({ where });
+    const [items, total] = await Promise.all([
+      this.prisma.idBusinessV2Activation.findMany({
+        where,
+        include: RENEWAL_INCLUDE,
+        skip: pagination.skip,
+        take: pagination.take,
+        orderBy: this.buildOrderBy(query)
+      }),
+      this.prisma.idBusinessV2Activation.count({ where })
+    ]);
 
     return {
       items: items.map((item) => this.toResponse(item, now)),
@@ -242,7 +244,6 @@ export class IdBusinessV2RenewalsService {
     const direction = query.sortOrder === 'desc' ? 'desc' : 'asc';
     const field = query.sortBy ?? 'dueAt';
     const supported: Record<string, Prisma.IdBusinessV2ActivationOrderByWithRelationInput> = {
-      sortOrder: { sortOrder: direction },
       customer: { customer: { name: direction } },
       account: { account: { appleIdMasked: direction } },
       currentBalance: { account: { currentBalance: direction } },
@@ -341,7 +342,6 @@ export class IdBusinessV2RenewalsService {
       dueAt: item.dueAt,
       status: this.activationStatusService.resolve(item.status, item.dueAt, evaluatedAt),
       pendingLegacyOperation: pendingOperation,
-      sortOrder: item.sortOrder,
       updatedAt: item.updatedAt
     };
   }

@@ -128,6 +128,12 @@ export class IdBusinessV2RenewalWorker implements OnModuleInit, OnModuleDestroy 
   ) {}
 
   onModuleInit() {
+    if (process.env.CLOUDFLARE_WORKER === 'true') {
+      this.logger.warn(
+        'V2 renewal Apple worker loop disabled in Cloudflare Worker; operations remain available for manual handling'
+      );
+      return;
+    }
     if (!this.workerClient.isWorkerLoopEnabled()) {
       this.logger.warn(
         'V2 renewal Apple worker disabled; new operations remain visible for manual handling'

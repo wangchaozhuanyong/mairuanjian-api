@@ -4,17 +4,36 @@ import { PrismaClient } from '@cloudflare-prisma/client';
 import { AsyncLocalStorage } from 'node:async_hooks';
 
 const prismaRequestContext = new AsyncLocalStorage<PrismaClient>();
+let supabaseEdgeClient: PrismaClient | null = null;
+const NEST_LIFECYCLE_PROPERTIES = new Set<PropertyKey>([
+  'then',
+  'onModuleInit',
+  'onApplicationBootstrap',
+  'onModuleDestroy',
+  'beforeApplicationShutdown',
+  'onApplicationShutdown'
+]);
 
 @Injectable()
-export class CloudflarePrismaService extends PrismaClient {
+export class CloudflarePrismaService {
   constructor() {
-    super(createPrismaOptions());
-
     return new Proxy(this, {
-      get(target, property) {
-        const client = prismaRequestContext.getStore();
+      get(target, property, receiver) {
+        if (
+          typeof property === 'symbol' ||
+          Reflect.has(target, property) ||
+          NEST_LIFECYCLE_PROPERTIES.has(property)
+        ) {
+          return Reflect.get(target, property, receiver);
+        }
+
+        const client =
+          prismaRequestContext.getStore() ??
+          (process.env.SUPABASE_EDGE_FUNCTION === 'true'
+            ? getSupabaseEdgePrismaClient()
+            : undefined);
         if (!client) {
-          return Reflect.get(target, property, target);
+          throw new Error('Cloudflare Prisma client is only available during a request');
         }
 
         const value = Reflect.get(client, property, client);
@@ -30,13 +49,7 @@ export async function runWithCloudflarePrisma<T>(
 ) {
   const client = new PrismaClient(createPrismaOptions(connectionString));
 
-  return prismaRequestContext.run(client, async () => {
-    try {
-      return await callback();
-    } finally {
-      await client.$disconnect();
-    }
-  });
+  return prismaRequestContext.run(client, callback);
 }
 
 function createPrismaOptions(runtimeConnectionString?: string) {
@@ -50,7 +63,12 @@ function createPrismaOptions(runtimeConnectionString?: string) {
       connectionString,
       max: 1,
       connectionTimeoutMillis: 10_000,
-      idleTimeoutMillis: 1_000
+      idleTimeoutMillis: 30_000
     })
   };
+}
+
+function getSupabaseEdgePrismaClient() {
+  supabaseEdgeClient ??= new PrismaClient(createPrismaOptions());
+  return supabaseEdgeClient;
 }

@@ -1,11 +1,10 @@
 <template>
   <section class="v2-form-shell">
-    <header class="v2-form-shell__header">
-      <div>
-        <h2>订单信息</h2>
-        <span>选择国家后按同国家匹配 ID</span>
-      </div>
-    </header>
+    <V2SectionHeading
+      class="v2-form-shell__header"
+      title="订单信息"
+      help="选择国家后，系统会优先匹配同国家的可用 ID。"
+    />
 
     <el-form class="v2-order-form" label-position="top" aria-disabled="true">
       <div class="v2-order-form__grid">
@@ -56,4 +55,5 @@
 
 <script setup lang="ts">
 import AppButton from '@/components/ui/AppButton.vue';
+import V2SectionHeading from '@/v2/components/V2SectionHeading.vue';
 </script>

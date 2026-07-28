@@ -15,7 +15,6 @@ export interface UpdateIdBusinessV2AccountDto {
   balanceAdjustmentReason?: string;
   balanceAdjustmentIdempotencyKey?: string;
   purchaseCost?: string | number;
-  sortOrder?: number;
   recordStatus?: IdBusinessV2RecordStatus | string;
   remark?: string | null;
 }

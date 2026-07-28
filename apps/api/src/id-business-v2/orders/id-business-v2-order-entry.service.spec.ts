@@ -37,7 +37,6 @@ function makeDto(overrides: Record<string, unknown> = {}) {
     dueAt: dueAt.toISOString(),
     lockScope: IdBusinessV2AccountLockScope.by_service,
     idempotencyKey: 'order-request-1001',
-    sortOrder: 10,
     remark: '待处理订单',
     ...overrides
   };
@@ -89,7 +88,6 @@ function makeStoredOrder(overrides: Record<string, unknown> = {}) {
     openedAt,
     dueAt,
     idempotencyKey: 'order_entry:order-request-1001',
-    sortOrder: 10,
     remark: '待处理订单',
     createdByUserId: operator.id,
     updatedByUserId: operator.id,

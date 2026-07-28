@@ -35,6 +35,9 @@ jobs:
       - name: Lint
         run: npm run lint
 
+      - name: Check V2 loading standard
+        run: npm run check:v2-loading-standard
+
       - name: Generate Prisma client
         run: npm run prisma:generate
 

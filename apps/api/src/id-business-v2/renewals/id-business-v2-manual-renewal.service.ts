@@ -24,7 +24,6 @@ interface NormalizedManualRenewal {
   openedAt: Date;
   dueAt: Date;
   idempotencyKey: string;
-  sortOrder: number | null;
   remark: string | null;
 }
 
@@ -39,7 +38,6 @@ const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3
 const IDEMPOTENCY_KEY_PATTERN = /^[A-Za-z0-9._:-]{8,100}$/;
 const DECIMAL_PATTERN = /^\d+(\.\d{1,4})?$/;
 const MAX_AMOUNT = new PrismaNamespace.Decimal('99999999999999.9999');
-const MAX_SORT_ORDER = 1_000_000;
 const ROUNDING_MODE = PrismaNamespace.Decimal.ROUND_HALF_UP;
 
 const REPLAY_INCLUDE = {
@@ -174,7 +172,6 @@ export class IdBusinessV2ManualRenewalService {
         openedAt: Date;
         dueAt: Date | null;
         status: string;
-        sortOrder: number;
         createdAt: Date;
       };
       ledgerEntry: {
@@ -396,7 +393,6 @@ export class IdBusinessV2ManualRenewalService {
             openedAt: input.openedAt,
             dueAt: input.dueAt,
             idempotencyKey: input.idempotencyKey,
-            sortOrder: input.sortOrder ?? sourceActivation.sortOrder,
             remark: input.remark
           },
           operator
@@ -470,7 +466,6 @@ export class IdBusinessV2ManualRenewalService {
             statusChangedAt: completedAt,
             autoRenewalStatus: 'unknown',
             autoRenewalChangedAt: null,
-            sortOrder: input.sortOrder ?? sourceActivation.sortOrder,
             remark: input.remark,
             createdByUserId: operator?.id,
             updatedByUserId: operator?.id
@@ -590,7 +585,6 @@ export class IdBusinessV2ManualRenewalService {
       order.balanceAmount.equals(input.balanceAmount) &&
       order.openedAt?.getTime() === input.openedAt.getTime() &&
       order.dueAt?.getTime() === input.dueAt.getTime() &&
-      (input.sortOrder === null || order.sortOrder === input.sortOrder) &&
       order.remark === input.remark;
     const completionEvidenceValid =
       order.status === 'completed' &&
@@ -680,7 +674,6 @@ export class IdBusinessV2ManualRenewalService {
       openedAt,
       dueAt,
       idempotencyKey: `manual_renewal:${activationId}:${this.normalizeIdempotencyKey(dto.idempotencyKey)}`,
-      sortOrder: this.normalizeSortOrder(dto.sortOrder),
       remark: this.normalizeOptionalString(dto.remark, '备注', 2000)
     };
   }
@@ -743,15 +736,6 @@ export class IdBusinessV2ManualRenewalService {
       throw new BadRequestException('幂等键必须是 8 至 100 位字母、数字或 ._:-');
     }
     return normalized;
-  }
-
-  private normalizeSortOrder(value: unknown) {
-    if (value === undefined || value === null || value === '') return null;
-    const sortOrder = Number(value);
-    if (!Number.isInteger(sortOrder) || Math.abs(sortOrder) > MAX_SORT_ORDER) {
-      throw new BadRequestException(`排序必须是 ${-MAX_SORT_ORDER} 到 ${MAX_SORT_ORDER} 的整数`);
-    }
-    return sortOrder;
   }
 
   private toLedgerResponse(entry: {

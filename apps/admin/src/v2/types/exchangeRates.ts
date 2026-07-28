@@ -147,6 +147,10 @@ export interface V2ExchangeRateRuntime {
     contract: string;
   }>;
   successBoundary: string;
+  retention: {
+    days: number;
+    preservesReferencedSnapshots: boolean;
+  };
 }
 
 export interface V2ExchangeRateRunListQuery {

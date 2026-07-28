@@ -33,6 +33,39 @@ export class IdBusinessV2OptionsController {
     });
   }
 
+  @Get('bootstrap')
+  async bootstrap(
+    @Query('page') page?: string,
+    @Query('pageSize') pageSize?: string,
+    @Query('keyword') keyword?: string,
+    @Query('type') type?: string,
+    @Query('status') status?: string,
+    @Query('parentId') parentId?: string,
+    @Query('sortBy') sortBy?: string,
+    @Query('sortOrder') sortOrder?: string
+  ) {
+    const [types, list, listsByType] = await Promise.all([
+      this.optionsService.listTypes(),
+      this.optionsService.list({
+        page,
+        pageSize,
+        keyword,
+        type,
+        status,
+        parentId,
+        sortBy,
+        sortOrder
+      }),
+      this.optionsService.listDefaultPages()
+    ]);
+    return {
+      types,
+      list,
+      listsByType,
+      generatedAt: new Date().toISOString()
+    };
+  }
+
   @Get('types')
   listTypes() {
     return this.optionsService.listTypes();

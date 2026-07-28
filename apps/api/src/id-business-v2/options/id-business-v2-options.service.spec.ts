@@ -88,6 +88,7 @@ describe('IdBusinessV2OptionsService', () => {
       findMany: vi.fn(),
       findFirst: vi.fn(),
       count: vi.fn(),
+      groupBy: vi.fn(),
       create: vi.fn(),
       update: vi.fn()
     },
@@ -121,6 +122,57 @@ describe('IdBusinessV2OptionsService', () => {
     });
     expect(result.items.find((item) => item.type === 'business_category')?.parentType).toBeNull();
     expect(result.systemStatusCodes).toEqual(['normal', 'frozen']);
+  });
+
+  it('loads the default first page for all option types in one transaction', async () => {
+    prisma.idBusinessV2Option.findMany.mockImplementation(
+      ({ where }: { where: { type: ReturnType<typeof makeOption>['type'] } }) =>
+        Promise.resolve([
+          makeOption({
+            id: `option-${where.type}`,
+            type: where.type,
+            code: `${where.type}_test`,
+            name: `${where.type} 测试项`,
+            uniqueKey: `${where.type}:root:test`
+          })
+        ])
+    );
+    prisma.idBusinessV2Option.groupBy.mockResolvedValue([
+      { type: 'id_status', _count: { _all: 2 } },
+      { type: 'customer_source', _count: { _all: 3 } }
+    ]);
+
+    const result = await service.listDefaultPages();
+
+    expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+    expect(prisma.idBusinessV2Option.findMany).toHaveBeenCalledTimes(9);
+    expect(prisma.idBusinessV2Option.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          type: 'country',
+          deletedAt: null
+        },
+        take: 20,
+        orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }]
+      })
+    );
+    expect(prisma.idBusinessV2Option.groupBy).toHaveBeenCalledWith({
+      by: ['type'],
+      where: {
+        deletedAt: null
+      },
+      _count: {
+        _all: true
+      }
+    });
+    expect(Object.keys(result)).toHaveLength(9);
+    expect(result.id_status).toMatchObject({ total: 2, page: 1, pageSize: 20 });
+    expect(result.customer_source).toMatchObject({ total: 3, page: 1, pageSize: 20 });
+    expect(result.country.items[0]).toMatchObject({
+      type: 'country',
+      name: 'country 测试项'
+    });
+    expect(result.settlement_platform.total).toBe(0);
   });
 
   it('requires an active option of the exact requested type', async () => {

@@ -164,6 +164,7 @@ describe('IdBusinessV2RenewalWorker', () => {
   });
 
   beforeEach(() => {
+    delete process.env.CLOUDFLARE_WORKER;
     process.env.ID_BUSINESS_V2_APPLE_TOPUP_MAX_FACE_VALUE = '25';
     process.env.ID_BUSINESS_V2_APPLE_OPEN_MAX_BALANCE_AMOUNT = '25';
     vi.clearAllMocks();
@@ -178,6 +179,17 @@ describe('IdBusinessV2RenewalWorker', () => {
     tx.idBusinessV2RenewalOperation.updateMany.mockResolvedValue({ count: 1 });
     tx.auditLog.create.mockResolvedValue({ id: 'audit-1' });
     settlementService.settle.mockResolvedValue({});
+  });
+
+  it('does not start a persistent worker loop inside Cloudflare Workers', () => {
+    process.env.CLOUDFLARE_WORKER = 'true';
+    const setIntervalSpy = vi.spyOn(global, 'setInterval');
+
+    worker.onModuleInit();
+
+    expect(setIntervalSpy).not.toHaveBeenCalled();
+    expect(workerClient.isWorkerLoopEnabled).not.toHaveBeenCalled();
+    setIntervalSpy.mockRestore();
   });
 
   afterAll(() => {

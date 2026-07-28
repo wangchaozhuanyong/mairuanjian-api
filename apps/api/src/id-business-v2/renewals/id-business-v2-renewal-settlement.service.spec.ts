@@ -81,7 +81,6 @@ function makeOperation(overrides: Record<string, unknown> = {}) {
       statusChangedAt: now,
       autoRenewalStatus: 'unknown',
       autoRenewalChangedAt: null,
-      sortOrder: 1,
       remark: null,
       createdByUserId: userId,
       updatedByUserId: userId,
@@ -238,7 +237,6 @@ describe('IdBusinessV2RenewalSettlementService', () => {
       accountId,
       deletedAt: null,
       refundCostAmount: null,
-      sortOrder: 2,
       remark: '续费订单'
     });
     tx.idBusinessV2BalanceLedger.findUnique.mockResolvedValue(null);

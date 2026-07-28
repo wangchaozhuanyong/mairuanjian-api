@@ -22,7 +22,6 @@ function makeActivation() {
     dueAt,
     status: 'active',
     statusChangedAt: openedAt,
-    sortOrder: 2,
     remark: '开通记录',
     createdByUserId: null,
     updatedByUserId: null,

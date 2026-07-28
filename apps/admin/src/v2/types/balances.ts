@@ -2,7 +2,6 @@ import type { V2OptionSelector } from './options';
 
 export type V2TopupBalancePreset = '' | 'zero' | 'positive_under_20' | 'custom';
 export type V2TopupWorkbenchSortBy =
-  | 'sortOrder'
   | 'appleId'
   | 'currentBalance'
   | 'balanceCostAmount'
@@ -20,7 +19,6 @@ export interface V2TopupServiceSummary {
 
 export interface V2TopupWorkbenchItem {
   id: string;
-  sortOrder: number;
   appleIdMasked: string;
   country: Pick<V2OptionSelector, 'id' | 'code' | 'name'>;
   currentBalance: string;

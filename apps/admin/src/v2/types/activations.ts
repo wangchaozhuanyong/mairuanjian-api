@@ -53,7 +53,6 @@ export interface V2Activation {
     hoursRemaining: number | null;
     daysRemaining: number | null;
   };
-  sortOrder: number;
   remark: string | null;
   statusChangedAt: string;
   createdAt: string;
@@ -73,7 +72,7 @@ export interface V2ActivationListQuery {
   openedTo?: string;
   dueFrom?: string;
   dueTo?: string;
-  sortBy?: 'sortOrder' | 'openedAt' | 'dueAt' | 'status' | 'createdAt' | 'updatedAt';
+  sortBy?: 'openedAt' | 'dueAt' | 'status' | 'createdAt' | 'updatedAt';
   sortOrder?: 'asc' | 'desc';
 }
 

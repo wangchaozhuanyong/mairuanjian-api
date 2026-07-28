@@ -30,11 +30,15 @@ describe('V2 exchange-rate contracts', () => {
     expect(controller).toContain("@Post('manual-entries')");
     expect(controller).toContain("@Get('manual-entries')");
     expect(controller).toContain("@Post('collect')");
+    expect(controller).toContain("@Post('cron')");
+    expect(controller).toContain('@Public()');
     expect(controller).toContain("@Get('runtime')");
     expect(controller).toContain("@Patch('settings')");
     expect(moduleSource).toContain('IdBusinessV2BinanceOtcCollector');
     expect(moduleSource).toContain('IdBusinessV2OkxOtcCollector');
     expect(moduleSource).toContain('IdBusinessV2ExchangeRateWorker');
+    expect(moduleSource).toContain('IdBusinessV2ExchangeRateCronService');
+    expect(moduleSource).toContain('IdBusinessV2ExchangeRateRetentionService');
   });
 
   it('adds database scheduling, source auditing and permissions without deleting manual data', () => {
@@ -51,5 +55,23 @@ describe('V2 exchange-rate contracts', () => {
     expect(migration).toContain('apple.exchange_rate.collect');
     expect(migration).toContain('apple.exchange_rate.manage');
     expect(migration).not.toContain('DROP TABLE "id_business_v2_exchange_rate_entries"');
+  });
+
+  it('schedules a 30-minute Supabase Cron and limits network history to one month', () => {
+    const migration = read(
+      'prisma/migrations/20260728023000_id_business_v2_exchange_rate_cron_retention/migration.sql'
+    );
+    const settingsService = read(
+      'src/id-business-v2/exchange-rates/id-business-v2-exchange-rate-settings.service.ts'
+    );
+
+    expect(migration).toContain("'*/30 * * * *'");
+    expect(migration).toContain('cleanup_id_business_v2_exchange_rate_history');
+    expect(migration).toContain("INTERVAL '1 month'");
+    expect(migration).toContain('id_business_v2_exchange_rate_cron_secret');
+    expect(migration).toContain('"exchange_rate_snapshot_id" = snapshot."id"');
+    expect(migration).not.toContain('id_business_v2_exchange_rate_entries');
+    expect(settingsService).toContain('EXTRACT(EPOCH FROM clock_timestamp())');
+    expect(settingsService).toContain('FLOOR');
   });
 });

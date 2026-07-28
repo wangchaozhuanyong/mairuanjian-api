@@ -51,7 +51,6 @@ export interface V2Order {
   statusChangedAt: string;
   openedAt: string | null;
   dueAt: string | null;
-  sortOrder: number;
   remark: string | null;
   createdAt: string;
   updatedAt: string;
@@ -86,7 +85,6 @@ export interface V2OrderListQuery {
   openedFrom?: string;
   openedTo?: string;
   sortBy?:
-    | 'sortOrder'
     | 'orderNo'
     | 'receivedAmount'
     | 'platformFeeAmount'
@@ -137,7 +135,6 @@ export interface V2OrderEntryOptions {
 
 export interface V2OrderCandidate {
   id: string;
-  sortOrder: number;
   appleIdMasked: string;
   country: V2OrderOption;
   status: V2OrderOption;
@@ -181,7 +178,6 @@ export interface CreateV2OrderInput {
   dueAt: string;
   lockScope?: 'by_service' | 'global';
   idempotencyKey: string;
-  sortOrder?: number;
   remark?: string | null;
 }
 
@@ -240,7 +236,6 @@ export interface CompleteV2OrderResult {
     openedAt: string;
     dueAt: string | null;
     status: 'active';
-    sortOrder: number;
     createdAt: string;
   };
   consumptionLedgerId: string;
@@ -260,7 +255,6 @@ export interface UpdateV2OrderInput {
   openedAt?: string;
   dueAt?: string;
   lockScope?: 'by_service' | 'global';
-  sortOrder?: number;
   remark?: string | null;
   expectedUpdatedAt: string;
 }

@@ -12,6 +12,13 @@ interface RawEnv {
   JWT_SECRET?: string;
   FIELD_ENCRYPTION_KEY?: string;
   HASH_SECRET?: string;
+  AUTH_PROVIDER?: string;
+  SUPABASE_URL?: string;
+  SUPABASE_ANON_KEY?: string;
+  SUPABASE_PUBLISHABLE_KEY?: string;
+  SUPABASE_SERVICE_ROLE_KEY?: string;
+  SUPABASE_SECRET_KEY?: string;
+  SUPABASE_EDGE_FUNCTION?: string;
   APPLE_OFFICIAL_PRICE_POLL_ENABLED?: string;
   APPLE_OFFICIAL_PRICE_POLL_INTERVAL_MS?: string;
   APPLE_OFFICIAL_PRICE_POLL_RUN_ON_STARTUP?: string;
@@ -58,6 +65,8 @@ interface RawEnv {
   ID_BUSINESS_V2_EXCHANGE_RATE_INTERVAL_MS?: string;
   ID_BUSINESS_V2_EXCHANGE_RATE_RUN_ON_STARTUP?: string;
   ID_BUSINESS_V2_EXCHANGE_RATE_STALE_MS?: string;
+  ID_BUSINESS_V2_FREE_MANUAL_MODE?: string;
+  ID_BUSINESS_V2_EXCHANGE_RATE_CRON_SECRET?: string;
   APPLE_BALANCE_WORKER_DISABLED?: string;
   APPLE_BALANCE_WORKER_COMMAND?: string;
   APPLE_BALANCE_WORKER_ARGS?: string;
@@ -197,6 +206,13 @@ function assertOptionalPositiveAmount(name: string, value: string | undefined) {
   }
 }
 
+function assertOptionalSecret(name: string, value: string | undefined) {
+  if (!hasValue(value)) return;
+  if (value!.trim().length < 32) {
+    throw new Error(`${name} must contain at least 32 characters`);
+  }
+}
+
 function assertEnumString(name: string, value: string | undefined, allowed: string[]) {
   if (value === undefined || value === '') return;
   if (!allowed.includes(value)) {
@@ -319,6 +335,22 @@ export function validateEnv(config: RawEnv) {
   assertNotPlaceholder('JWT_SECRET', config.JWT_SECRET, nodeEnv);
   assertNotPlaceholder('FIELD_ENCRYPTION_KEY', config.FIELD_ENCRYPTION_KEY, nodeEnv);
   assertNotPlaceholder('HASH_SECRET', config.HASH_SECRET, nodeEnv);
+  if (
+    hasValue(config.AUTH_PROVIDER) &&
+    config.AUTH_PROVIDER !== 'legacy' &&
+    config.AUTH_PROVIDER !== 'supabase'
+  ) {
+    throw new Error('AUTH_PROVIDER must be legacy or supabase');
+  }
+  if (config.AUTH_PROVIDER === 'supabase') {
+    assertUrl('SUPABASE_URL', config.SUPABASE_URL ?? '');
+    if (!hasValue(config.SUPABASE_ANON_KEY) && !hasValue(config.SUPABASE_PUBLISHABLE_KEY)) {
+      throw new Error('SUPABASE_ANON_KEY or SUPABASE_PUBLISHABLE_KEY is required');
+    }
+    if (!hasValue(config.SUPABASE_SERVICE_ROLE_KEY) && !hasValue(config.SUPABASE_SECRET_KEY)) {
+      throw new Error('SUPABASE_SERVICE_ROLE_KEY or SUPABASE_SECRET_KEY is required');
+    }
+  }
   assertBooleanString('LEGACY_BUSINESS_READ_ONLY', config.LEGACY_BUSINESS_READ_ONLY);
   if (hasValue(config.LEGACY_BUSINESS_FROZEN_AT)) {
     const frozenAt = new Date(config.LEGACY_BUSINESS_FROZEN_AT!);
@@ -378,6 +410,22 @@ export function validateEnv(config: RawEnv) {
     'ID_BUSINESS_V2_EXCHANGE_RATE_RUN_ON_STARTUP',
     config.ID_BUSINESS_V2_EXCHANGE_RATE_RUN_ON_STARTUP
   );
+  assertBooleanString('ID_BUSINESS_V2_FREE_MANUAL_MODE', config.ID_BUSINESS_V2_FREE_MANUAL_MODE);
+  assertOptionalSecret(
+    'ID_BUSINESS_V2_EXCHANGE_RATE_CRON_SECRET',
+    config.ID_BUSINESS_V2_EXCHANGE_RATE_CRON_SECRET
+  );
+  if (
+    nodeEnv === 'production' &&
+    config.SUPABASE_EDGE_FUNCTION === 'true' &&
+    config.ID_BUSINESS_V2_EXCHANGE_RATE_AUTO_ENABLED !== 'false'
+  ) {
+    assertNotPlaceholder(
+      'ID_BUSINESS_V2_EXCHANGE_RATE_CRON_SECRET',
+      config.ID_BUSINESS_V2_EXCHANGE_RATE_CRON_SECRET,
+      nodeEnv
+    );
+  }
   assertBooleanString('APPLE_BALANCE_WORKER_DISABLED', config.APPLE_BALANCE_WORKER_DISABLED);
   assertBooleanString('APPLE_BALANCE_WORKER_STRICT', config.APPLE_BALANCE_WORKER_STRICT);
   if (config.APPLE_WEB_CHECK_SING_BOX_API_URL) {
@@ -664,6 +712,8 @@ export function validateEnv(config: RawEnv) {
     ID_BUSINESS_V2_EXCHANGE_RATE_RUN_ON_STARTUP:
       config.ID_BUSINESS_V2_EXCHANGE_RATE_RUN_ON_STARTUP ?? 'true',
     ID_BUSINESS_V2_EXCHANGE_RATE_STALE_MS: String(idBusinessV2ExchangeRateStaleMs),
+    ID_BUSINESS_V2_FREE_MANUAL_MODE: config.ID_BUSINESS_V2_FREE_MANUAL_MODE ?? 'false',
+    ID_BUSINESS_V2_EXCHANGE_RATE_CRON_SECRET: config.ID_BUSINESS_V2_EXCHANGE_RATE_CRON_SECRET ?? '',
     APPLE_BALANCE_WORKER_DISABLED: config.APPLE_BALANCE_WORKER_DISABLED ?? 'false',
     APPLE_BALANCE_WORKER_COMMAND: hasValue(config.APPLE_BALANCE_WORKER_COMMAND)
       ? config.APPLE_BALANCE_WORKER_COMMAND

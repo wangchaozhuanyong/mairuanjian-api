@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable, ServiceUnavailableException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import type { AuthenticatedUser } from '../../auth/auth.types';
 import { PrismaService } from '../../common/prisma/prisma.service';
@@ -37,6 +37,9 @@ export class IdBusinessV2ExchangeRateSettingsService {
     }
     if (typeof dto.autoEnabled !== 'boolean') {
       throw new BadRequestException('自动采集开关格式无效');
+    }
+    if (dto.autoEnabled && !this.isNetworkEnabled()) {
+      throw new ServiceUnavailableException('当前运行模式未启用自动汇率采集');
     }
     if (!Number.isInteger(dto.intervalMinutes) || !ALLOWED_INTERVALS.has(dto.intervalMinutes)) {
       throw new BadRequestException('采集周期必须是允许的分钟数');
@@ -91,8 +94,14 @@ export class IdBusinessV2ExchangeRateSettingsService {
     const rows = await this.prisma.$queryRaw<ClaimedSettings[]>(Prisma.sql`
       UPDATE "id_business_v2_exchange_rate_settings"
       SET
-        "next_run_at" =
-          clock_timestamp() + ("interval_minutes" * INTERVAL '1 minute'),
+        "next_run_at" = to_timestamp(
+          (
+            FLOOR(
+              EXTRACT(EPOCH FROM clock_timestamp())
+              / ("interval_minutes" * 60)
+            ) + 1
+          ) * ("interval_minutes" * 60)
+        ),
         "updated_at" = clock_timestamp()
       WHERE
         "id" = 1
@@ -112,7 +121,7 @@ export class IdBusinessV2ExchangeRateSettingsService {
       create: {
         id: SETTINGS_ID,
         autoEnabled: true,
-        intervalMinutes: 15,
+        intervalMinutes: 30,
         targetAmountRmb: new Prisma.Decimal('5000'),
         nextRunAt: new Date()
       },

@@ -13,6 +13,7 @@ import type { Prisma } from '@prisma/client';
 import { randomUUID } from 'node:crypto';
 import { AuditLogsService } from '../../audit-logs/audit-logs.service';
 import type { AuthenticatedUser } from '../../auth/auth.types';
+import { TimedMemoryCache } from '../../common/cache/timed-memory-cache';
 import { getPagination, type PaginationQuery } from '../../common/pagination';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import type { CreateIdBusinessV2OptionDto } from './dto/create-id-business-v2-option.dto';
@@ -82,9 +83,13 @@ const OPTION_SORT_FIELDS: Record<string, keyof Prisma.IdBusinessV2OptionOrderByW
     createdAt: 'createdAt',
     updatedAt: 'updatedAt'
   };
+const OPTION_SELECTOR_CACHE_TTL_MS = 5 * 60_000;
+const DEFAULT_OPTION_PAGE_SIZE = 20;
 
 @Injectable()
 export class IdBusinessV2OptionsService {
+  private readonly selectorCache = new TimedMemoryCache();
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly auditLogsService: AuditLogsService
@@ -131,6 +136,56 @@ export class IdBusinessV2OptionsService {
     };
   }
 
+  async listDefaultPages() {
+    const pageQueries = ID_BUSINESS_V2_OPTION_TYPES.map((definition) =>
+      this.prisma.idBusinessV2Option.findMany({
+        where: {
+          type: definition.type,
+          deletedAt: null
+        },
+        include: OPTION_INCLUDE,
+        take: DEFAULT_OPTION_PAGE_SIZE,
+        orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }]
+      })
+    );
+    const countQuery = this.prisma.idBusinessV2Option.groupBy({
+      by: ['type'],
+      where: {
+        deletedAt: null
+      },
+      _count: {
+        _all: true
+      }
+    });
+    const results = await this.prisma.$transaction([...pageQueries, countQuery]);
+    const pages = results.slice(0, ID_BUSINESS_V2_OPTION_TYPES.length) as OptionWithRelations[][];
+    const counts = results.at(-1) as Array<{
+      type: IdBusinessV2OptionType;
+      _count: { _all: number };
+    }>;
+    const countByType = new Map(counts.map((item) => [item.type, item._count._all]));
+
+    return Object.fromEntries(
+      ID_BUSINESS_V2_OPTION_TYPES.map((definition, index) => [
+        definition.type,
+        {
+          items: (pages[index] ?? []).map((item) => this.toResponse(item)),
+          total: countByType.get(definition.type) ?? 0,
+          page: 1,
+          pageSize: DEFAULT_OPTION_PAGE_SIZE
+        }
+      ])
+    ) as Record<
+      IdBusinessV2OptionType,
+      {
+        items: ReturnType<IdBusinessV2OptionsService['toResponse']>[];
+        total: number;
+        page: number;
+        pageSize: number;
+      }
+    >;
+  }
+
   listTypes() {
     return {
       items: ID_BUSINESS_V2_OPTION_TYPES,
@@ -141,6 +196,14 @@ export class IdBusinessV2OptionsService {
   async listSelectors(typeValue?: string, parentIdValue?: string) {
     const type = this.parseType(typeValue, true);
     const parentId = this.normalizeNullableString(parentIdValue);
+    return this.selectorCache.getOrSet(
+      `${type}:${parentId ?? ''}`,
+      OPTION_SELECTOR_CACHE_TTL_MS,
+      () => this.listSelectorsUncached(type, parentId)
+    );
+  }
+
+  private async listSelectorsUncached(type: IdBusinessV2OptionType, parentId: string | null) {
     const items = await this.prisma.idBusinessV2Option.findMany({
       where: {
         type,
@@ -428,6 +491,7 @@ export class IdBusinessV2OptionsService {
       remark: `创建 V2 选项：${option.name}`
     });
 
+    this.selectorCache.clear();
     return this.toResponse(option);
   }
 
@@ -497,6 +561,7 @@ export class IdBusinessV2OptionsService {
       remark: `修改 V2 选项：${existing.name}`
     });
 
+    this.selectorCache.clear();
     return this.toResponse(option);
   }
 
@@ -524,6 +589,7 @@ export class IdBusinessV2OptionsService {
       remark: `删除 V2 选项：${existing.name}`
     });
 
+    this.selectorCache.clear();
     return { deleted: true };
   }
 

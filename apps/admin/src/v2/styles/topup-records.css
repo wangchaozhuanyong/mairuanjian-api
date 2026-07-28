@@ -34,34 +34,37 @@
 .v2-topup-records-scope > div {
   display: grid;
   min-width: 0;
-  grid-template-columns: auto minmax(0, auto);
-  align-items: baseline;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
   gap: 3px 8px;
 }
 
-.v2-topup-records-scope span,
-.v2-topup-records-scope small {
+.v2-topup-records-scope span {
   color: var(--v2-text-soft);
   font-size: 11px;
 }
 
-.v2-topup-records-scope strong {
+.v2-topup-records-scope__title {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 2px;
+}
+
+.v2-topup-records-scope__title strong {
+  min-width: 0;
   overflow-wrap: anywhere;
   font-size: 13px;
 }
 
-.v2-topup-records-scope small {
-  grid-column: 1 / -1;
+.v2-topup-records-scope__title .feature-help {
+  margin-left: 0;
 }
 
 .v2-topup-records-toolbar {
   display: grid;
   min-width: 0;
-  grid-template-columns:
-    minmax(210px, 1fr)
-    repeat(3, minmax(130px, 170px))
-    minmax(250px, 310px)
-    auto;
+  grid-template-columns: minmax(260px, 1fr) minmax(150px, 190px) auto auto;
   align-items: center;
   gap: 9px;
   padding: 12px 14px;
@@ -145,19 +148,11 @@
 
 @media (max-width: 1320px) {
   .v2-topup-records-toolbar {
-    grid-template-columns: minmax(210px, 1fr) repeat(3, minmax(125px, 160px));
-  }
-
-  .v2-topup-records-toolbar .el-date-editor {
-    grid-column: 1 / 3;
-  }
-
-  .v2-topup-records-toolbar .v2-records-toolbar__actions {
-    grid-column: 3 / -1;
+    grid-template-columns: minmax(220px, 1fr) minmax(150px, 180px) auto auto;
   }
 }
 
-@media (max-width: 760px) {
+@media (max-width: 900px) {
   .v2-topup-records .v2-module-header {
     align-items: flex-start;
     flex-direction: column;

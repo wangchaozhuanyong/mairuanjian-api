@@ -161,6 +161,8 @@ const NAVIGATION_MUTATION_METHODS = new Set(['post', 'put', 'patch', 'delete']);
 
 interface LoginResponse {
   accessToken: string;
+  refreshToken?: string;
+  expiresAt?: string;
   user: CurrentUser;
 }
 

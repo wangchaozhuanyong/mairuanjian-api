@@ -19,7 +19,6 @@ export interface V2Customer {
       parent: { id: string; name: string } | null;
     }
   >;
-  sortOrder: number;
   recordStatus: V2RecordStatus;
   remark: string | null;
   createdAt: string;
@@ -41,7 +40,7 @@ export interface V2CustomerListQuery {
   tagOptionId?: string;
   serviceOptionId?: string;
   recordStatus?: V2RecordStatus | '';
-  sortBy?: 'sortOrder' | 'name' | 'wechat' | 'recordStatus' | 'createdAt' | 'updatedAt';
+  sortBy?: 'name' | 'wechat' | 'recordStatus' | 'createdAt' | 'updatedAt';
   sortOrder?: 'asc' | 'desc';
 }
 
@@ -52,7 +51,6 @@ export interface CreateV2CustomerInput {
   sourceOptionId?: string | null;
   tagOptionIds?: string[];
   serviceOptionIds?: string[];
-  sortOrder?: number;
   recordStatus?: V2RecordStatus;
   remark?: string | null;
 }
@@ -76,7 +74,6 @@ export interface V2Account {
   currentBalance: string;
   balanceCostAmount: string;
   purchaseCost: string;
-  sortOrder: number;
   recordStatus: V2RecordStatus;
   remark: string | null;
   createdAt: string;
@@ -99,7 +96,6 @@ export interface V2AccountListQuery {
   supplierOptionId?: string;
   recordStatus?: V2RecordStatus | '';
   sortBy?:
-    | 'sortOrder'
     | 'appleId'
     | 'currentBalance'
     | 'balanceCostAmount'
@@ -121,7 +117,6 @@ export interface CreateV2AccountInput {
   currentBalance?: string | number;
   balanceCostAmount?: string | number;
   purchaseCost?: string | number;
-  sortOrder?: number;
   recordStatus?: V2RecordStatus;
   remark?: string | null;
 }

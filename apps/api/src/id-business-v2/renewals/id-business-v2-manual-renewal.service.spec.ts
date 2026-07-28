@@ -43,7 +43,6 @@ function makeDto(overrides: Record<string, unknown> = {}) {
     openedAt: nextOpenedAt.toISOString(),
     dueAt: nextDueAt.toISOString(),
     idempotencyKey: 'manual-renewal-request-1001',
-    sortOrder: 7,
     remark: '客户已确认续费',
     ...overrides
   };
@@ -59,7 +58,6 @@ function makeSourceActivation(overrides: Record<string, unknown> = {}) {
     openedAt: sourceOpenedAt,
     dueAt: sourceDueAt,
     status: 'active',
-    sortOrder: 6,
     order: {
       id: sourceOrderId,
       orderNo: 'V220260630SOURCE001',
@@ -303,7 +301,6 @@ describe('IdBusinessV2ManualRenewalService', () => {
       status: 'completed',
       openedAt: nextOpenedAt,
       dueAt: nextDueAt,
-      sortOrder: 7,
       remark: '客户已确认续费',
       deletedAt: null,
       activation: {
@@ -315,7 +312,6 @@ describe('IdBusinessV2ManualRenewalService', () => {
         openedAt: nextOpenedAt,
         dueAt: nextDueAt,
         status: 'active',
-        sortOrder: 7,
         createdAt: now
       },
       balanceLedger: [

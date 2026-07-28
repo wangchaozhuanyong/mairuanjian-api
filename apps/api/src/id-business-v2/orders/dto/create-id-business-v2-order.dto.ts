@@ -13,6 +13,5 @@ export interface CreateIdBusinessV2OrderDto {
   dueAt: string;
   lockScope?: IdBusinessV2AccountLockScope | string;
   idempotencyKey: string;
-  sortOrder?: number;
   remark?: string | null;
 }

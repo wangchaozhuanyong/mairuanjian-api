@@ -1,14 +1,5 @@
 <template>
   <section v-if="moduleDefinition" class="v2-module-page">
-    <V2WorkbenchTabs v-if="moduleDefinition.group === '工作台'" />
-
-    <header class="v2-module-header">
-      <div>
-        <p>{{ moduleDefinition.group }} / {{ moduleDefinition.sourceSheet }}</p>
-        <h1>{{ moduleDefinition.title }}</h1>
-      </div>
-    </header>
-
     <V2FilterBar
       v-if="moduleDefinition.kind === 'list' && moduleDefinition.filters.length"
       :filters="moduleDefinition.filters"
@@ -34,7 +25,6 @@ import V2DataTable from '@/v2/components/V2DataTable.vue';
 import V2FilterBar from '@/v2/components/V2FilterBar.vue';
 import V2OrderEntryFrame from '@/v2/components/V2OrderEntryFrame.vue';
 import V2PageState from '@/v2/components/V2PageState.vue';
-import V2WorkbenchTabs from '@/v2/components/V2WorkbenchTabs.vue';
 import { getV2ModuleDefinition } from '@/v2/config/modules';
 
 const route = useRoute();

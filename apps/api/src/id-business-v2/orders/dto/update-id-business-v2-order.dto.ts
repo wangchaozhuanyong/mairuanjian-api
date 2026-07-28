@@ -13,7 +13,6 @@ export interface UpdateIdBusinessV2OrderDto {
   openedAt?: string;
   dueAt?: string;
   lockScope?: IdBusinessV2AccountLockScope | string;
-  sortOrder?: number;
   remark?: string | null;
   expectedUpdatedAt: string;
 }

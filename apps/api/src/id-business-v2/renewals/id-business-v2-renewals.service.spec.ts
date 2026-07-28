@@ -20,7 +20,6 @@ function makeRenewal() {
     dueAt: new Date('2026-07-27T10:00:00.000Z'),
     status: 'active',
     statusChangedAt: now,
-    sortOrder: 8,
     remark: null,
     createdByUserId: null,
     updatedByUserId: null,

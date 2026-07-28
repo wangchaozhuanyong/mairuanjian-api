@@ -11,6 +11,7 @@ import { UsersService } from '../users/users.service';
 import { AuthService } from '../auth/auth.service';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { PermissionsGuard } from '../auth/permissions.guard';
+import { SupabaseAuthService } from '../auth/supabase-auth.service';
 import { V2AuthController } from './v2-auth.controller';
 
 @Module({
@@ -42,6 +43,7 @@ import { V2AuthController } from './v2-auth.controller';
     SecurityService,
     UsersService,
     AuthService,
+    SupabaseAuthService,
     JwtAuthGuard,
     PermissionsGuard,
     {

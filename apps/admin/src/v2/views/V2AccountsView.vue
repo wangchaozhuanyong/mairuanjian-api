@@ -1,16 +1,5 @@
 <template>
   <section class="v2-records-page">
-    <header class="v2-module-header">
-      <div>
-        <p>业务数据 / ID 录入</p>
-        <h1>ID 录入</h1>
-      </div>
-      <div class="v2-records-header-status">
-        <el-tag type="success" effect="plain">真实数据</el-tag>
-        <span>{{ total }} 条</span>
-      </div>
-    </header>
-
     <section class="v2-records-toolbar v2-records-toolbar--accounts" aria-label="ID筛选">
       <el-input
         v-model="query.keyword"
@@ -48,30 +37,32 @@
           :value="option.id"
         />
       </el-select>
-      <el-select
-        v-model="query.supplierOptionId"
-        clearable
-        placeholder="全部供应商"
-        aria-label="筛选ID供应商"
-        @change="handleFilterChange"
-      >
-        <el-option
-          v-for="option in supplierOptions"
-          :key="option.id"
-          :label="option.name"
-          :value="option.id"
-        />
-      </el-select>
-      <el-select
-        v-model="query.recordStatus"
-        clearable
-        placeholder="全部资料状态"
-        aria-label="筛选资料状态"
-        @change="handleFilterChange"
-      >
-        <el-option label="启用" value="active" />
-        <el-option label="停用" value="disabled" />
-      </el-select>
+      <V2FilterDisclosure>
+        <el-select
+          v-model="query.supplierOptionId"
+          clearable
+          placeholder="全部供应商"
+          aria-label="筛选ID供应商"
+          @change="handleFilterChange"
+        >
+          <el-option
+            v-for="option in supplierOptions"
+            :key="option.id"
+            :label="option.name"
+            :value="option.id"
+          />
+        </el-select>
+        <el-select
+          v-model="query.recordStatus"
+          clearable
+          placeholder="全部资料状态"
+          aria-label="筛选资料状态"
+          @change="handleFilterChange"
+        >
+          <el-option label="启用" value="active" />
+          <el-option label="停用" value="disabled" />
+        </el-select>
+      </V2FilterDisclosure>
       <div class="v2-records-toolbar__actions">
         <AppButton icon-only title="搜索" @click="handleSearch">
           <el-icon><Search /></el-icon>
@@ -79,18 +70,19 @@
         <AppButton icon-only title="刷新" :loading="loading" @click="loadAccounts">
           <el-icon><Refresh /></el-icon>
         </AppButton>
-        <AppButton variant="ghost" @click="downloadImportTemplate">
-          <el-icon><Download /></el-icon>
-          导出模板
-        </AppButton>
-        <AppButton v-if="canImport" variant="soft" @click="selectImportFile">
-          <el-icon><Upload /></el-icon>
-          导入
-        </AppButton>
-        <AppButton variant="soft" :loading="exporting" @click="exportAccounts">
-          <el-icon><Download /></el-icon>
-          导出
-        </AppButton>
+        <el-dropdown trigger="click" @command="handleToolbarCommand">
+          <AppButton variant="ghost" :loading="exporting">
+            <el-icon><MoreFilled /></el-icon>
+            更多
+          </AppButton>
+          <template #dropdown>
+            <el-dropdown-menu>
+              <el-dropdown-item command="template">下载导入模板</el-dropdown-item>
+              <el-dropdown-item v-if="canImport" command="import">导入 ID</el-dropdown-item>
+              <el-dropdown-item command="export">导出当前结果</el-dropdown-item>
+            </el-dropdown-menu>
+          </template>
+        </el-dropdown>
         <AppButton v-if="canCreate" variant="primary" @click="openCreate">
           <el-icon><Plus /></el-icon>
           新增 ID
@@ -105,258 +97,216 @@
       </div>
     </section>
 
-    <el-alert
-      v-if="listError && items.length"
-      type="error"
-      :title="listError"
-      show-icon
-      :closable="false"
-    />
+    <p class="v2-records-security-note">
+      <el-icon><Lock /></el-icon>
+      敏感资料默认脱敏，查看、复制和导出都会写入审计日志。
+    </p>
 
-    <V2PageState v-if="loading && !items.length" state="loading" title="正在加载 ID 资料" />
-    <V2PageState
-      v-else-if="listError && !items.length"
-      state="error"
-      title="ID 资料加载失败"
-      :message="listError"
+    <V2AsyncRegion
+      :loading="loading || isInitialLoading"
+      :resolved="hasLoadedOnce"
+      :error="listError"
+      loading-title="正在加载 ID 资料"
+      refreshing-title="正在更新 ID 资料"
+      error-title="ID 资料加载失败"
+      @retry="loadAccounts"
     >
-      <AppButton variant="primary" @click="loadAccounts">重新加载</AppButton>
-    </V2PageState>
+      <section class="v2-records-list">
+        <el-table
+          :aria-busy="loading"
+          scrollbar-always-on
+          show-overflow-tooltip
+          class="v2-records-table"
+          :data="items"
+          row-key="id"
+          @sort-change="handleSortChange"
+        >
+          <template #empty>
+            <div class="v2-records-empty">
+              <strong>暂无 ID 资料</strong>
+              <span>当前筛选条件下没有数据</span>
+              <AppButton v-if="canCreate" variant="primary" @click="openCreate">新增 ID</AppButton>
+            </div>
+          </template>
 
-    <section v-else class="v2-records-list">
-      <el-table
-        v-loading="loading"
-        class="v2-records-table"
-        :data="items"
-        row-key="id"
-        @sort-change="handleSortChange"
-      >
-        <template #empty>
-          <div class="v2-records-empty">
+          <el-table-column
+            prop="appleId"
+            label="ID 账号"
+            min-width="220"
+            sortable="custom"
+            show-overflow-tooltip
+          >
+            <template #default="{ row }">
+              <strong class="v2-table-cell">{{ row.appleIdMasked }}</strong>
+            </template>
+          </el-table-column>
+          <el-table-column label="国家" min-width="110">
+            <template #default="{ row }">{{ row.country.name }}</template>
+          </el-table-column>
+          <el-table-column prop="currentBalance" label="余额" min-width="110" sortable="custom">
+            <template #default="{ row }">{{ formatDecimal(row.currentBalance) }}</template>
+          </el-table-column>
+          <el-table-column
+            prop="balanceCostAmount"
+            label="人民币成本"
+            min-width="130"
+            sortable="custom"
+          >
+            <template #default="{ row }">¥{{ formatDecimal(row.balanceCostAmount) }}</template>
+          </el-table-column>
+          <el-table-column label="供应商" min-width="120">
+            <template #default="{ row }">{{ row.supplier?.name || '-' }}</template>
+          </el-table-column>
+          <el-table-column label="ID 状态" min-width="110">
+            <template #default="{ row }">
+              <el-tag :type="row.status.code === 'normal' ? 'success' : 'warning'" effect="plain">
+                {{ row.status.name }}
+              </el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column prop="recordStatus" label="资料状态" min-width="110" sortable="custom">
+            <template #default="{ row }">
+              <el-tag :type="row.recordStatus === 'active' ? 'success' : 'info'" effect="plain">
+                {{ row.recordStatus === 'active' ? '启用' : '停用' }}
+              </el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column prop="updatedAt" label="更新时间" min-width="165" sortable="custom">
+            <template #default="{ row }">{{ formatDate(row.updatedAt) }}</template>
+          </el-table-column>
+          <el-table-column label="操作" width="296" fixed="right">
+            <template #default="{ row }">
+              <div class="v2-record-actions">
+                <AppButton
+                  v-if="
+                    canRevealAppleId ||
+                    (row.hasPassword && canRevealPassword) ||
+                    (row.hasPhone && canRevealPhone) ||
+                    (row.hasSecurityInfo && canRevealSecurity)
+                  "
+                  size="small"
+                  variant="ghost"
+                  @click="openSensitiveAccess(row)"
+                >
+                  敏感资料
+                </AppButton>
+                <AppButton v-if="canUpdate" size="small" variant="ghost" @click="openEdit(row)">
+                  <el-icon><Edit /></el-icon>
+                  编辑
+                </AppButton>
+                <AppButton
+                  v-if="canUpdate"
+                  size="small"
+                  :variant="row.recordStatus === 'active' ? 'soft' : 'success'"
+                  @click="toggleStatus(row)"
+                >
+                  <el-icon>
+                    <VideoPause v-if="row.recordStatus === 'active'" />
+                    <VideoPlay v-else />
+                  </el-icon>
+                  {{ row.recordStatus === 'active' ? '停用' : '启用' }}
+                </AppButton>
+                <AppButton v-if="canDelete" size="small" variant="danger" @click="openDelete(row)">
+                  <el-icon><Delete /></el-icon>
+                  删除
+                </AppButton>
+              </div>
+            </template>
+          </el-table-column>
+        </el-table>
+
+        <div class="v2-records-mobile-list">
+          <article v-for="item in items" :key="item.id" class="v2-records-mobile-item">
+            <header>
+              <div>
+                <strong>{{ item.appleIdMasked }}</strong>
+                <span>{{ item.country.name }} / {{ item.supplier?.name || '未设置供应商' }}</span>
+              </div>
+              <el-tag :type="item.recordStatus === 'active' ? 'success' : 'info'" effect="plain">
+                {{ item.recordStatus === 'active' ? '启用' : '停用' }}
+              </el-tag>
+            </header>
+            <dl>
+              <div>
+                <dt>ID 状态</dt>
+                <dd>{{ item.status.name }}</dd>
+              </div>
+              <div>
+                <dt>手机号</dt>
+                <dd>{{ item.maskedPhone || '-' }}</dd>
+              </div>
+              <div>
+                <dt>ID 密码</dt>
+                <dd>{{ item.hasPassword ? '已保存' : '-' }}</dd>
+              </div>
+              <div>
+                <dt>密保</dt>
+                <dd class="v2-account-security-text">
+                  {{ item.hasSecurityInfo ? '已保存' : '-' }}
+                </dd>
+              </div>
+              <div>
+                <dt>余额</dt>
+                <dd>{{ formatDecimal(item.currentBalance) }}</dd>
+              </div>
+              <div>
+                <dt>人民币成本</dt>
+                <dd>¥{{ formatDecimal(item.balanceCostAmount) }}</dd>
+              </div>
+              <div>
+                <dt>ID购买成本</dt>
+                <dd>¥{{ formatDecimal(item.purchaseCost) }}</dd>
+              </div>
+              <div>
+                <dt>更新时间</dt>
+                <dd>{{ formatDate(item.updatedAt) }}</dd>
+              </div>
+            </dl>
+            <footer>
+              <div class="v2-record-actions">
+                <AppButton
+                  v-if="canRevealAppleId"
+                  size="small"
+                  variant="ghost"
+                  @click="openReveal(item, 'appleId')"
+                >
+                  查看 ID
+                </AppButton>
+                <AppButton v-if="canUpdate" size="small" variant="ghost" @click="openEdit(item)">
+                  编辑
+                </AppButton>
+                <AppButton v-if="canUpdate" size="small" variant="soft" @click="toggleStatus(item)">
+                  {{ item.recordStatus === 'active' ? '停用' : '启用' }}
+                </AppButton>
+                <AppButton v-if="canDelete" size="small" variant="danger" @click="openDelete(item)">
+                  删除
+                </AppButton>
+              </div>
+            </footer>
+          </article>
+          <div v-if="!items.length" class="v2-records-empty">
             <strong>暂无 ID 资料</strong>
             <span>当前筛选条件下没有数据</span>
             <AppButton v-if="canCreate" variant="primary" @click="openCreate">新增 ID</AppButton>
           </div>
-        </template>
-
-        <el-table-column prop="sortOrder" label="排序" width="82" sortable="custom" />
-        <el-table-column prop="appleId" label="ID 账号" min-width="205" sortable="custom">
-          <template #default="{ row }">
-            <div class="v2-sensitive-cell">
-              <strong>{{ row.appleIdMasked }}</strong>
-              <AppButton
-                v-if="canRevealAppleId"
-                size="small"
-                variant="ghost"
-                @click="openReveal(row, 'appleId')"
-              >
-                查看
-              </AppButton>
-            </div>
-          </template>
-        </el-table-column>
-        <el-table-column label="ID 密码" min-width="120">
-          <template #default="{ row }">
-            <div class="v2-sensitive-cell">
-              <span>{{ row.hasPassword ? '已保存' : '-' }}</span>
-              <AppButton
-                v-if="row.hasPassword && canRevealPassword"
-                size="small"
-                variant="ghost"
-                @click="openReveal(row, 'password')"
-              >
-                查看
-              </AppButton>
-            </div>
-          </template>
-        </el-table-column>
-        <el-table-column label="手机号码" min-width="150">
-          <template #default="{ row }">
-            <div class="v2-sensitive-cell">
-              <span>{{ row.maskedPhone || '-' }}</span>
-              <AppButton
-                v-if="row.hasPhone && canRevealPhone"
-                size="small"
-                variant="ghost"
-                @click="openReveal(row, 'phone')"
-              >
-                查看
-              </AppButton>
-            </div>
-          </template>
-        </el-table-column>
-        <el-table-column label="密保" min-width="180">
-          <template #default="{ row }">
-            <div class="v2-sensitive-cell">
-              <span class="v2-account-security-text">
-                {{ row.hasSecurityInfo ? '已保存' : '-' }}
-              </span>
-              <AppButton
-                v-if="row.hasSecurityInfo && canRevealSecurity"
-                size="small"
-                variant="ghost"
-                @click="openReveal(row, 'securityInfo')"
-              >
-                查看
-              </AppButton>
-            </div>
-          </template>
-        </el-table-column>
-        <el-table-column label="国家" min-width="110">
-          <template #default="{ row }">{{ row.country.name }}</template>
-        </el-table-column>
-        <el-table-column prop="currentBalance" label="余额" min-width="105" sortable="custom">
-          <template #default="{ row }">{{ formatDecimal(row.currentBalance) }}</template>
-        </el-table-column>
-        <el-table-column
-          prop="balanceCostAmount"
-          label="人民币成本"
-          min-width="125"
-          sortable="custom"
-        >
-          <template #default="{ row }">¥{{ formatDecimal(row.balanceCostAmount) }}</template>
-        </el-table-column>
-        <el-table-column prop="purchaseCost" label="ID购买成本" min-width="125" sortable="custom">
-          <template #default="{ row }">¥{{ formatDecimal(row.purchaseCost) }}</template>
-        </el-table-column>
-        <el-table-column label="供应商" min-width="120">
-          <template #default="{ row }">{{ row.supplier?.name || '-' }}</template>
-        </el-table-column>
-        <el-table-column label="ID 状态" min-width="110">
-          <template #default="{ row }">
-            <el-tag :type="row.status.code === 'normal' ? 'success' : 'warning'" effect="plain">
-              {{ row.status.name }}
-            </el-tag>
-          </template>
-        </el-table-column>
-        <el-table-column prop="recordStatus" label="资料状态" width="105" sortable="custom">
-          <template #default="{ row }">
-            <el-tag :type="row.recordStatus === 'active' ? 'success' : 'info'" effect="plain">
-              {{ row.recordStatus === 'active' ? '启用' : '停用' }}
-            </el-tag>
-          </template>
-        </el-table-column>
-        <el-table-column prop="updatedAt" label="更新时间" min-width="165" sortable="custom">
-          <template #default="{ row }">{{ formatDate(row.updatedAt) }}</template>
-        </el-table-column>
-        <el-table-column label="操作" width="230" fixed="right">
-          <template #default="{ row }">
-            <div class="v2-record-actions">
-              <AppButton v-if="canUpdate" size="small" variant="ghost" @click="openEdit(row)">
-                <el-icon><Edit /></el-icon>
-                编辑
-              </AppButton>
-              <AppButton
-                v-if="canUpdate"
-                size="small"
-                :variant="row.recordStatus === 'active' ? 'soft' : 'success'"
-                @click="toggleStatus(row)"
-              >
-                <el-icon>
-                  <VideoPause v-if="row.recordStatus === 'active'" />
-                  <VideoPlay v-else />
-                </el-icon>
-                {{ row.recordStatus === 'active' ? '停用' : '启用' }}
-              </AppButton>
-              <AppButton v-if="canDelete" size="small" variant="danger" @click="openDelete(row)">
-                <el-icon><Delete /></el-icon>
-                删除
-              </AppButton>
-            </div>
-          </template>
-        </el-table-column>
-      </el-table>
-
-      <div class="v2-records-mobile-list">
-        <article v-for="item in items" :key="item.id" class="v2-records-mobile-item">
-          <header>
-            <div>
-              <strong>{{ item.appleIdMasked }}</strong>
-              <span>{{ item.country.name }} / {{ item.supplier?.name || '未设置供应商' }}</span>
-            </div>
-            <el-tag :type="item.recordStatus === 'active' ? 'success' : 'info'" effect="plain">
-              {{ item.recordStatus === 'active' ? '启用' : '停用' }}
-            </el-tag>
-          </header>
-          <dl>
-            <div>
-              <dt>ID 状态</dt>
-              <dd>{{ item.status.name }}</dd>
-            </div>
-            <div>
-              <dt>手机号</dt>
-              <dd>{{ item.maskedPhone || '-' }}</dd>
-            </div>
-            <div>
-              <dt>ID 密码</dt>
-              <dd>{{ item.hasPassword ? '已保存' : '-' }}</dd>
-            </div>
-            <div>
-              <dt>密保</dt>
-              <dd class="v2-account-security-text">
-                {{ item.hasSecurityInfo ? '已保存' : '-' }}
-              </dd>
-            </div>
-            <div>
-              <dt>余额</dt>
-              <dd>{{ formatDecimal(item.currentBalance) }}</dd>
-            </div>
-            <div>
-              <dt>人民币成本</dt>
-              <dd>¥{{ formatDecimal(item.balanceCostAmount) }}</dd>
-            </div>
-            <div>
-              <dt>ID购买成本</dt>
-              <dd>¥{{ formatDecimal(item.purchaseCost) }}</dd>
-            </div>
-            <div>
-              <dt>更新时间</dt>
-              <dd>{{ formatDate(item.updatedAt) }}</dd>
-            </div>
-          </dl>
-          <footer>
-            <div class="v2-record-actions">
-              <AppButton
-                v-if="canRevealAppleId"
-                size="small"
-                variant="ghost"
-                @click="openReveal(item, 'appleId')"
-              >
-                查看 ID
-              </AppButton>
-              <AppButton v-if="canUpdate" size="small" variant="ghost" @click="openEdit(item)">
-                编辑
-              </AppButton>
-              <AppButton v-if="canUpdate" size="small" variant="soft" @click="toggleStatus(item)">
-                {{ item.recordStatus === 'active' ? '停用' : '启用' }}
-              </AppButton>
-              <AppButton v-if="canDelete" size="small" variant="danger" @click="openDelete(item)">
-                删除
-              </AppButton>
-            </div>
-          </footer>
-        </article>
-        <div v-if="!items.length" class="v2-records-empty">
-          <strong>暂无 ID 资料</strong>
-          <span>当前筛选条件下没有数据</span>
-          <AppButton v-if="canCreate" variant="primary" @click="openCreate">新增 ID</AppButton>
         </div>
-      </div>
 
-      <footer class="v2-records-pagination">
-        <span>共 {{ total }} 条</span>
-        <el-pagination
-          v-model:current-page="query.page"
-          v-model:page-size="query.pageSize"
-          background
-          :page-sizes="[10, 20, 50, 100]"
-          layout="sizes, prev, pager, next"
-          :total="total"
-          @current-change="loadAccounts"
-          @size-change="handlePageSizeChange"
-        />
-      </footer>
-    </section>
+        <footer class="v2-records-pagination">
+          <span>共 {{ total }} 条</span>
+          <el-pagination
+            v-model:current-page="query.page"
+            v-model:page-size="query.pageSize"
+            v-pagination-label
+            background
+            :page-sizes="[10, 20, 50, 100]"
+            layout="sizes, prev, pager, next"
+            :total="total"
+            @current-change="loadAccounts"
+            @size-change="handlePageSizeChange"
+          />
+        </footer>
+      </section>
+    </V2AsyncRegion>
 
     <V2FormDrawer
       v-model="drawerVisible"
@@ -484,20 +434,9 @@
             placeholder="说明本次余额或人民币成本修正原因"
           />
         </el-form-item>
-        <div class="v2-record-form-grid">
-          <el-form-item label="排序">
-            <el-input-number
-              v-model="form.sortOrder"
-              :min="0"
-              :max="99999"
-              :step="10"
-              controls-position="right"
-            />
-          </el-form-item>
-          <el-form-item label="资料状态">
-            <el-switch v-model="form.active" active-text="启用" inactive-text="停用" />
-          </el-form-item>
-        </div>
+        <el-form-item label="资料状态">
+          <el-switch v-model="form.active" active-text="启用" inactive-text="停用" />
+        </el-form-item>
         <el-form-item label="备注">
           <el-input v-model="form.remark" type="textarea" :rows="3" maxlength="500" />
         </el-form-item>
@@ -531,6 +470,7 @@
 
       <el-table
         v-if="importFailures.length"
+        show-overflow-tooltip
         :data="importFailures"
         max-height="300"
         size="small"
@@ -622,29 +562,30 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onActivated, reactive, ref } from 'vue';
+import { computed, reactive, ref } from 'vue';
 import {
   Delete,
-  Download,
   Edit,
+  Lock,
+  MoreFilled,
   Plus,
   Refresh,
   Search,
-  Upload,
   VideoPause,
   VideoPlay
 } from '@element-plus/icons-vue';
-import { ElMessage } from 'element-plus';
+import { ElMessage } from 'element-plus/es/components/message/index.mjs';
 import AppButton from '@/components/ui/AppButton.vue';
 import { getApiErrorMessage } from '@/api/client';
 import { useAuthStore } from '@/stores/auth';
 import { exportRowsToCsv } from '@/utils/exportCsv';
 import { hasUserPermission } from '@/utils/permissions';
 import { idBusinessV2AccountsApi } from '@/v2/api/accounts';
-import { idBusinessV2OptionsApi } from '@/v2/api/options';
+import { useV2ModuleRefresh } from '@/v2/composables/useV2Query';
 import V2ConfirmDialog from '@/v2/components/V2ConfirmDialog.vue';
 import V2FormDrawer from '@/v2/components/V2FormDrawer.vue';
-import V2PageState from '@/v2/components/V2PageState.vue';
+import V2AsyncRegion from '@/v2/components/V2AsyncRegion.vue';
+import V2FilterDisclosure from '@/v2/components/V2FilterDisclosure.vue';
 import { parseCsv, resolveAccountCountryCsvHeader } from '@/v2/utils/csv';
 import type { V2OptionSelector } from '@/v2/types/options';
 import type {
@@ -669,7 +610,6 @@ interface AccountFormState {
   balanceCostAmount: string;
   balanceAdjustmentReason: string;
   purchaseCost: number;
-  sortOrder: number;
   active: boolean;
   remark: string;
 }
@@ -690,7 +630,6 @@ const ACCOUNT_IMPORT_HEADERS = [
   '余额',
   '人民币成本',
   'ID购买成本',
-  '排序',
   '资料状态',
   '备注'
 ] as const;
@@ -732,8 +671,7 @@ const query = reactive({
   statusOptionId: '',
   supplierOptionId: '',
   recordStatus: '' as V2RecordStatus | '',
-  sortBy: 'sortOrder' as
-    | 'sortOrder'
+  sortBy: 'updatedAt' as
     | 'appleId'
     | 'currentBalance'
     | 'balanceCostAmount'
@@ -741,7 +679,7 @@ const query = reactive({
     | 'recordStatus'
     | 'createdAt'
     | 'updatedAt',
-  sortOrder: 'asc' as 'asc' | 'desc'
+  sortOrder: 'desc' as 'asc' | 'desc'
 });
 
 const form = reactive<AccountFormState>(emptyForm());
@@ -838,26 +776,37 @@ function emptyForm(): AccountFormState {
     balanceCostAmount: '0',
     balanceAdjustmentReason: '',
     purchaseCost: 0,
-    sortOrder: 0,
     active: true,
     remark: ''
   };
 }
 
 async function loadInitialData() {
+  const requestSequence = ++loadSequence;
+  loading.value = true;
+  listError.value = '';
   try {
-    const [countries, statuses, suppliers] = await Promise.all([
-      idBusinessV2OptionsApi.listSelectors('country'),
-      idBusinessV2OptionsApi.listSelectors('id_status'),
-      idBusinessV2OptionsApi.listSelectors('id_supplier')
-    ]);
-    countryOptions.value = countries.items;
-    statusOptions.value = statuses.items;
-    supplierOptions.value = suppliers.items;
+    const result = await idBusinessV2AccountsApi.bootstrap({
+      ...query,
+      keyword: query.keyword.trim() || undefined,
+      countryOptionId: query.countryOptionId || undefined,
+      statusOptionId: query.statusOptionId || undefined,
+      supplierOptionId: query.supplierOptionId || undefined,
+      recordStatus: query.recordStatus || undefined
+    });
+    if (requestSequence !== loadSequence) return;
+    items.value = result.list.items;
+    total.value = result.list.total;
+    countryOptions.value = result.options.countries;
+    statusOptions.value = result.options.statuses;
+    supplierOptions.value = result.options.suppliers;
   } catch (error) {
-    ElMessage.error(getApiErrorMessage(error));
+    if (requestSequence !== loadSequence) return;
+    listError.value = getApiErrorMessage(error);
+  } finally {
+    if (requestSequence === loadSequence) loading.value = false;
   }
-  await loadAccounts();
+  if (listError.value) throw new Error(listError.value);
 }
 
 async function loadAccounts() {
@@ -901,7 +850,6 @@ function handlePageSizeChange() {
 
 function handleSortChange(sort: { prop?: string; order?: 'ascending' | 'descending' | null }) {
   const supported = [
-    'sortOrder',
     'appleId',
     'currentBalance',
     'balanceCostAmount',
@@ -913,7 +861,7 @@ function handleSortChange(sort: { prop?: string; order?: 'ascending' | 'descendi
   query.sortBy =
     sort.prop && supported.includes(sort.prop as (typeof supported)[number])
       ? (sort.prop as typeof query.sortBy)
-      : 'sortOrder';
+      : 'updatedAt';
   query.sortOrder = sort.order === 'descending' ? 'desc' : 'asc';
   query.page = 1;
   void loadAccounts();
@@ -1020,7 +968,6 @@ function prepareImportFile(filename: string, csvRows: string[][]) {
         currentBalance: parseImportDecimal(value('余额'), '余额'),
         balanceCostAmount: parseImportDecimal(value('人民币成本'), '人民币成本'),
         purchaseCost: parseImportDecimal(value('ID购买成本'), 'ID购买成本'),
-        sortOrder: parseImportSortOrder(value('排序')),
         recordStatus: parseImportRecordStatus(value('资料状态')),
         remark: value('备注') || null
       });
@@ -1070,15 +1017,6 @@ function parseImportDecimal(rawValue: string, label: string) {
   const value = rawValue || '0';
   if (!/^\d+(\.\d{1,4})?$/.test(value)) {
     throw new Error(`${label}必须是最多 4 位小数的非负数字`);
-  }
-  return value;
-}
-
-function parseImportSortOrder(rawValue: string) {
-  if (!rawValue) return 0;
-  const value = Number(rawValue);
-  if (!Number.isInteger(value) || value < 0 || value > 99999) {
-    throw new Error('排序必须是 0 到 99999 的整数');
   }
   return value;
 }
@@ -1146,7 +1084,6 @@ async function exportAccounts() {
         { header: '余额', value: (row) => row.currentBalance },
         { header: '人民币成本', value: (row) => row.balanceCostAmount },
         { header: 'ID购买成本', value: (row) => row.purchaseCost },
-        { header: '排序', value: (row) => row.sortOrder },
         {
           header: '资料状态',
           value: (row) => (row.recordStatus === 'active' ? '启用' : '停用')
@@ -1178,6 +1115,20 @@ function openCreate() {
   drawerVisible.value = true;
 }
 
+function handleToolbarCommand(command: string) {
+  if (command === 'template') {
+    downloadImportTemplate();
+    return;
+  }
+  if (command === 'import') {
+    selectImportFile();
+    return;
+  }
+  if (command === 'export') {
+    void exportAccounts();
+  }
+}
+
 function openEdit(item: V2Account) {
   editingItem.value = item;
   Object.assign(form, {
@@ -1192,7 +1143,6 @@ function openEdit(item: V2Account) {
     balanceCostAmount: item.balanceCostAmount,
     balanceAdjustmentReason: '',
     purchaseCost: Number(item.purchaseCost),
-    sortOrder: item.sortOrder,
     active: item.recordStatus === 'active',
     remark: item.remark ?? ''
   });
@@ -1206,7 +1156,6 @@ async function submitForm() {
     statusOptionId: form.statusOptionId,
     supplierOptionId: form.supplierOptionId || null,
     purchaseCost: form.purchaseCost,
-    sortOrder: form.sortOrder,
     recordStatus: (form.active ? 'active' : 'disabled') as V2RecordStatus,
     remark: form.remark.trim() || null
   };
@@ -1260,6 +1209,18 @@ function openReveal(item: V2Account, field: V2AccountSecretField) {
     value: ''
   });
   revealDialogVisible.value = true;
+}
+
+function openSensitiveAccess(item: V2Account) {
+  const field: V2AccountSecretField =
+    item.hasPassword && canRevealPassword.value
+      ? 'password'
+      : item.hasPhone && canRevealPhone.value
+        ? 'phone'
+        : item.hasSecurityInfo && canRevealSecurity.value
+          ? 'securityInfo'
+          : 'appleId';
+  openReveal(item, field);
 }
 
 async function revealSecret() {
@@ -1352,5 +1313,9 @@ function formatDate(value: string) {
   }).format(new Date(value));
 }
 
-onActivated(loadInitialData);
+const { hasLoadedOnce, isInitialLoading } = useV2ModuleRefresh({
+  moduleKey: 'accounts',
+  scope: 'accounts',
+  load: loadInitialData
+});
 </script>

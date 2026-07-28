@@ -460,7 +460,6 @@ export class IdBusinessV2RenewalSettlementService {
         statusChangedAt: evidence.completedAt,
         autoRenewalStatus: 'enabled',
         autoRenewalChangedAt: evidence.completedAt,
-        sortOrder: order.sortOrder,
         remark: order.remark,
         createdByUserId: operator?.id ?? operation.createdByUserId,
         updatedByUserId: operator?.id ?? operation.updatedByUserId

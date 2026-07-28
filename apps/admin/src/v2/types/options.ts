@@ -83,6 +83,15 @@ export interface V2OptionTypesResult {
   systemStatusCodes: string[];
 }
 
+export type V2OptionListsByType = Record<V2OptionType, V2OptionListResult>;
+
+export interface V2OptionBootstrapResult {
+  types: V2OptionTypesResult;
+  list: V2OptionListResult;
+  listsByType: V2OptionListsByType;
+  generatedAt: string;
+}
+
 export interface V2OptionListQuery {
   page?: number;
   pageSize?: number;

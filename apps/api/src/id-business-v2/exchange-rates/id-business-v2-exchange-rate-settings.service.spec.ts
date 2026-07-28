@@ -16,7 +16,7 @@ function settingsRecord(overrides: Record<string, unknown> = {}) {
   return {
     id: 1,
     autoEnabled: true,
-    intervalMinutes: 15,
+    intervalMinutes: 30,
     targetAmountRmb: new Prisma.Decimal('5000'),
     nextRunAt: now,
     updatedByUserId: null,
@@ -64,10 +64,10 @@ describe('IdBusinessV2ExchangeRateSettingsService', () => {
     }
   });
 
-  it('creates the singleton with automatic collection enabled every 15 minutes at 5000 RMB', async () => {
+  it('creates the singleton with automatic collection enabled every 30 minutes at 5000 RMB', async () => {
     await expect(service.get()).resolves.toMatchObject({
       autoEnabled: true,
-      intervalMinutes: 15,
+      intervalMinutes: 30,
       targetAmountRmb: '5000',
       emergencyNetworkEnabled: true
     });
@@ -76,7 +76,7 @@ describe('IdBusinessV2ExchangeRateSettingsService', () => {
       create: expect.objectContaining({
         id: 1,
         autoEnabled: true,
-        intervalMinutes: 15,
+        intervalMinutes: 30,
         targetAmountRmb: new Prisma.Decimal('5000')
       }),
       update: {}
@@ -148,6 +148,9 @@ describe('IdBusinessV2ExchangeRateSettingsService', () => {
       targetAmountRmb: new Prisma.Decimal('5000'),
       intervalMinutes: 15
     });
+    const query = prisma.$queryRaw.mock.calls[0]?.[0] as { strings?: string[] };
+    expect(query.strings?.join('')).toContain('EXTRACT(EPOCH FROM clock_timestamp())');
+    expect(query.strings?.join('')).toContain('FLOOR');
 
     prisma.$queryRaw.mockResolvedValue([]);
     await expect(service.claimDueSchedule()).resolves.toBeNull();

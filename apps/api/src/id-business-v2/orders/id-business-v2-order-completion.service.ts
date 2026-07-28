@@ -72,7 +72,6 @@ export class IdBusinessV2OrderCompletionService {
             dueAt: order.dueAt,
             status: 'active',
             statusChangedAt: completedAt,
-            sortOrder: order.sortOrder,
             remark: order.remark,
             createdByUserId: operator?.id,
             updatedByUserId: operator?.id
@@ -246,7 +245,6 @@ export class IdBusinessV2OrderCompletionService {
       openedAt: activation.openedAt,
       dueAt: activation.dueAt,
       status: activation.status,
-      sortOrder: activation.sortOrder,
       createdAt: activation.createdAt
     };
   }

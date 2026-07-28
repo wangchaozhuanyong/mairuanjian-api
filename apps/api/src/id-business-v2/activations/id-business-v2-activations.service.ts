@@ -83,7 +83,6 @@ type ActivationRecord = Prisma.IdBusinessV2ActivationGetPayload<{
 }>;
 
 const SORT_FIELDS: Record<string, keyof Prisma.IdBusinessV2ActivationOrderByWithRelationInput> = {
-  sortOrder: 'sortOrder',
   openedAt: 'openedAt',
   dueAt: 'dueAt',
   status: 'status',
@@ -285,7 +284,6 @@ export class IdBusinessV2ActivationsService {
       dueAt: activation.dueAt,
       storedStatus: activation.status,
       status,
-      sortOrder: activation.sortOrder,
       remark: activation.remark,
       statusChangedAt: activation.statusChangedAt,
       createdAt: activation.createdAt,

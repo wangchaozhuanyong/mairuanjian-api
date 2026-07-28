@@ -1,5 +1,5 @@
 import type { ApiResponse } from '@apple-business/shared';
-import axios, { AxiosError, type GenericAbortSignal } from 'axios';
+import axios, { AxiosError, type GenericAbortSignal, type InternalAxiosRequestConfig } from 'axios';
 import {
   AuthSessionExpiredError,
   getAuthSessionAbortSignal,
@@ -8,8 +8,11 @@ import {
   notifyAuthSessionExpired,
   TOKEN_STORAGE_KEY
 } from '@/auth/session';
+import { getTransientReadRetryDelay } from './transientReadRetry';
 
 export { TOKEN_STORAGE_KEY };
+
+const supabaseFunctionRegion = String(import.meta.env.VITE_SUPABASE_FUNCTION_REGION ?? '').trim();
 
 export const http = axios.create({
   baseURL: import.meta.env.VITE_API_BASE_URL ?? '/api',
@@ -18,6 +21,10 @@ export const http = axios.create({
 
 export interface ApiRequestOptions {
   signal?: AbortSignal;
+}
+
+interface RetryableReadRequestConfig extends InternalAxiosRequestConfig {
+  __transientReadRetryCount?: number;
 }
 
 const serverMessageMap: Record<string, string> = {
@@ -105,7 +112,40 @@ http.interceptors.request.use((config) => {
     config.headers.Authorization = `Bearer ${token}`;
   }
 
+  if (supabaseFunctionRegion) {
+    config.headers['x-region'] = supabaseFunctionRegion;
+  }
+
   return config;
+});
+
+http.interceptors.response.use(undefined, async (error: unknown) => {
+  if (!axios.isAxiosError(error)) {
+    throw error;
+  }
+
+  const config = error.config as RetryableReadRequestConfig | undefined;
+  const retryCount = config?.__transientReadRetryCount ?? 0;
+  const delayMs = getTransientReadRetryDelay({
+    aborted: config?.signal?.aborted,
+    method: config?.method,
+    retryCount,
+    status: error.response?.status,
+    url: config?.url
+  });
+
+  if (!config || delayMs === null) {
+    throw error;
+  }
+
+  config.__transientReadRetryCount = retryCount + 1;
+  await new Promise((resolve) => setTimeout(resolve, delayMs));
+
+  if (config.signal?.aborted || isAuthSessionExpired()) {
+    throw error;
+  }
+
+  return http.request(config);
 });
 
 export function getApiErrorMessage(error: unknown) {
@@ -293,6 +333,7 @@ export function isRequestCanceled(error: unknown) {
 function isAuthGateBypassRequest(url: string) {
   return (
     url.includes('/auth/login') ||
+    url.includes('/health/ready') ||
     url.includes('/maintenance/mode/public') ||
     url.startsWith('data:') ||
     url.startsWith('blob:')

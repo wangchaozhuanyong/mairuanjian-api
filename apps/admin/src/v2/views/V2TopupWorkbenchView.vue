@@ -1,19 +1,5 @@
 <template>
   <section class="v2-records-page v2-topup-workbench">
-    <V2WorkbenchTabs />
-
-    <header class="v2-module-header">
-      <div>
-        <p>工作台 / 工作台-加卡</p>
-        <h1>加卡</h1>
-      </div>
-      <div class="v2-records-header-status">
-        <el-tag type="success" effect="plain">真实余额</el-tag>
-        <el-tag type="info" effect="plain">人工确认入账</el-tag>
-        <span>{{ total }} 个 ID</span>
-      </div>
-    </header>
-
     <section class="v2-topup-toolbar" aria-label="加卡工作台筛选">
       <label class="v2-topup-filter">
         <span>国家</span>
@@ -91,316 +77,288 @@
       </div>
     </section>
 
-    <el-alert
-      v-if="listError && items.length"
-      type="error"
-      :title="listError"
-      show-icon
-      :closable="false"
-    />
-
-    <V2PageState v-if="loading && !items.length" state="loading" title="正在加载加卡工作台" />
-    <V2PageState
-      v-else-if="listError && !items.length"
-      state="error"
-      title="加卡工作台加载失败"
-      :message="listError"
+    <V2AsyncRegion
+      :loading="loading || isInitialLoading"
+      :resolved="hasLoadedOnce"
+      :error="listError"
+      loading-title="正在加载加卡工作台"
+      refreshing-title="正在更新加卡工作台"
+      error-title="加卡工作台加载失败"
+      @retry="loadWorkbench"
     >
-      <AppButton variant="primary" @click="loadWorkbench">重新加载</AppButton>
-    </V2PageState>
-
-    <section v-else class="v2-records-list">
-      <el-table
-        v-loading="loading"
-        class="v2-records-table v2-topup-table"
-        :data="items"
-        row-key="id"
-        @sort-change="handleSortChange"
-      >
-        <template #empty>
-          <div class="v2-records-empty">
-            <strong>暂无 ID</strong>
-            <span>当前筛选条件下没有启用的 ID</span>
-            <AppButton variant="ghost" @click="resetFilters">重置筛选</AppButton>
-          </div>
-        </template>
-
-        <el-table-column prop="sortOrder" label="排序" width="76" fixed="left" sortable="custom" />
-        <el-table-column
-          prop="appleId"
-          label="ID 账号"
-          min-width="205"
-          fixed="left"
-          sortable="custom"
+      <section class="v2-records-list">
+        <el-table
+          :aria-busy="loading"
+          scrollbar-always-on
+          show-overflow-tooltip
+          class="v2-records-table v2-topup-table"
+          :data="items"
+          row-key="id"
+          @sort-change="handleSortChange"
         >
-          <template #default="{ row }">
-            <strong class="v2-topup-account">{{ row.appleIdMasked }}</strong>
-          </template>
-        </el-table-column>
-        <el-table-column label="ID 国家" min-width="100">
-          <template #default="{ row }">{{ row.country.name }}</template>
-        </el-table-column>
-        <el-table-column prop="currentBalance" label="ID 余额" min-width="115" sortable="custom">
-          <template #default="{ row }">
-            <strong>{{ formatDecimal(row.currentBalance) }}</strong>
-          </template>
-        </el-table-column>
-        <el-table-column
-          prop="balanceCostAmount"
-          label="人民币成本"
-          min-width="130"
-          sortable="custom"
-        >
-          <template #default="{ row }">¥{{ formatDecimal(row.balanceCostAmount) }}</template>
-        </el-table-column>
-        <el-table-column label="平均成本" min-width="120">
-          <template #default="{ row }">¥{{ formatDecimal(row.averageCost, 8) }}</template>
-        </el-table-column>
-        <el-table-column label="加卡记录" min-width="105">
-          <template #default="{ row }">
-            <div class="v2-topup-record-links">
-              <AppButton
-                size="small"
-                variant="ghost"
-                title="查看该 ID 的完整加卡记录"
-                @click="openAccountRecords(row, 'giftCards')"
-              >
-                <el-icon><Tickets /></el-icon>
-                {{ row.topupRecordCount }} 笔
-              </AppButton>
-              <AppButton
-                v-if="canAdjustBalance && row.topupRecordCount > 0"
-                icon-only
-                size="small"
-                variant="ghost"
-                title="处理可标记被赎回或撤回的礼品卡"
-                @click="openReversalDrawer(row)"
-              >
-                <el-icon><RefreshLeft /></el-icon>
-              </AppButton>
+          <template #empty>
+            <div class="v2-records-empty">
+              <strong>暂无 ID</strong>
+              <span>当前筛选条件下没有启用的 ID</span>
+              <AppButton variant="ghost" @click="resetFilters">重置筛选</AppButton>
             </div>
           </template>
-        </el-table-column>
-        <el-table-column label="余额变动" min-width="105">
-          <template #default="{ row }">
-            <AppButton
-              size="small"
-              variant="ghost"
-              title="查看该 ID 的完整余额变动"
-              @click="openAccountRecords(row, 'ledger')"
-            >
-              <el-icon><DataAnalysis /></el-icon>
-              {{ row.balanceChangeCount }} 笔
-            </AppButton>
-          </template>
-        </el-table-column>
-        <el-table-column label="最近加卡" min-width="125">
-          <template #default="{ row }">
-            <span :title="row.lastTopupAt ? formatDate(row.lastTopupAt) : undefined">
-              {{ formatElapsed(row.lastTopupAt) }}
-            </span>
-          </template>
-        </el-table-column>
-        <el-table-column prop="updatedAt" label="更新时间" min-width="165" sortable="custom">
-          <template #default="{ row }">{{ formatDate(row.updatedAt) }}</template>
-        </el-table-column>
-        <el-table-column label="历史开通业务" min-width="170">
-          <template #default="{ row }">
-            <div v-if="row.historicalServices.length" class="v2-topup-service-tags">
-              <el-tag
-                v-for="service in row.historicalServices"
-                :key="service.id"
-                type="info"
-                effect="plain"
-                :title="servicePath(service)"
-              >
-                {{ service.name }}
-              </el-tag>
-            </div>
-            <span v-else>-</span>
-          </template>
-        </el-table-column>
-        <el-table-column label="当前开通业务" min-width="170">
-          <template #default="{ row }">
-            <div v-if="row.currentServices.length" class="v2-topup-service-tags">
-              <el-tag
-                v-for="service in row.currentServices"
-                :key="service.id"
-                type="success"
-                effect="plain"
-                :title="servicePath(service)"
-              >
-                {{ service.name }}
-              </el-tag>
-            </div>
-            <span v-else>-</span>
-          </template>
-        </el-table-column>
-        <el-table-column label="ID 状态" min-width="105">
-          <template #default="{ row }">
-            <el-tag :type="row.status.code === 'normal' ? 'success' : 'warning'" effect="plain">
-              {{ row.status.name }}
-            </el-tag>
-          </template>
-        </el-table-column>
-        <el-table-column label="操作" width="98" fixed="right">
-          <template #default="{ row }">
-            <AppButton
-              v-if="canTopup"
-              size="small"
-              variant="primary"
-              title="礼品卡入账"
-              @click="openCreditDrawer(row)"
-            >
-              <el-icon><Plus /></el-icon>
-              加卡
-            </AppButton>
-            <span v-else>-</span>
-          </template>
-        </el-table-column>
-      </el-table>
 
-      <div class="v2-records-mobile-list">
-        <article v-for="item in items" :key="item.id" class="v2-records-mobile-item">
-          <header>
-            <div>
-              <strong>{{ item.appleIdMasked }}</strong>
-              <span>{{ item.country.name }} / 排序 {{ item.sortOrder }}</span>
-            </div>
-            <el-tag :type="item.status.code === 'normal' ? 'success' : 'warning'" effect="plain">
-              {{ item.status.name }}
-            </el-tag>
-          </header>
-          <dl>
-            <div>
-              <dt>ID 余额</dt>
-              <dd>{{ formatDecimal(item.currentBalance) }}</dd>
-            </div>
-            <div>
-              <dt>人民币成本</dt>
-              <dd>¥{{ formatDecimal(item.balanceCostAmount) }}</dd>
-            </div>
-            <div>
-              <dt>平均成本</dt>
-              <dd>¥{{ formatDecimal(item.averageCost, 8) }}</dd>
-            </div>
-            <div>
-              <dt>最近加卡</dt>
-              <dd>{{ formatElapsed(item.lastTopupAt) }}</dd>
-            </div>
-            <div>
-              <dt>加卡记录</dt>
-              <dd>
+          <el-table-column
+            prop="appleId"
+            label="ID 账号"
+            min-width="190"
+            fixed="left"
+            sortable="custom"
+          >
+            <template #default="{ row }">
+              <strong class="v2-topup-account v2-table-cell">{{ row.appleIdMasked }}</strong>
+            </template>
+          </el-table-column>
+          <el-table-column label="国家" min-width="105">
+            <template #default="{ row }">{{ row.country.name }}</template>
+          </el-table-column>
+          <el-table-column prop="currentBalance" label="余额" min-width="105" sortable="custom">
+            <template #default="{ row }">{{ formatDecimal(row.currentBalance) }}</template>
+          </el-table-column>
+          <el-table-column label="平均成本" min-width="130">
+            <template #default="{ row }">¥{{ formatDecimal(row.averageCost, 8) }}</template>
+          </el-table-column>
+          <el-table-column label="加卡记录" min-width="125">
+            <template #default="{ row }">
+              <div class="v2-topup-record-links">
                 <AppButton
                   size="small"
                   variant="ghost"
                   title="查看该 ID 的完整加卡记录"
-                  @click="openAccountRecords(item, 'giftCards')"
+                  @click="openAccountRecords(row, 'giftCards')"
                 >
                   <el-icon><Tickets /></el-icon>
-                  {{ item.topupRecordCount }} 笔
+                  加卡 {{ row.topupRecordCount }}
                 </AppButton>
-              </dd>
-            </div>
-            <div>
-              <dt>余额变动</dt>
-              <dd>
                 <AppButton
+                  v-if="canAdjustBalance && row.topupRecordCount > 0"
+                  icon-only
                   size="small"
                   variant="ghost"
-                  title="查看该 ID 的完整余额变动"
-                  @click="openAccountRecords(item, 'ledger')"
+                  title="处理可标记被赎回或撤回的礼品卡"
+                  @click="openReversalDrawer(row)"
                 >
-                  <el-icon><DataAnalysis /></el-icon>
-                  {{ item.balanceChangeCount }} 笔
+                  <el-icon><RefreshLeft /></el-icon>
                 </AppButton>
-              </dd>
-            </div>
-            <div class="v2-topup-mobile-service">
-              <dt>历史开通业务</dt>
-              <dd>
-                <div v-if="item.historicalServices.length" class="v2-topup-service-tags">
-                  <el-tag
-                    v-for="service in item.historicalServices"
-                    :key="service.id"
-                    type="info"
-                    effect="plain"
-                    :title="servicePath(service)"
-                  >
-                    {{ service.name }}
-                  </el-tag>
-                </div>
-                <span v-else>-</span>
-              </dd>
-            </div>
-            <div class="v2-topup-mobile-service">
-              <dt>当前开通业务</dt>
-              <dd>
-                <div v-if="item.currentServices.length" class="v2-topup-service-tags">
-                  <el-tag
-                    v-for="service in item.currentServices"
-                    :key="service.id"
-                    type="success"
-                    effect="plain"
-                    :title="servicePath(service)"
-                  >
-                    {{ service.name }}
-                  </el-tag>
-                </div>
-                <span v-else>-</span>
-              </dd>
-            </div>
-          </dl>
-          <footer>
-            <span class="v2-topup-updated">{{ formatDate(item.updatedAt) }}</span>
-            <div class="v2-topup-mobile-actions">
+              </div>
+            </template>
+          </el-table-column>
+          <el-table-column label="余额流水" min-width="125">
+            <template #default="{ row }">
               <AppButton
-                v-if="canAdjustBalance && item.topupRecordCount > 0"
-                icon-only
                 size="small"
                 variant="ghost"
-                title="处理可标记被赎回或撤回的礼品卡"
-                @click="openReversalDrawer(item)"
+                title="查看该 ID 的完整余额变动"
+                @click="openAccountRecords(row, 'ledger')"
               >
-                <el-icon><RefreshLeft /></el-icon>
+                <el-icon><DataAnalysis /></el-icon>
+                流水 {{ row.balanceChangeCount }}
               </AppButton>
+            </template>
+          </el-table-column>
+          <el-table-column label="最近加卡" min-width="130">
+            <template #default="{ row }">
+              <span :title="row.lastTopupAt ? formatDate(row.lastTopupAt) : undefined">
+                {{ formatElapsed(row.lastTopupAt) }}
+              </span>
+            </template>
+          </el-table-column>
+          <el-table-column prop="updatedAt" label="更新时间" min-width="130" sortable="custom">
+            <template #default="{ row }">{{ formatElapsed(row.updatedAt) }}</template>
+          </el-table-column>
+          <el-table-column label="当前业务" min-width="185">
+            <template #default="{ row }">
+              <div
+                v-if="row.currentServices.length"
+                class="v2-topup-service-tags"
+                :title="row.currentServices.map(servicePath).join('、')"
+              >
+                <el-tag
+                  v-for="service in row.currentServices"
+                  :key="service.id"
+                  type="success"
+                  effect="plain"
+                  :title="servicePath(service)"
+                >
+                  {{ service.name }}
+                </el-tag>
+              </div>
+              <span v-else>-</span>
+            </template>
+          </el-table-column>
+          <el-table-column label="ID 状态" min-width="105">
+            <template #default="{ row }">
+              <el-tag :type="row.status.code === 'normal' ? 'success' : 'warning'" effect="plain">
+                {{ row.status.name }}
+              </el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column label="操作" width="98" fixed="right">
+            <template #default="{ row }">
               <AppButton
                 v-if="canTopup"
                 size="small"
                 variant="primary"
                 title="礼品卡入账"
-                @click="openCreditDrawer(item)"
+                @click="openCreditDrawer(row)"
               >
                 <el-icon><Plus /></el-icon>
                 加卡
               </AppButton>
-            </div>
-          </footer>
-        </article>
-        <div v-if="!items.length" class="v2-records-empty">
-          <strong>暂无 ID</strong>
-          <span>当前筛选条件下没有启用的 ID</span>
-          <AppButton variant="ghost" @click="resetFilters">重置筛选</AppButton>
-        </div>
-      </div>
+              <span v-else>-</span>
+            </template>
+          </el-table-column>
+        </el-table>
 
-      <footer class="v2-records-pagination">
-        <span>
-          共 {{ total }} 条
-          <template v-if="evaluatedAt"> · 当前业务计算于 {{ formatTime(evaluatedAt) }}</template>
-        </span>
-        <el-pagination
-          v-model:current-page="query.page"
-          v-model:page-size="query.pageSize"
-          background
-          :page-sizes="[10, 20, 50, 100]"
-          layout="sizes, prev, pager, next"
-          :total="total"
-          @current-change="loadWorkbench"
-          @size-change="handlePageSizeChange"
-        />
-      </footer>
-    </section>
+        <div class="v2-records-mobile-list">
+          <article v-for="item in items" :key="item.id" class="v2-records-mobile-item">
+            <header>
+              <div>
+                <strong>{{ item.appleIdMasked }}</strong>
+                <span>{{ item.country.name }}</span>
+              </div>
+              <el-tag :type="item.status.code === 'normal' ? 'success' : 'warning'" effect="plain">
+                {{ item.status.name }}
+              </el-tag>
+            </header>
+            <dl>
+              <div>
+                <dt>ID 余额</dt>
+                <dd>{{ formatDecimal(item.currentBalance) }}</dd>
+              </div>
+              <div>
+                <dt>人民币成本</dt>
+                <dd>¥{{ formatDecimal(item.balanceCostAmount) }}</dd>
+              </div>
+              <div>
+                <dt>平均成本</dt>
+                <dd>¥{{ formatDecimal(item.averageCost, 8) }}</dd>
+              </div>
+              <div>
+                <dt>最近加卡</dt>
+                <dd>{{ formatElapsed(item.lastTopupAt) }}</dd>
+              </div>
+              <div>
+                <dt>加卡记录</dt>
+                <dd>
+                  <AppButton
+                    size="small"
+                    variant="ghost"
+                    title="查看该 ID 的完整加卡记录"
+                    @click="openAccountRecords(item, 'giftCards')"
+                  >
+                    <el-icon><Tickets /></el-icon>
+                    {{ item.topupRecordCount }} 笔
+                  </AppButton>
+                </dd>
+              </div>
+              <div>
+                <dt>余额变动</dt>
+                <dd>
+                  <AppButton
+                    size="small"
+                    variant="ghost"
+                    title="查看该 ID 的完整余额变动"
+                    @click="openAccountRecords(item, 'ledger')"
+                  >
+                    <el-icon><DataAnalysis /></el-icon>
+                    {{ item.balanceChangeCount }} 笔
+                  </AppButton>
+                </dd>
+              </div>
+              <div class="v2-topup-mobile-service">
+                <dt>历史开通业务</dt>
+                <dd>
+                  <div v-if="item.historicalServices.length" class="v2-topup-service-tags">
+                    <el-tag
+                      v-for="service in item.historicalServices"
+                      :key="service.id"
+                      type="info"
+                      effect="plain"
+                      :title="servicePath(service)"
+                    >
+                      {{ service.name }}
+                    </el-tag>
+                  </div>
+                  <span v-else>-</span>
+                </dd>
+              </div>
+              <div class="v2-topup-mobile-service">
+                <dt>当前开通业务</dt>
+                <dd>
+                  <div v-if="item.currentServices.length" class="v2-topup-service-tags">
+                    <el-tag
+                      v-for="service in item.currentServices"
+                      :key="service.id"
+                      type="success"
+                      effect="plain"
+                      :title="servicePath(service)"
+                    >
+                      {{ service.name }}
+                    </el-tag>
+                  </div>
+                  <span v-else>-</span>
+                </dd>
+              </div>
+            </dl>
+            <footer>
+              <span class="v2-topup-updated">{{ formatDate(item.updatedAt) }}</span>
+              <div class="v2-topup-mobile-actions">
+                <AppButton
+                  v-if="canAdjustBalance && item.topupRecordCount > 0"
+                  icon-only
+                  size="small"
+                  variant="ghost"
+                  title="处理可标记被赎回或撤回的礼品卡"
+                  @click="openReversalDrawer(item)"
+                >
+                  <el-icon><RefreshLeft /></el-icon>
+                </AppButton>
+                <AppButton
+                  v-if="canTopup"
+                  size="small"
+                  variant="primary"
+                  title="礼品卡入账"
+                  @click="openCreditDrawer(item)"
+                >
+                  <el-icon><Plus /></el-icon>
+                  加卡
+                </AppButton>
+              </div>
+            </footer>
+          </article>
+          <div v-if="!items.length" class="v2-records-empty">
+            <strong>暂无 ID</strong>
+            <span>当前筛选条件下没有启用的 ID</span>
+            <AppButton variant="ghost" @click="resetFilters">重置筛选</AppButton>
+          </div>
+        </div>
+
+        <footer class="v2-records-pagination">
+          <span>
+            共 {{ total }} 条
+            <template v-if="evaluatedAt"> · 当前业务计算于 {{ formatTime(evaluatedAt) }}</template>
+          </span>
+          <el-pagination
+            v-model:current-page="query.page"
+            v-model:page-size="query.pageSize"
+            v-pagination-label
+            background
+            :page-sizes="[10, 20, 50, 100]"
+            layout="sizes, prev, pager, next"
+            :total="total"
+            @current-change="loadWorkbench"
+            @size-change="handlePageSizeChange"
+          />
+        </footer>
+      </section>
+    </V2AsyncRegion>
 
     <V2FormDrawer
       v-model="creditDrawerVisible"
@@ -463,10 +421,16 @@
               />
             </label>
           </div>
-          <div class="v2-topup-exchange-source">
-            <el-skeleton v-if="exchangeRateLoading" :rows="1" animated />
+          <V2AsyncRegion
+            class="v2-topup-exchange-source"
+            variant="section"
+            :loading="exchangeRateLoading"
+            :resolved="exchangeRateResolved"
+            loading-title="正在读取有效汇率"
+            refreshing-title="正在更新有效汇率"
+          >
             <el-alert
-              v-else-if="exchangeRateMessage"
+              v-if="exchangeRateMessage"
               :type="exchangeRateSnapshotId ? 'success' : 'warning'"
               :title="exchangeRateMessage"
               show-icon
@@ -480,7 +444,7 @@
             >
               已人工修改预填汇率
             </el-tag>
-          </div>
+          </V2AsyncRegion>
 
           <label>
             <span>加卡供应商</span>
@@ -552,74 +516,78 @@
           :closable="false"
         />
 
-        <el-skeleton v-if="reversalLoading" :rows="6" animated />
+        <V2AsyncRegion
+          variant="section"
+          :loading="reversalLoading"
+          :resolved="reversalResolved"
+          :empty="reversalResolved && !reversibleGiftCards.length"
+          :error="reversalError"
+          loading-title="正在加载可处理礼品卡"
+          refreshing-title="正在更新可处理礼品卡"
+          empty-title="暂无可处理礼品卡"
+          empty-message="当前没有可执行被赎回或撤回的礼品卡。"
+          error-title="可处理礼品卡加载失败"
+          @retry="loadReversibleGiftCards"
+        >
+          <div class="v2-topup-reversal-list">
+            <article
+              v-for="giftCard in reversibleGiftCards"
+              :key="giftCard.id"
+              class="v2-topup-reversal-item"
+            >
+              <header>
+                <div>
+                  <strong>{{ giftCard.codeMasked }}</strong>
+                  <span>{{ giftCard.supplier?.name ?? '未记录供应商' }}</span>
+                </div>
+                <el-tag type="success" effect="plain">已入账</el-tag>
+              </header>
 
-        <div v-else-if="reversalError" class="v2-topup-reversal-state">
-          <el-alert :title="reversalError" type="error" show-icon :closable="false" />
-          <AppButton variant="ghost" @click="loadReversibleGiftCards">重新加载</AppButton>
-        </div>
+              <dl>
+                <div>
+                  <dt>礼品卡面值</dt>
+                  <dd>{{ formatDecimal(giftCard.faceValue) }}</dd>
+                </div>
+                <div>
+                  <dt>原入账成本</dt>
+                  <dd>¥{{ formatDecimal(giftCard.costAmount) }}</dd>
+                </div>
+                <div>
+                  <dt>卡片汇率</dt>
+                  <dd>{{ formatDecimal(giftCard.exchangeRate, 8) }}</dd>
+                </div>
+                <div>
+                  <dt>入账时间</dt>
+                  <dd>
+                    {{ formatDate(giftCard.creditedLedger?.createdAt ?? giftCard.createdAt) }}
+                  </dd>
+                </div>
+              </dl>
 
-        <el-empty
-          v-else-if="!reversibleGiftCards.length"
-          description="暂无可执行被赎回或撤回的礼品卡"
-        />
-
-        <div v-else class="v2-topup-reversal-list">
-          <article
-            v-for="giftCard in reversibleGiftCards"
-            :key="giftCard.id"
-            class="v2-topup-reversal-item"
-          >
-            <header>
-              <div>
-                <strong>{{ giftCard.codeMasked }}</strong>
-                <span>{{ giftCard.supplier?.name ?? '未记录供应商' }}</span>
+              <div v-if="canAdjustBalance" class="v2-topup-reversal-actions">
+                <AppButton
+                  size="small"
+                  variant="danger"
+                  :disabled="reversalSubmitting"
+                  @click="openReversalConfirmation(giftCard, 'redeemed')"
+                >
+                  <el-icon><WarningFilled /></el-icon>
+                  标记被赎回
+                </AppButton>
+                <AppButton
+                  size="small"
+                  variant="ghost"
+                  :disabled="reversalSubmitting"
+                  @click="openReversalConfirmation(giftCard, 'withdrawn')"
+                >
+                  <el-icon><RefreshLeft /></el-icon>
+                  撤回
+                </AppButton>
               </div>
-              <el-tag type="success" effect="plain">已入账</el-tag>
-            </header>
-
-            <dl>
-              <div>
-                <dt>礼品卡面值</dt>
-                <dd>{{ formatDecimal(giftCard.faceValue) }}</dd>
-              </div>
-              <div>
-                <dt>原入账成本</dt>
-                <dd>¥{{ formatDecimal(giftCard.costAmount) }}</dd>
-              </div>
-              <div>
-                <dt>卡片汇率</dt>
-                <dd>{{ formatDecimal(giftCard.exchangeRate, 8) }}</dd>
-              </div>
-              <div>
-                <dt>入账时间</dt>
-                <dd>{{ formatDate(giftCard.creditedLedger?.createdAt ?? giftCard.createdAt) }}</dd>
-              </div>
-            </dl>
-
-            <div v-if="canAdjustBalance" class="v2-topup-reversal-actions">
-              <AppButton
-                size="small"
-                variant="danger"
-                :disabled="reversalSubmitting"
-                @click="openReversalConfirmation(giftCard, 'redeemed')"
-              >
-                <el-icon><WarningFilled /></el-icon>
-                标记被赎回
-              </AppButton>
-              <AppButton
-                size="small"
-                variant="ghost"
-                :disabled="reversalSubmitting"
-                @click="openReversalConfirmation(giftCard, 'withdrawn')"
-              >
-                <el-icon><RefreshLeft /></el-icon>
-                撤回
-              </AppButton>
-            </div>
-            <el-tag v-else type="info" effect="plain">仅查看，无余额修正权限</el-tag>
-          </article>
-        </div>
+              <el-tag v-else type="info" effect="plain">仅查看，无余额修正权限</el-tag>
+            </article>
+          </div>
+        </V2AsyncRegion>
       </div>
     </el-drawer>
 
@@ -662,7 +630,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onActivated, reactive, ref } from 'vue';
+import { computed, reactive, ref } from 'vue';
 import {
   DataAnalysis,
   Plus,
@@ -672,7 +640,7 @@ import {
   Tickets,
   WarningFilled
 } from '@element-plus/icons-vue';
-import { ElMessage } from 'element-plus';
+import { ElMessage } from 'element-plus/es/components/message/index.mjs';
 import { useRouter } from 'vue-router';
 import { getApiErrorMessage } from '@/api/client';
 import AppButton from '@/components/ui/AppButton.vue';
@@ -680,11 +648,10 @@ import { useAuthStore } from '@/stores/auth';
 import { hasUserPermission } from '@/utils/permissions';
 import { idBusinessV2BalancesApi } from '@/v2/api/balances';
 import { idBusinessV2ExchangeRatesApi } from '@/v2/api/exchangeRates';
-import { idBusinessV2OptionsApi } from '@/v2/api/options';
+import { useV2ModuleRefresh } from '@/v2/composables/useV2Query';
 import V2ConfirmDialog from '@/v2/components/V2ConfirmDialog.vue';
 import V2FormDrawer from '@/v2/components/V2FormDrawer.vue';
-import V2PageState from '@/v2/components/V2PageState.vue';
-import V2WorkbenchTabs from '@/v2/components/V2WorkbenchTabs.vue';
+import V2AsyncRegion from '@/v2/components/V2AsyncRegion.vue';
 import type { V2OptionSelector } from '@/v2/types/options';
 import type {
   V2GiftCardReversalAction,
@@ -715,6 +682,7 @@ const creditSubmitting = ref(false);
 const creditConfirmationVisible = ref(false);
 const creditIdempotencyKey = ref('');
 const exchangeRateLoading = ref(false);
+const exchangeRateResolved = ref(false);
 const exchangeRateMessage = ref('');
 const exchangeRateSnapshotId = ref('');
 const exchangeRatePrefilledValue = ref('');
@@ -722,6 +690,7 @@ const reversalDrawerVisible = ref(false);
 const reversalAccount = ref<V2TopupWorkbenchItem | null>(null);
 const reversibleGiftCards = ref<V2ReversibleGiftCard[]>([]);
 const reversalLoading = ref(false);
+const reversalResolved = ref(false);
 const reversalError = ref('');
 const reversalLimited = ref(false);
 const reversalConfirmationVisible = ref(false);
@@ -798,22 +767,34 @@ const query = reactive({
   balanceMin: '',
   balanceMax: '',
   onlyNormal: true,
-  sortBy: 'sortOrder' as V2TopupWorkbenchSortBy,
-  sortOrder: 'asc' as 'asc' | 'desc'
+  sortBy: 'updatedAt' as V2TopupWorkbenchSortBy,
+  sortOrder: 'desc' as 'asc' | 'desc'
 });
 
 async function loadInitialData() {
+  const requestSequence = ++loadSequence;
+  loading.value = true;
+  listError.value = '';
   try {
-    const [countries, suppliers] = await Promise.all([
-      idBusinessV2OptionsApi.listSelectors('country'),
-      idBusinessV2OptionsApi.listSelectors('topup_supplier')
-    ]);
-    countryOptions.value = countries.items;
-    topupSupplierOptions.value = suppliers.items;
+    const result = await idBusinessV2BalancesApi.bootstrapTopupWorkbench({
+      ...query,
+      countryOptionId: query.countryOptionId || undefined,
+      balancePreset: query.balancePreset || undefined,
+      balanceMin: query.balanceMin.trim() || undefined,
+      balanceMax: query.balanceMax.trim() || undefined
+    });
+    if (requestSequence !== loadSequence) return;
+    items.value = result.list.items;
+    total.value = result.list.total;
+    countryOptions.value = result.options.countries;
+    topupSupplierOptions.value = result.options.suppliers;
   } catch (error) {
-    ElMessage.error(getApiErrorMessage(error));
+    if (requestSequence !== loadSequence) return;
+    listError.value = getApiErrorMessage(error);
+  } finally {
+    if (requestSequence === loadSequence) loading.value = false;
   }
-  await loadWorkbench();
+  if (listError.value) throw new Error(listError.value);
 }
 
 async function loadWorkbench() {
@@ -889,8 +870,8 @@ function resetFilters() {
     balanceMin: '',
     balanceMax: '',
     onlyNormal: true,
-    sortBy: 'sortOrder',
-    sortOrder: 'asc'
+    sortBy: 'updatedAt',
+    sortOrder: 'desc'
   });
   void loadWorkbench();
 }
@@ -901,17 +882,11 @@ function handlePageSizeChange() {
 }
 
 function handleSortChange(sort: { prop?: string; order?: 'ascending' | 'descending' | null }) {
-  const supported = [
-    'sortOrder',
-    'appleId',
-    'currentBalance',
-    'balanceCostAmount',
-    'updatedAt'
-  ] as const;
+  const supported = ['appleId', 'currentBalance', 'balanceCostAmount', 'updatedAt'] as const;
   query.sortBy =
     sort.prop && supported.includes(sort.prop as (typeof supported)[number])
       ? (sort.prop as V2TopupWorkbenchSortBy)
-      : 'sortOrder';
+      : 'updatedAt';
   query.sortOrder = sort.order === 'descending' ? 'desc' : 'asc';
   query.page = 1;
   void loadWorkbench();
@@ -932,6 +907,7 @@ function openCreditDrawer(account: V2TopupWorkbenchItem) {
   exchangeRateSnapshotId.value = '';
   exchangeRatePrefilledValue.value = '';
   exchangeRateMessage.value = '';
+  exchangeRateResolved.value = false;
   void loadEffectiveExchangeRate();
 }
 
@@ -957,6 +933,7 @@ async function loadEffectiveExchangeRate() {
   } catch (error) {
     exchangeRateMessage.value = `自动汇率读取失败：${getApiErrorMessage(error)}。请手工填写并核对。`;
   } finally {
+    exchangeRateResolved.value = true;
     exchangeRateLoading.value = false;
   }
 }
@@ -1020,6 +997,7 @@ function openReversalDrawer(account: V2TopupWorkbenchItem) {
   reversalAccount.value = account;
   reversibleGiftCards.value = [];
   reversalError.value = '';
+  reversalResolved.value = false;
   reversalLimited.value = false;
   pendingReversal.value = null;
   reversalReason.value = '';
@@ -1041,6 +1019,7 @@ async function loadReversibleGiftCards() {
       return;
     reversibleGiftCards.value = result.items;
     reversalLimited.value = result.limited;
+    reversalResolved.value = true;
   } catch (error) {
     if (requestSequence !== reversalLoadSequence || reversalAccount.value?.id !== account.id)
       return;
@@ -1191,5 +1170,9 @@ function formatElapsed(value: string | null) {
   return `${Math.max(2, Math.floor(hours / 24))} 天前`;
 }
 
-onActivated(loadInitialData);
+const { hasLoadedOnce, isInitialLoading } = useV2ModuleRefresh({
+  moduleKey: 'topup-workbench',
+  scope: 'balances',
+  load: loadInitialData
+});
 </script>

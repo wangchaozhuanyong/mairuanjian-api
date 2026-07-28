@@ -42,7 +42,10 @@ export class HttpExceptionFilter implements ExceptionFilter {
 
     const body: ErrorResponseBody = {
       success: false,
-      errorCode: exception instanceof HttpException ? exception.name : 'INTERNAL_SERVER_ERROR',
+      errorCode:
+        exception instanceof HttpException
+          ? (HttpStatus[status] ?? 'HTTP_ERROR')
+          : 'INTERNAL_SERVER_ERROR',
       message: getErrorMessage(exceptionResponse),
       timestamp: new Date().toISOString()
     };
@@ -55,7 +58,9 @@ export class HttpExceptionFilter implements ExceptionFilter {
   }
 
   private logCloudflareError(exception: unknown) {
-    if (process.env.CLOUDFLARE_WORKER !== 'true' || !(exception instanceof Error)) return;
+    const isEdgeRuntime =
+      process.env.CLOUDFLARE_WORKER === 'true' || process.env.SUPABASE_EDGE_FUNCTION === 'true';
+    if (!isEdgeRuntime || !(exception instanceof Error)) return;
 
     const errorCode =
       'code' in exception && typeof exception.code === 'string' ? ` code=${exception.code}` : '';

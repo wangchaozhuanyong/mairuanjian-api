@@ -16,6 +16,7 @@ import type { CreateIdBusinessV2AccountDto } from './dto/create-id-business-v2-a
 import type { ImportIdBusinessV2AccountsDto } from './dto/import-id-business-v2-accounts.dto';
 import type { RevealIdBusinessV2AccountSecretDto } from './dto/reveal-id-business-v2-account-secret.dto';
 import type { UpdateIdBusinessV2AccountDto } from './dto/update-id-business-v2-account.dto';
+import { IdBusinessV2OptionsService } from '../options/id-business-v2-options.service';
 import { IdBusinessV2AccountsService } from './id-business-v2-accounts.service';
 
 interface RequestWithAuditMeta {
@@ -25,7 +26,10 @@ interface RequestWithAuditMeta {
 
 @Controller('id-business-v2/accounts')
 export class IdBusinessV2AccountsController {
-  constructor(private readonly accountsService: IdBusinessV2AccountsService) {}
+  constructor(
+    private readonly accountsService: IdBusinessV2AccountsService,
+    private readonly optionsService: IdBusinessV2OptionsService
+  ) {}
 
   @Get()
   @RequirePermissions('apple.account.view')
@@ -51,6 +55,46 @@ export class IdBusinessV2AccountsController {
       sortBy,
       sortOrder
     });
+  }
+
+  @Get('bootstrap')
+  @RequirePermissions('apple.account.view')
+  async bootstrap(
+    @Query('page') page?: string,
+    @Query('pageSize') pageSize?: string,
+    @Query('keyword') keyword?: string,
+    @Query('countryOptionId') countryOptionId?: string,
+    @Query('statusOptionId') statusOptionId?: string,
+    @Query('supplierOptionId') supplierOptionId?: string,
+    @Query('recordStatus') recordStatus?: string,
+    @Query('sortBy') sortBy?: string,
+    @Query('sortOrder') sortOrder?: string
+  ) {
+    const [list, countries, statuses, suppliers] = await Promise.all([
+      this.accountsService.list({
+        page,
+        pageSize,
+        keyword,
+        countryOptionId,
+        statusOptionId,
+        supplierOptionId,
+        recordStatus,
+        sortBy,
+        sortOrder
+      }),
+      this.optionsService.listSelectors('country'),
+      this.optionsService.listSelectors('id_status'),
+      this.optionsService.listSelectors('id_supplier')
+    ]);
+    return {
+      list,
+      options: {
+        countries: countries.items,
+        statuses: statuses.items,
+        suppliers: suppliers.items
+      },
+      generatedAt: new Date().toISOString()
+    };
   }
 
   @Get('export')

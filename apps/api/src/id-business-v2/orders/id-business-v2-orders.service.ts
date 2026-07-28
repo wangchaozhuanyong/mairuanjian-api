@@ -117,7 +117,6 @@ type OrderRecord = Prisma.IdBusinessV2OrderGetPayload<{
 }>;
 
 const ORDER_SORT_FIELDS: Record<string, keyof Prisma.IdBusinessV2OrderOrderByWithRelationInput> = {
-  sortOrder: 'sortOrder',
   orderNo: 'orderNo',
   receivedAmount: 'receivedAmount',
   platformFeeAmount: 'platformFeeAmount',
@@ -321,7 +320,6 @@ export class IdBusinessV2OrdersService {
       statusChangedAt: order.statusChangedAt,
       openedAt: order.openedAt,
       dueAt: order.dueAt,
-      sortOrder: order.sortOrder,
       remark: order.remark,
       createdAt: order.createdAt,
       updatedAt: order.updatedAt,

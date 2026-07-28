@@ -1,16 +1,5 @@
 <template>
   <section class="v2-records-page">
-    <header class="v2-module-header">
-      <div>
-        <p>业务数据 / 订单管理</p>
-        <h1>订单管理</h1>
-      </div>
-      <div class="v2-records-header-status">
-        <el-tag type="success" effect="plain">真实数据</el-tag>
-        <span>{{ total }} 条</span>
-      </div>
-    </header>
-
     <section class="v2-records-toolbar v2-orders-toolbar" aria-label="订单筛选">
       <el-input
         v-model="query.keyword"
@@ -34,46 +23,48 @@
           :value="option.value"
         />
       </el-select>
-      <el-select
-        v-model="query.serviceOptionId"
-        clearable
-        filterable
-        placeholder="全部业务"
-        aria-label="筛选业务"
-        @change="handleFilterChange"
-      >
-        <el-option
-          v-for="option in serviceOptions"
-          :key="option.id"
-          :label="selectorLabel(option)"
-          :value="option.id"
+      <V2FilterDisclosure>
+        <el-select
+          v-model="query.serviceOptionId"
+          clearable
+          filterable
+          placeholder="全部业务"
+          aria-label="筛选业务"
+          @change="handleFilterChange"
+        >
+          <el-option
+            v-for="option in serviceOptions"
+            :key="option.id"
+            :label="selectorLabel(option)"
+            :value="option.id"
+          />
+        </el-select>
+        <el-select
+          v-model="query.settlementPlatformOptionId"
+          clearable
+          filterable
+          placeholder="全部结算平台"
+          aria-label="筛选结算平台"
+          @change="handleFilterChange"
+        >
+          <el-option
+            v-for="option in settlementOptions"
+            :key="option.id"
+            :label="option.name"
+            :value="option.id"
+          />
+        </el-select>
+        <el-date-picker
+          v-model="openedRange"
+          type="daterange"
+          value-format="YYYY-MM-DD"
+          range-separator="至"
+          start-placeholder="开通开始"
+          end-placeholder="开通结束"
+          aria-label="筛选开通日期"
+          @change="handleFilterChange"
         />
-      </el-select>
-      <el-select
-        v-model="query.settlementPlatformOptionId"
-        clearable
-        filterable
-        placeholder="全部结算平台"
-        aria-label="筛选结算平台"
-        @change="handleFilterChange"
-      >
-        <el-option
-          v-for="option in settlementOptions"
-          :key="option.id"
-          :label="option.name"
-          :value="option.id"
-        />
-      </el-select>
-      <el-date-picker
-        v-model="openedRange"
-        type="daterange"
-        value-format="YYYY-MM-DD"
-        range-separator="至"
-        start-placeholder="开通开始"
-        end-placeholder="开通结束"
-        aria-label="筛选开通日期"
-        @change="handleFilterChange"
-      />
+      </V2FilterDisclosure>
       <div class="v2-records-toolbar__actions">
         <AppButton icon-only title="搜索" @click="handleSearch">
           <el-icon><Search /></el-icon>
@@ -84,535 +75,498 @@
       </div>
     </section>
 
-    <el-alert
-      v-if="listError && items.length"
-      type="error"
-      :title="listError"
-      show-icon
-      :closable="false"
-    />
-
-    <V2PageState v-if="loading && !items.length" state="loading" title="正在加载订单" />
-    <V2PageState
-      v-else-if="listError && !items.length"
-      state="error"
-      title="订单加载失败"
-      :message="listError"
+    <V2AsyncRegion
+      :loading="loading || isInitialLoading"
+      :resolved="hasLoadedOnce"
+      :error="listError"
+      loading-title="正在加载订单"
+      refreshing-title="正在更新订单"
+      error-title="订单加载失败"
+      @retry="loadOrders"
     >
-      <AppButton variant="primary" @click="loadOrders">重新加载</AppButton>
-    </V2PageState>
-
-    <section v-else class="v2-records-list">
-      <el-table
-        v-loading="loading"
-        class="v2-records-table"
-        :data="items"
-        row-key="id"
-        :default-sort="{ prop: 'openedAt', order: 'descending' }"
-        @sort-change="handleSortChange"
-      >
-        <template #empty>
-          <div class="v2-records-empty">
-            <strong>暂无订单</strong>
-            <span>当前筛选条件下没有数据</span>
-          </div>
-        </template>
-
-        <el-table-column prop="orderNo" label="订单号" width="176" fixed="left" sortable="custom">
-          <template #default="{ row }">
-            <strong class="v2-order-number">{{ row.orderNo }}</strong>
-          </template>
-        </el-table-column>
-        <el-table-column prop="createdAt" label="订单时间" min-width="165" sortable="custom">
-          <template #default="{ row }">
-            <span class="v2-order-date">{{ formatDate(row.createdAt) }}</span>
-          </template>
-        </el-table-column>
-        <el-table-column label="客户名称" min-width="140">
-          <template #default="{ row }">{{ row.customer.name }}</template>
-        </el-table-column>
-        <el-table-column label="业务名称" min-width="150">
-          <template #default="{ row }">{{ row.service.name }}</template>
-        </el-table-column>
-        <el-table-column label="使用 ID" min-width="190">
-          <template #default="{ row }">{{ row.account?.appleIdMasked || '-' }}</template>
-        </el-table-column>
-        <el-table-column label="客户网站账号" min-width="175">
-          <template #default="{ row }">{{ row.maskedWebsiteAccount || '-' }}</template>
-        </el-table-column>
-        <el-table-column label="结算平台" min-width="120">
-          <template #default="{ row }">{{ row.settlementPlatform?.name || '-' }}</template>
-        </el-table-column>
-        <el-table-column prop="platformOrderNo" label="平台订单号" min-width="165">
-          <template #default="{ row }">{{ row.platformOrderNo || '-' }}</template>
-        </el-table-column>
-        <el-table-column prop="receivedAmount" label="实收金额" min-width="118" sortable="custom">
-          <template #default="{ row }">
-            <span class="v2-order-money">{{ formatDecimal(row.receivedAmount) }}</span>
-          </template>
-        </el-table-column>
-        <el-table-column
-          prop="platformFeeAmount"
-          label="平台手续费"
-          min-width="128"
-          sortable="custom"
+      <section class="v2-records-list">
+        <el-table
+          :aria-busy="loading"
+          scrollbar-always-on
+          show-overflow-tooltip
+          class="v2-records-table"
+          :data="items"
+          row-key="id"
+          :default-sort="{ prop: 'openedAt', order: 'descending' }"
+          @sort-change="handleSortChange"
         >
-          <template #default="{ row }">
-            <span class="v2-order-money">{{ formatDecimal(row.platformFeeAmount) }}</span>
+          <template #empty>
+            <div class="v2-records-empty">
+              <strong>暂无订单</strong>
+              <span>当前筛选条件下没有数据</span>
+            </div>
           </template>
-        </el-table-column>
-        <el-table-column prop="accountCostAmount" label="ID 成本" min-width="110" sortable="custom">
-          <template #default="{ row }">
-            <span class="v2-order-money">{{ formatDecimal(row.accountCostAmount) }}</span>
-          </template>
-        </el-table-column>
-        <el-table-column
-          prop="balanceCostAmount"
-          label="余额成本"
-          min-width="118"
-          sortable="custom"
-        >
-          <template #default="{ row }">
-            <span class="v2-order-money">{{ formatDecimal(row.balanceCostAmount) }}</span>
-          </template>
-        </el-table-column>
-        <el-table-column prop="refundCostAmount" label="退款成本" min-width="118" sortable="custom">
-          <template #default="{ row }">
-            <span class="v2-order-money">{{ formatNullableDecimal(row.refundCostAmount) }}</span>
-          </template>
-        </el-table-column>
-        <el-table-column prop="profitAmount" label="利润" min-width="110" sortable="custom">
-          <template #default="{ row }">
-            <span :class="profitClass(row.profitAmount)">
-              {{ formatNullableDecimal(row.profitAmount) }}
-            </span>
-          </template>
-        </el-table-column>
-        <el-table-column prop="balanceAmount" label="消耗余额" min-width="118" sortable="custom">
-          <template #default="{ row }">
-            <span class="v2-order-money">{{ formatDecimal(row.balanceAmount) }}</span>
-          </template>
-        </el-table-column>
-        <el-table-column prop="openedAt" label="开通时间" min-width="165" sortable="custom">
-          <template #default="{ row }">
-            <span class="v2-order-date">{{ formatDate(row.openedAt) }}</span>
-          </template>
-        </el-table-column>
-        <el-table-column prop="dueAt" label="到期时间" min-width="165" sortable="custom">
-          <template #default="{ row }">
-            <span class="v2-order-date">{{ formatDate(row.dueAt) }}</span>
-          </template>
-        </el-table-column>
-        <el-table-column prop="remark" label="备注" min-width="170" show-overflow-tooltip>
-          <template #default="{ row }">{{ row.remark || '-' }}</template>
-        </el-table-column>
-        <el-table-column prop="status" label="状态" width="108" sortable="custom">
-          <template #default="{ row }">
-            <el-tag :type="statusMeta(row.status).type" effect="plain">
-              {{ statusMeta(row.status).label }}
-            </el-tag>
-          </template>
-        </el-table-column>
-        <el-table-column label="操作" width="212" fixed="right">
-          <template #default="{ row }">
-            <div class="v2-order-row-actions">
-              <AppButton
-                v-if="canConsumeOrders && row.operations.canConsume"
-                size="small"
-                variant="primary"
-                :loading="consumingOrderId === row.id"
-                @click="consumeOrderBalance(row)"
-              >
-                <el-icon><Coin /></el-icon>
-                扣减
-              </AppButton>
-              <AppButton
-                v-if="canUpdateOrders && row.operations.canComplete"
-                size="small"
-                variant="primary"
-                :loading="completingOrderId === row.id"
-                @click="completeOrder(row)"
-              >
-                <el-icon><CircleCheck /></el-icon>
-                确认开通
-              </AppButton>
-              <AppButton size="small" variant="ghost" @click="openDetail(row)">
-                <el-icon><View /></el-icon>
-                详情
-              </AppButton>
-              <AppButton
-                v-if="canUpdateOrders && row.operations.canEdit"
-                size="small"
-                variant="ghost"
-                icon-only
-                title="修改订单"
-                @click="openEdit(row)"
-              >
-                <el-icon><Edit /></el-icon>
-              </AppButton>
-              <el-dropdown
-                v-if="hasLifecycleActions(row)"
-                trigger="click"
-                @command="handleLifecycleCommand($event, row)"
-              >
+
+          <el-table-column
+            prop="orderNo"
+            label="订单"
+            min-width="182"
+            fixed="left"
+            sortable="custom"
+          >
+            <template #default="{ row }">
+              <strong class="v2-order-number v2-table-cell">{{ row.orderNo }}</strong>
+            </template>
+          </el-table-column>
+          <el-table-column prop="createdAt" label="创建时间" min-width="165" sortable="custom">
+            <template #default="{ row }">{{ formatDate(row.createdAt) }}</template>
+          </el-table-column>
+          <el-table-column label="客户" min-width="140">
+            <template #default="{ row }">
+              <strong class="v2-table-cell">{{ row.customer.name }}</strong>
+            </template>
+          </el-table-column>
+          <el-table-column label="业务" min-width="150">
+            <template #default="{ row }">{{ row.service.name }}</template>
+          </el-table-column>
+          <el-table-column label="使用 ID" min-width="190" show-overflow-tooltip>
+            <template #default="{ row }">
+              <strong class="v2-table-cell">{{ row.account?.appleIdMasked || '-' }}</strong>
+            </template>
+          </el-table-column>
+          <el-table-column label="客户网站账号" min-width="170" show-overflow-tooltip>
+            <template #default="{ row }">{{ row.maskedWebsiteAccount || '-' }}</template>
+          </el-table-column>
+          <el-table-column prop="receivedAmount" label="实收金额" min-width="120" sortable="custom">
+            <template #default="{ row }">¥{{ formatDecimal(row.receivedAmount) }}</template>
+          </el-table-column>
+          <el-table-column prop="profitAmount" label="利润" min-width="115" sortable="custom">
+            <template #default="{ row }">
+              <strong :class="profitClass(row.profitAmount)">
+                ¥{{ formatNullableDecimal(row.profitAmount) }}
+              </strong>
+            </template>
+          </el-table-column>
+          <el-table-column prop="openedAt" label="开通时间" min-width="165" sortable="custom">
+            <template #default="{ row }">{{ formatDate(row.openedAt) }}</template>
+          </el-table-column>
+          <el-table-column prop="dueAt" label="到期时间" min-width="165" sortable="custom">
+            <template #default="{ row }">{{ formatDate(row.dueAt) }}</template>
+          </el-table-column>
+          <el-table-column prop="status" label="状态" width="108" sortable="custom">
+            <template #default="{ row }">
+              <el-tag :type="statusMeta(row.status).type" effect="plain">
+                {{ statusMeta(row.status).label }}
+              </el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column label="操作" width="212" fixed="right">
+            <template #default="{ row }">
+              <div class="v2-order-row-actions">
                 <AppButton
+                  v-if="canConsumeOrders && row.operations.canConsume"
+                  size="small"
+                  variant="primary"
+                  :loading="consumingOrderId === row.id"
+                  @click="consumeOrderBalance(row)"
+                >
+                  <el-icon><Coin /></el-icon>
+                  扣减
+                </AppButton>
+                <AppButton
+                  v-if="canUpdateOrders && row.operations.canComplete"
+                  size="small"
+                  variant="primary"
+                  :loading="completingOrderId === row.id"
+                  @click="completeOrder(row)"
+                >
+                  <el-icon><CircleCheck /></el-icon>
+                  确认开通
+                </AppButton>
+                <AppButton size="small" variant="ghost" @click="openDetail(row)">
+                  <el-icon><View /></el-icon>
+                  详情
+                </AppButton>
+                <AppButton
+                  v-if="canUpdateOrders && row.operations.canEdit"
                   size="small"
                   variant="ghost"
                   icon-only
-                  title="更多订单操作"
-                  :loading="lifecycleBusyOrderId === row.id"
+                  title="修改订单"
+                  @click="openEdit(row)"
                 >
-                  <el-icon><MoreFilled /></el-icon>
+                  <el-icon><Edit /></el-icon>
                 </AppButton>
-                <template #dropdown>
-                  <el-dropdown-menu>
-                    <el-dropdown-item
-                      v-if="canUpdateOrders && row.operations.canRefund"
-                      command="refund"
-                    >
-                      退款
-                    </el-dropdown-item>
-                    <el-dropdown-item
-                      v-if="canUpdateOrders && row.operations.canCancel"
-                      command="cancel"
-                    >
-                      取消订单
-                    </el-dropdown-item>
-                    <el-dropdown-item
-                      v-if="canDeleteOrders && row.operations.canDelete"
-                      command="delete"
-                      divided
-                      class="v2-order-action-danger"
-                    >
-                      删除记录
-                    </el-dropdown-item>
-                  </el-dropdown-menu>
-                </template>
-              </el-dropdown>
-            </div>
-          </template>
-        </el-table-column>
-      </el-table>
+                <el-dropdown
+                  v-if="hasLifecycleActions(row)"
+                  trigger="click"
+                  @command="handleLifecycleCommand($event, row)"
+                >
+                  <AppButton
+                    size="small"
+                    variant="ghost"
+                    icon-only
+                    title="更多订单操作"
+                    :loading="lifecycleBusyOrderId === row.id"
+                  >
+                    <el-icon><MoreFilled /></el-icon>
+                  </AppButton>
+                  <template #dropdown>
+                    <el-dropdown-menu>
+                      <el-dropdown-item
+                        v-if="canUpdateOrders && row.operations.canRefund"
+                        command="refund"
+                      >
+                        退款
+                      </el-dropdown-item>
+                      <el-dropdown-item
+                        v-if="canUpdateOrders && row.operations.canCancel"
+                        command="cancel"
+                      >
+                        取消订单
+                      </el-dropdown-item>
+                      <el-dropdown-item
+                        v-if="canDeleteOrders && row.operations.canDelete"
+                        command="delete"
+                        divided
+                        class="v2-order-action-danger"
+                      >
+                        删除记录
+                      </el-dropdown-item>
+                    </el-dropdown-menu>
+                  </template>
+                </el-dropdown>
+              </div>
+            </template>
+          </el-table-column>
+        </el-table>
 
-      <div class="v2-records-mobile-list">
-        <article v-for="item in items" :key="item.id" class="v2-records-mobile-item">
-          <header>
-            <div>
-              <strong>{{ item.orderNo }}</strong>
-              <span>{{ item.customer.name }} / {{ item.service.name }}</span>
-            </div>
-            <el-tag :type="statusMeta(item.status).type" effect="plain">
-              {{ statusMeta(item.status).label }}
-            </el-tag>
-          </header>
-          <dl>
-            <div>
-              <dt>使用 ID</dt>
-              <dd>{{ item.account?.appleIdMasked || '-' }}</dd>
-            </div>
-            <div>
-              <dt>结算平台</dt>
-              <dd>{{ item.settlementPlatform?.name || '-' }}</dd>
-            </div>
-            <div>
-              <dt>实收金额</dt>
-              <dd>{{ formatDecimal(item.receivedAmount) }}</dd>
-            </div>
-            <div>
-              <dt>利润</dt>
-              <dd :class="profitClass(item.profitAmount)">
-                {{ formatNullableDecimal(item.profitAmount) }}
-              </dd>
-            </div>
-            <div>
-              <dt>订单时间</dt>
-              <dd>{{ formatDate(item.createdAt) }}</dd>
-            </div>
-            <div>
-              <dt>开通时间</dt>
-              <dd>{{ formatDate(item.openedAt) }}</dd>
-            </div>
-            <div>
-              <dt>到期时间</dt>
-              <dd>{{ formatDate(item.dueAt) }}</dd>
-            </div>
-          </dl>
-          <footer>
-            <span>{{ item.maskedWebsiteAccount || '未填写网站账号' }}</span>
-            <div class="v2-order-row-actions">
-              <AppButton
-                v-if="canConsumeOrders && item.operations.canConsume"
-                size="small"
-                variant="primary"
-                :loading="consumingOrderId === item.id"
-                @click="consumeOrderBalance(item)"
-              >
-                <el-icon><Coin /></el-icon>
-                扣减余额
-              </AppButton>
-              <AppButton
-                v-if="canUpdateOrders && item.operations.canComplete"
-                size="small"
-                variant="primary"
-                :loading="completingOrderId === item.id"
-                @click="completeOrder(item)"
-              >
-                <el-icon><CircleCheck /></el-icon>
-                确认开通
-              </AppButton>
-              <AppButton size="small" variant="ghost" @click="openDetail(item)">查看详情</AppButton>
-              <AppButton
-                v-if="canUpdateOrders && item.operations.canEdit"
-                size="small"
-                variant="ghost"
-                @click="openEdit(item)"
-              >
-                修改
-              </AppButton>
-              <el-dropdown
-                v-if="hasLifecycleActions(item)"
-                trigger="click"
-                @command="handleLifecycleCommand($event, item)"
-              >
-                <AppButton size="small" variant="soft" :loading="lifecycleBusyOrderId === item.id">
-                  更多
+        <div class="v2-records-mobile-list">
+          <article v-for="item in items" :key="item.id" class="v2-records-mobile-item">
+            <header>
+              <div>
+                <strong>{{ item.orderNo }}</strong>
+                <span>{{ item.customer.name }} / {{ item.service.name }}</span>
+              </div>
+              <el-tag :type="statusMeta(item.status).type" effect="plain">
+                {{ statusMeta(item.status).label }}
+              </el-tag>
+            </header>
+            <dl>
+              <div>
+                <dt>使用 ID</dt>
+                <dd>{{ item.account?.appleIdMasked || '-' }}</dd>
+              </div>
+              <div>
+                <dt>结算平台</dt>
+                <dd>{{ item.settlementPlatform?.name || '-' }}</dd>
+              </div>
+              <div>
+                <dt>实收金额</dt>
+                <dd>{{ formatDecimal(item.receivedAmount) }}</dd>
+              </div>
+              <div>
+                <dt>利润</dt>
+                <dd :class="profitClass(item.profitAmount)">
+                  {{ formatNullableDecimal(item.profitAmount) }}
+                </dd>
+              </div>
+              <div>
+                <dt>订单时间</dt>
+                <dd>{{ formatDate(item.createdAt) }}</dd>
+              </div>
+              <div>
+                <dt>开通时间</dt>
+                <dd>{{ formatDate(item.openedAt) }}</dd>
+              </div>
+              <div>
+                <dt>到期时间</dt>
+                <dd>{{ formatDate(item.dueAt) }}</dd>
+              </div>
+            </dl>
+            <footer>
+              <span>{{ item.maskedWebsiteAccount || '未填写网站账号' }}</span>
+              <div class="v2-order-row-actions">
+                <AppButton
+                  v-if="canConsumeOrders && item.operations.canConsume"
+                  size="small"
+                  variant="primary"
+                  :loading="consumingOrderId === item.id"
+                  @click="consumeOrderBalance(item)"
+                >
+                  <el-icon><Coin /></el-icon>
+                  扣减余额
                 </AppButton>
-                <template #dropdown>
-                  <el-dropdown-menu>
-                    <el-dropdown-item
-                      v-if="canUpdateOrders && item.operations.canRefund"
-                      command="refund"
-                    >
-                      退款
-                    </el-dropdown-item>
-                    <el-dropdown-item
-                      v-if="canUpdateOrders && item.operations.canCancel"
-                      command="cancel"
-                    >
-                      取消订单
-                    </el-dropdown-item>
-                    <el-dropdown-item
-                      v-if="canDeleteOrders && item.operations.canDelete"
-                      command="delete"
-                      divided
-                      class="v2-order-action-danger"
-                    >
-                      删除记录
-                    </el-dropdown-item>
-                  </el-dropdown-menu>
-                </template>
-              </el-dropdown>
-            </div>
-          </footer>
-        </article>
-        <div v-if="!items.length" class="v2-records-empty">
-          <strong>暂无订单</strong>
-          <span>当前筛选条件下没有数据</span>
+                <AppButton
+                  v-if="canUpdateOrders && item.operations.canComplete"
+                  size="small"
+                  variant="primary"
+                  :loading="completingOrderId === item.id"
+                  @click="completeOrder(item)"
+                >
+                  <el-icon><CircleCheck /></el-icon>
+                  确认开通
+                </AppButton>
+                <AppButton size="small" variant="ghost" @click="openDetail(item)"
+                  >查看详情</AppButton
+                >
+                <AppButton
+                  v-if="canUpdateOrders && item.operations.canEdit"
+                  size="small"
+                  variant="ghost"
+                  @click="openEdit(item)"
+                >
+                  修改
+                </AppButton>
+                <el-dropdown
+                  v-if="hasLifecycleActions(item)"
+                  trigger="click"
+                  @command="handleLifecycleCommand($event, item)"
+                >
+                  <AppButton
+                    size="small"
+                    variant="soft"
+                    :loading="lifecycleBusyOrderId === item.id"
+                  >
+                    更多
+                  </AppButton>
+                  <template #dropdown>
+                    <el-dropdown-menu>
+                      <el-dropdown-item
+                        v-if="canUpdateOrders && item.operations.canRefund"
+                        command="refund"
+                      >
+                        退款
+                      </el-dropdown-item>
+                      <el-dropdown-item
+                        v-if="canUpdateOrders && item.operations.canCancel"
+                        command="cancel"
+                      >
+                        取消订单
+                      </el-dropdown-item>
+                      <el-dropdown-item
+                        v-if="canDeleteOrders && item.operations.canDelete"
+                        command="delete"
+                        divided
+                        class="v2-order-action-danger"
+                      >
+                        删除记录
+                      </el-dropdown-item>
+                    </el-dropdown-menu>
+                  </template>
+                </el-dropdown>
+              </div>
+            </footer>
+          </article>
+          <div v-if="!items.length" class="v2-records-empty">
+            <strong>暂无订单</strong>
+            <span>当前筛选条件下没有数据</span>
+          </div>
         </div>
-      </div>
 
-      <footer class="v2-records-pagination">
-        <span>共 {{ total }} 条</span>
-        <el-pagination
-          v-model:current-page="query.page"
-          v-model:page-size="query.pageSize"
-          background
-          :page-sizes="[10, 20, 50, 100]"
-          layout="sizes, prev, pager, next"
-          :total="total"
-          @current-change="loadOrders"
-          @size-change="handlePageSizeChange"
-        />
-      </footer>
-    </section>
+        <footer class="v2-records-pagination">
+          <span>共 {{ total }} 条</span>
+          <el-pagination
+            v-model:current-page="query.page"
+            v-model:page-size="query.pageSize"
+            v-pagination-label
+            background
+            :page-sizes="[10, 20, 50, 100]"
+            layout="sizes, prev, pager, next"
+            :total="total"
+            @current-change="loadOrders"
+            @size-change="handlePageSizeChange"
+          />
+        </footer>
+      </section>
+    </V2AsyncRegion>
 
     <el-drawer v-model="detailVisible" title="订单详情" size="min(680px, 94vw)">
-      <V2PageState v-if="detailLoading" state="loading" title="正在加载订单详情" />
-      <V2PageState
-        v-else-if="detailError"
-        state="error"
-        title="订单详情加载失败"
-        :message="detailError"
-      />
-      <div v-else-if="detail" class="v2-order-detail">
-        <section>
-          <h3>订单资料</h3>
-          <dl>
-            <div>
-              <dt>订单号</dt>
-              <dd>{{ detail.orderNo }}</dd>
-            </div>
-            <div>
-              <dt>状态</dt>
-              <dd>{{ statusMeta(detail.status).label }}</dd>
-            </div>
-            <div>
-              <dt>客户</dt>
-              <dd>{{ detail.customer.name }}</dd>
-            </div>
-            <div>
-              <dt>业务</dt>
-              <dd>{{ detail.service.name }}</dd>
-            </div>
-            <div>
-              <dt>使用 ID</dt>
-              <dd>{{ detail.account?.appleIdMasked || '-' }}</dd>
-            </div>
-            <div>
-              <dt>国家</dt>
-              <dd>{{ detail.account?.country.name || '-' }}</dd>
-            </div>
-            <div>
-              <dt>网站账号</dt>
-              <dd>{{ detail.maskedWebsiteAccount || '-' }}</dd>
-            </div>
-            <div>
-              <dt>结算平台</dt>
-              <dd>{{ detail.settlementPlatform?.name || '-' }}</dd>
-            </div>
-            <div>
-              <dt>平台订单号</dt>
-              <dd>{{ detail.platformOrderNo || '-' }}</dd>
-            </div>
-          </dl>
-        </section>
-        <section>
-          <h3>金额与成本</h3>
-          <dl>
-            <div>
-              <dt>实收金额</dt>
-              <dd>{{ formatDecimal(detail.receivedAmount) }}</dd>
-            </div>
-            <div>
-              <dt>平台手续费</dt>
-              <dd>{{ formatDecimal(detail.platformFeeAmount) }}</dd>
-            </div>
-            <div title="ID 购买成本快照，不在每笔订阅订单中重复计入利润">
-              <dt>ID 成本快照</dt>
-              <dd>{{ formatDecimal(detail.accountCostAmount) }}</dd>
-            </div>
-            <div>
-              <dt>消耗余额</dt>
-              <dd>{{ formatDecimal(detail.balanceAmount) }}</dd>
-            </div>
-            <div>
-              <dt>余额成本</dt>
-              <dd>{{ formatDecimal(detail.balanceCostAmount) }}</dd>
-            </div>
-            <div>
-              <dt>退款成本</dt>
-              <dd>{{ formatNullableDecimal(detail.refundCostAmount) }}</dd>
-            </div>
-            <div>
-              <dt>利润</dt>
-              <dd :class="profitClass(detail.profitAmount)">
-                {{ formatNullableDecimal(detail.profitAmount) }}
-              </dd>
-            </div>
-          </dl>
-        </section>
-        <section>
-          <h3>时间与备注</h3>
-          <dl>
-            <div>
-              <dt>开通时间</dt>
-              <dd>{{ formatDate(detail.openedAt) }}</dd>
-            </div>
-            <div>
-              <dt>到期时间</dt>
-              <dd>{{ formatDate(detail.dueAt) }}</dd>
-            </div>
-            <div>
-              <dt>状态时间</dt>
-              <dd>{{ formatDate(detail.statusChangedAt) }}</dd>
-            </div>
-            <div>
-              <dt>订单时间</dt>
-              <dd>{{ formatDate(detail.createdAt) }}</dd>
-            </div>
-            <div>
-              <dt>更新时间</dt>
-              <dd>{{ formatDate(detail.updatedAt) }}</dd>
-            </div>
-            <div>
-              <dt>备注</dt>
-              <dd>{{ detail.remark || '-' }}</dd>
-            </div>
-          </dl>
-        </section>
-        <section v-if="detail.activeLock">
-          <h3>ID 锁定证据</h3>
-          <dl>
-            <div>
-              <dt>锁定范围</dt>
-              <dd>{{ lockScopeLabel(detail.activeLock.lockScope) }}</dd>
-            </div>
-            <div>
-              <dt>锁定时间</dt>
-              <dd>{{ formatDate(detail.activeLock.lockedAt) }}</dd>
-            </div>
-            <div>
-              <dt>锁定到期</dt>
-              <dd>{{ formatDate(detail.activeLock.expiresAt) }}</dd>
-            </div>
-            <div>
-              <dt>锁定原因</dt>
-              <dd>{{ detail.activeLock.reason || '-' }}</dd>
-            </div>
-          </dl>
-        </section>
-        <footer class="v2-order-detail-actions">
-          <AppButton
-            v-if="canConsumeOrders && detail.operations.canConsume"
-            variant="primary"
-            :loading="consumingOrderId === detail.id"
-            @click="consumeOrderBalance(detail)"
-          >
-            <el-icon><Coin /></el-icon>
-            扣减余额
-          </AppButton>
-          <AppButton
-            v-if="canUpdateOrders && detail.operations.canComplete"
-            variant="primary"
-            :loading="completingOrderId === detail.id"
-            @click="completeOrder(detail)"
-          >
-            <el-icon><CircleCheck /></el-icon>
-            确认开通
-          </AppButton>
-          <AppButton
-            v-if="canUpdateOrders && detail.operations.canEdit"
-            variant="ghost"
-            @click="openEdit(detail)"
-          >
-            <el-icon><Edit /></el-icon>
-            修改
-          </AppButton>
-          <AppButton
-            v-if="canUpdateOrders && detail.operations.canRefund"
-            variant="ghost"
-            @click="openRefund(detail)"
-          >
-            退款
-          </AppButton>
-          <AppButton
-            v-if="canUpdateOrders && detail.operations.canCancel"
-            variant="ghost"
-            :loading="lifecycleBusyOrderId === detail.id"
-            @click="cancelOrder(detail)"
-          >
-            取消订单
-          </AppButton>
-          <AppButton
-            v-if="canDeleteOrders && detail.operations.canDelete"
-            variant="danger"
-            :loading="lifecycleBusyOrderId === detail.id"
-            @click="deleteOrder(detail)"
-          >
-            删除记录
-          </AppButton>
-        </footer>
-      </div>
+      <V2AsyncRegion
+        variant="section"
+        :loading="detailLoading"
+        :resolved="Boolean(detail)"
+        :error="detailError"
+        loading-title="正在加载订单详情"
+        refreshing-title="正在更新订单详情"
+        error-title="订单详情加载失败"
+        @retry="retryDetail"
+      >
+        <div v-if="detail" class="v2-order-detail">
+          <section>
+            <h3>订单资料</h3>
+            <dl>
+              <div>
+                <dt>订单号</dt>
+                <dd>{{ detail.orderNo }}</dd>
+              </div>
+              <div>
+                <dt>状态</dt>
+                <dd>{{ statusMeta(detail.status).label }}</dd>
+              </div>
+              <div>
+                <dt>客户</dt>
+                <dd>{{ detail.customer.name }}</dd>
+              </div>
+              <div>
+                <dt>业务</dt>
+                <dd>{{ detail.service.name }}</dd>
+              </div>
+              <div>
+                <dt>使用 ID</dt>
+                <dd>{{ detail.account?.appleIdMasked || '-' }}</dd>
+              </div>
+              <div>
+                <dt>国家</dt>
+                <dd>{{ detail.account?.country.name || '-' }}</dd>
+              </div>
+              <div>
+                <dt>网站账号</dt>
+                <dd>{{ detail.maskedWebsiteAccount || '-' }}</dd>
+              </div>
+              <div>
+                <dt>结算平台</dt>
+                <dd>{{ detail.settlementPlatform?.name || '-' }}</dd>
+              </div>
+              <div>
+                <dt>平台订单号</dt>
+                <dd>{{ detail.platformOrderNo || '-' }}</dd>
+              </div>
+            </dl>
+          </section>
+          <section>
+            <h3>金额与成本</h3>
+            <dl>
+              <div>
+                <dt>实收金额</dt>
+                <dd>{{ formatDecimal(detail.receivedAmount) }}</dd>
+              </div>
+              <div>
+                <dt>平台手续费</dt>
+                <dd>{{ formatDecimal(detail.platformFeeAmount) }}</dd>
+              </div>
+              <div title="ID 购买成本快照，不在每笔订阅订单中重复计入利润">
+                <dt>ID 成本快照</dt>
+                <dd>{{ formatDecimal(detail.accountCostAmount) }}</dd>
+              </div>
+              <div>
+                <dt>消耗余额</dt>
+                <dd>{{ formatDecimal(detail.balanceAmount) }}</dd>
+              </div>
+              <div>
+                <dt>余额成本</dt>
+                <dd>{{ formatDecimal(detail.balanceCostAmount) }}</dd>
+              </div>
+              <div>
+                <dt>退款成本</dt>
+                <dd>{{ formatNullableDecimal(detail.refundCostAmount) }}</dd>
+              </div>
+              <div>
+                <dt>利润</dt>
+                <dd :class="profitClass(detail.profitAmount)">
+                  {{ formatNullableDecimal(detail.profitAmount) }}
+                </dd>
+              </div>
+            </dl>
+          </section>
+          <section>
+            <h3>时间与备注</h3>
+            <dl>
+              <div>
+                <dt>开通时间</dt>
+                <dd>{{ formatDate(detail.openedAt) }}</dd>
+              </div>
+              <div>
+                <dt>到期时间</dt>
+                <dd>{{ formatDate(detail.dueAt) }}</dd>
+              </div>
+              <div>
+                <dt>状态时间</dt>
+                <dd>{{ formatDate(detail.statusChangedAt) }}</dd>
+              </div>
+              <div>
+                <dt>订单时间</dt>
+                <dd>{{ formatDate(detail.createdAt) }}</dd>
+              </div>
+              <div>
+                <dt>更新时间</dt>
+                <dd>{{ formatDate(detail.updatedAt) }}</dd>
+              </div>
+              <div>
+                <dt>备注</dt>
+                <dd>{{ detail.remark || '-' }}</dd>
+              </div>
+            </dl>
+          </section>
+          <section v-if="detail.activeLock">
+            <h3>ID 锁定证据</h3>
+            <dl>
+              <div>
+                <dt>锁定范围</dt>
+                <dd>{{ lockScopeLabel(detail.activeLock.lockScope) }}</dd>
+              </div>
+              <div>
+                <dt>锁定时间</dt>
+                <dd>{{ formatDate(detail.activeLock.lockedAt) }}</dd>
+              </div>
+              <div>
+                <dt>锁定到期</dt>
+                <dd>{{ formatDate(detail.activeLock.expiresAt) }}</dd>
+              </div>
+              <div>
+                <dt>锁定原因</dt>
+                <dd>{{ detail.activeLock.reason || '-' }}</dd>
+              </div>
+            </dl>
+          </section>
+          <footer class="v2-order-detail-actions">
+            <AppButton
+              v-if="canConsumeOrders && detail.operations.canConsume"
+              variant="primary"
+              :loading="consumingOrderId === detail.id"
+              @click="consumeOrderBalance(detail)"
+            >
+              <el-icon><Coin /></el-icon>
+              扣减余额
+            </AppButton>
+            <AppButton
+              v-if="canUpdateOrders && detail.operations.canComplete"
+              variant="primary"
+              :loading="completingOrderId === detail.id"
+              @click="completeOrder(detail)"
+            >
+              <el-icon><CircleCheck /></el-icon>
+              确认开通
+            </AppButton>
+            <AppButton
+              v-if="canUpdateOrders && detail.operations.canEdit"
+              variant="ghost"
+              @click="openEdit(detail)"
+            >
+              <el-icon><Edit /></el-icon>
+              修改
+            </AppButton>
+            <AppButton
+              v-if="canUpdateOrders && detail.operations.canRefund"
+              variant="ghost"
+              @click="openRefund(detail)"
+            >
+              退款
+            </AppButton>
+            <AppButton
+              v-if="canUpdateOrders && detail.operations.canCancel"
+              variant="ghost"
+              :loading="lifecycleBusyOrderId === detail.id"
+              @click="cancelOrder(detail)"
+            >
+              取消订单
+            </AppButton>
+            <AppButton
+              v-if="canDeleteOrders && detail.operations.canDelete"
+              variant="danger"
+              :loading="lifecycleBusyOrderId === detail.id"
+              @click="deleteOrder(detail)"
+            >
+              删除记录
+            </AppButton>
+          </footer>
+        </div>
+      </V2AsyncRegion>
     </el-drawer>
 
     <V2OrderEditDrawer
@@ -632,7 +586,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onActivated, reactive, ref } from 'vue';
+import { computed, reactive, ref } from 'vue';
 import {
   CircleCheck,
   Coin,
@@ -642,14 +596,17 @@ import {
   Search,
   View
 } from '@element-plus/icons-vue';
-import { ElMessage, ElMessageBox, type TagProps } from 'element-plus';
+import { ElMessage } from 'element-plus/es/components/message/index.mjs';
+import { ElMessageBox } from 'element-plus/es/components/message-box/index.mjs';
+import type { TagProps } from 'element-plus';
 import AppButton from '@/components/ui/AppButton.vue';
 import { getApiErrorMessage } from '@/api/client';
-import { idBusinessV2OptionsApi } from '@/v2/api/options';
 import { idBusinessV2OrdersApi } from '@/v2/api/orders';
+import { useV2ModuleRefresh } from '@/v2/composables/useV2Query';
 import V2OrderEditDrawer from '@/v2/components/V2OrderEditDrawer.vue';
 import V2OrderRefundDialog from '@/v2/components/V2OrderRefundDialog.vue';
-import V2PageState from '@/v2/components/V2PageState.vue';
+import V2AsyncRegion from '@/v2/components/V2AsyncRegion.vue';
+import V2FilterDisclosure from '@/v2/components/V2FilterDisclosure.vue';
 import { useAuthStore } from '@/stores/auth';
 import type { V2OptionSelector } from '@/v2/types/options';
 import type {
@@ -690,6 +647,7 @@ const detailVisible = ref(false);
 const detailLoading = ref(false);
 const detailError = ref('');
 const detail = ref<V2Order | null>(null);
+const detailTarget = ref<V2Order | null>(null);
 const consumingOrderId = ref('');
 const completingOrderId = ref('');
 const editingOrder = ref<V2Order | null>(null);
@@ -718,20 +676,31 @@ const query = reactive({
 });
 
 async function loadInitialData() {
-  const optionsResult = await Promise.allSettled([
-    idBusinessV2OptionsApi.listSelectors('service'),
-    idBusinessV2OptionsApi.listSelectors('settlement_platform')
-  ]);
-  if (optionsResult[0].status === 'fulfilled') {
-    serviceOptions.value = optionsResult[0].value.items;
+  const requestSequence = ++loadSequence;
+  loading.value = true;
+  listError.value = '';
+  try {
+    const result = await idBusinessV2OrdersApi.bootstrap({
+      ...query,
+      keyword: query.keyword.trim() || undefined,
+      serviceOptionId: query.serviceOptionId || undefined,
+      settlementPlatformOptionId: query.settlementPlatformOptionId || undefined,
+      status: query.status || undefined,
+      openedFrom: openedRange.value[0] || undefined,
+      openedTo: openedRange.value[1] || undefined
+    });
+    if (requestSequence !== loadSequence) return;
+    items.value = result.list.items;
+    total.value = result.list.total;
+    serviceOptions.value = result.options.services;
+    settlementOptions.value = result.options.settlementPlatforms;
+  } catch (error) {
+    if (requestSequence !== loadSequence) return;
+    listError.value = getApiErrorMessage(error);
+  } finally {
+    if (requestSequence === loadSequence) loading.value = false;
   }
-  if (optionsResult[1].status === 'fulfilled') {
-    settlementOptions.value = optionsResult[1].value.items;
-  }
-  if (optionsResult.some((result) => result.status === 'rejected')) {
-    ElMessage.error('部分筛选选项加载失败');
-  }
-  await loadOrders();
+  if (listError.value) throw new Error(listError.value);
 }
 
 async function loadOrders() {
@@ -799,6 +768,7 @@ function handleSortChange(sort: { prop?: string; order?: 'ascending' | 'descendi
 }
 
 async function openDetail(item: V2Order) {
+  detailTarget.value = item;
   detailVisible.value = true;
   detailLoading.value = true;
   detailError.value = '';
@@ -810,6 +780,10 @@ async function openDetail(item: V2Order) {
   } finally {
     detailLoading.value = false;
   }
+}
+
+function retryDetail() {
+  if (detailTarget.value) void openDetail(detailTarget.value);
 }
 
 function openEdit(order: V2Order) {
@@ -1125,5 +1099,9 @@ function formatDate(value: string | null) {
   }).format(new Date(value));
 }
 
-onActivated(loadInitialData);
+const { hasLoadedOnce, isInitialLoading } = useV2ModuleRefresh({
+  moduleKey: 'orders',
+  scope: 'orders',
+  load: loadInitialData
+});
 </script>

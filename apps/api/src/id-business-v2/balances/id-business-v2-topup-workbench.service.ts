@@ -80,7 +80,6 @@ const WORKBENCH_SORT_FIELDS: Record<
   string,
   keyof Prisma.IdBusinessV2AccountOrderByWithRelationInput
 > = {
-  sortOrder: 'sortOrder',
   appleId: 'appleIdMasked',
   currentBalance: 'currentBalance',
   balanceCostAmount: 'balanceCostAmount',
@@ -223,11 +222,18 @@ export class IdBusinessV2TopupWorkbenchService {
   }
 
   private buildOrderBy(query: ListIdBusinessV2TopupWorkbenchQuery) {
-    const field = WORKBENCH_SORT_FIELDS[query.sortBy ?? 'sortOrder'] ?? 'sortOrder';
+    const field = query.sortBy ? WORKBENCH_SORT_FIELDS[query.sortBy] : undefined;
+    if (!field) {
+      return [
+        { updatedAt: 'desc' },
+        { id: 'desc' }
+      ] satisfies Prisma.IdBusinessV2AccountOrderByWithRelationInput[];
+    }
     const direction = query.sortOrder === 'desc' ? 'desc' : 'asc';
     return [
       { [field]: direction },
-      { updatedAt: 'desc' }
+      { updatedAt: 'desc' },
+      { id: 'desc' }
     ] as Prisma.IdBusinessV2AccountOrderByWithRelationInput[];
   }
 
@@ -243,7 +249,6 @@ export class IdBusinessV2TopupWorkbenchService {
 
     return {
       id: account.id,
-      sortOrder: account.sortOrder,
       appleIdMasked: account.appleIdMasked,
       country: account.countryOption,
       currentBalance: account.currentBalance.toString(),

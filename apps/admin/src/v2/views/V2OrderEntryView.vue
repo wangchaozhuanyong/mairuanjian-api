@@ -1,36 +1,42 @@
 <template>
   <section class="v2-order-entry-page">
-    <V2WorkbenchTabs />
-
-    <header class="v2-module-header">
-      <div>
-        <p>工作台 / 工作台-订单录入</p>
-        <h1>订单录入</h1>
-      </div>
-      <div class="v2-order-entry-header-status">
-        <el-tag type="success" effect="plain">真实订单</el-tag>
-        <el-tag type="primary" effect="plain">真实扣款</el-tag>
-      </div>
-    </header>
-
-    <V2PageState v-if="optionsLoading" state="loading" title="正在加载订单录入资料" />
-    <V2PageState
-      v-else-if="optionsError"
-      state="error"
-      title="订单录入资料加载失败"
-      :message="optionsError"
+    <V2AsyncRegion
+      :loading="optionsLoading || isInitialLoading"
+      :resolved="optionsResolved"
+      :error="optionsError"
+      loading-title="正在加载订单录入资料"
+      refreshing-title="正在更新订单录入资料"
+      error-title="订单录入资料加载失败"
+      @retry="loadEntryOptions()"
     >
-      <AppButton variant="primary" @click="loadEntryOptions()">重新加载</AppButton>
-    </V2PageState>
-
-    <template v-else>
       <el-alert
-        v-if="!entryOptions.countries.length || !entryOptions.customers.length"
+        v-if="missingOptionsConfiguration || missingCustomersConfiguration"
+        class="v2-order-entry-prerequisite-alert"
         type="warning"
         :title="emptyConfigurationMessage"
         show-icon
         :closable="false"
-      />
+      >
+        <div class="v2-order-entry-prerequisite-actions">
+          <span>请先补全缺失资料，再继续创建订单。</span>
+          <div>
+            <AppButton
+              v-if="missingOptionsConfiguration && canManageOptions"
+              variant="ghost"
+              @click="router.push('/v2/options')"
+            >
+              前往选项设置
+            </AppButton>
+            <AppButton
+              v-if="missingCustomersConfiguration && canViewCustomers"
+              variant="ghost"
+              @click="router.push('/v2/customers')"
+            >
+              前往客户管理
+            </AppButton>
+          </div>
+        </div>
+      </el-alert>
 
       <section class="v2-order-entry-workspace">
         <el-form
@@ -41,22 +47,22 @@
           label-position="top"
           status-icon
         >
-          <header class="v2-order-entry-section-header">
-            <div>
-              <h2>订单资料</h2>
-              <span>订单号由系统生成</span>
-            </div>
-            <AppButton
-              icon-only
-              title="重置表单"
-              :disabled="submitting || consuming || hasPendingConsumption"
-              @click="resetForm()"
-            >
-              <el-icon><RefreshLeft /></el-icon>
-            </AppButton>
-          </header>
+          <V2SectionHeading
+            class="v2-order-entry-section-header"
+            title="订单资料"
+            help="订单号由系统自动生成，提交前无需手工填写。"
+          />
 
           <div class="v2-order-entry-grid">
+            <V2SectionHeading
+              as="div"
+              level="h3"
+              class="v2-order-entry-group-title"
+              :step="1"
+              compact
+              title="业务与对象"
+              help="先选择业务，系统会按国家、状态和余额自动匹配可用 ID。"
+            />
             <el-form-item label="国家" prop="countryId">
               <el-select
                 v-model="form.countryId"
@@ -158,6 +164,15 @@
               </el-select>
             </el-form-item>
 
+            <V2SectionHeading
+              as="div"
+              level="h3"
+              class="v2-order-entry-group-title"
+              :step="2"
+              compact
+              title="客户与结算"
+              help="补充客户账号、收款平台与本次实收金额。"
+            />
             <el-form-item label="客户网站账号">
               <el-input
                 v-model="form.websiteAccount"
@@ -209,6 +224,15 @@
               </div>
             </el-form-item>
 
+            <V2SectionHeading
+              as="div"
+              level="h3"
+              class="v2-order-entry-group-title"
+              :step="3"
+              compact
+              title="周期与备注"
+              help="核对开通周期后再提交，创建成功会返回账务回执。"
+            />
             <el-form-item label="开通时间" prop="openedAt">
               <el-date-picker
                 v-model="form.openedAt"
@@ -258,77 +282,91 @@
         </el-form>
 
         <aside class="v2-order-entry-candidates" aria-label="自动匹配 ID">
-          <header class="v2-order-entry-section-header">
-            <div>
-              <h2>自动匹配</h2>
-              <span>{{ selectedCountry?.name || '未选择国家' }}</span>
-            </div>
-            <AppButton
-              icon-only
-              title="重新匹配"
-              :loading="matchingLoading"
-              :disabled="!canMatch"
-              @click="loadCandidates"
-            >
-              <el-icon><Refresh /></el-icon>
-            </AppButton>
-          </header>
-
-          <V2PageState v-if="!canMatch" state="empty" title="等待业务和消耗余额" message=" " />
-          <V2PageState v-else-if="matchingLoading" state="loading" title="正在匹配可用 ID" />
-          <V2PageState
-            v-else-if="matchingError"
-            state="error"
-            title="自动匹配失败"
-            :message="matchingError"
-          >
-            <AppButton variant="ghost" @click="loadCandidates">重新匹配</AppButton>
-          </V2PageState>
-          <V2PageState
-            v-else-if="matchingResult && !candidateItems.length"
-            state="empty"
-            title="没有可用 ID"
-            :message="matchingEmptyMessage"
+          <V2SectionHeading
+            class="v2-order-entry-section-header"
+            title="实时核算"
+            help="根据当前订单内容自动匹配可用 ID，并预览余额、成本、手续费与利润。"
           />
 
-          <template v-else-if="matchingResult">
-            <dl class="v2-order-entry-counts">
-              <div>
-                <dt>国家启用</dt>
-                <dd>{{ matchingResult.counts.activeInCountry }}</dd>
-              </div>
-              <div>
-                <dt>状态正常</dt>
-                <dd>{{ matchingResult.counts.normalStatus }}</dd>
-              </div>
-              <div>
-                <dt>余额足够</dt>
-                <dd>{{ matchingResult.counts.sufficientBalance }}</dd>
-              </div>
-              <div>
-                <dt>当前可用</dt>
-                <dd>{{ matchingResult.counts.available }}</dd>
-              </div>
-            </dl>
+          <dl class="v2-order-entry-live-summary">
+            <div>
+              <dt>匹配 Apple ID</dt>
+              <dd>{{ selectedCandidate?.appleIdMasked || '等待匹配' }}</dd>
+            </div>
+            <div>
+              <dt>国家 / 地区</dt>
+              <dd>{{ selectedCountry?.name || '-' }}</dd>
+            </div>
+            <div>
+              <dt>账号余额（可用）</dt>
+              <dd>{{ formatDecimal(selectedCandidate?.currentBalance ?? '0') }}</dd>
+            </div>
+            <div class="is-divider">
+              <dt>预计消耗成本</dt>
+              <dd>¥{{ formatDecimal(selectedCandidate?.balanceCostAmount ?? '0') }}</dd>
+            </div>
+            <div>
+              <dt>平台手续费</dt>
+              <dd>¥{{ platformFeePreview }}</dd>
+            </div>
+            <div class="is-profit">
+              <dt>预计利润</dt>
+              <dd>¥{{ estimatedProfitPreview }}</dd>
+            </div>
+          </dl>
 
-            <el-radio-group v-model="form.accountId" class="v2-order-entry-candidate-list">
-              <el-radio
-                v-for="candidate in candidateItems"
-                :key="candidate.id"
-                :value="candidate.id"
-                class="v2-order-entry-candidate"
-              >
-                <span class="v2-order-entry-candidate-main">
-                  <strong>{{ candidate.appleIdMasked }}</strong>
-                  <small>{{ candidate.country.name }} / {{ candidate.status.name }}</small>
-                </span>
-                <span class="v2-order-entry-candidate-balance">
-                  <strong>{{ formatDecimal(candidate.currentBalance) }}</strong>
-                  <small>匹配后 {{ formatDecimal(candidate.balanceAfterMatch) }}</small>
-                </span>
-              </el-radio>
-            </el-radio-group>
-          </template>
+          <V2AsyncRegion
+            variant="section"
+            :loading="matchingLoading"
+            :resolved="!canMatch || Boolean(matchingResult)"
+            :empty="!canMatch || (Boolean(matchingResult) && !candidateItems.length)"
+            :error="matchingError"
+            loading-title="正在匹配可用 ID"
+            refreshing-title="正在更新匹配结果"
+            :empty-title="canMatch ? '没有可用 ID' : '等待业务和消耗余额'"
+            :empty-message="canMatch ? matchingEmptyMessage : '请选择业务并填写有效的消耗余额。'"
+            error-title="自动匹配失败"
+            @retry="loadCandidates"
+          >
+            <template v-if="matchingResult">
+              <dl class="v2-order-entry-counts">
+                <div>
+                  <dt>国家启用</dt>
+                  <dd>{{ matchingResult.counts.activeInCountry }}</dd>
+                </div>
+                <div>
+                  <dt>状态正常</dt>
+                  <dd>{{ matchingResult.counts.normalStatus }}</dd>
+                </div>
+                <div>
+                  <dt>余额足够</dt>
+                  <dd>{{ matchingResult.counts.sufficientBalance }}</dd>
+                </div>
+                <div>
+                  <dt>当前可用</dt>
+                  <dd>{{ matchingResult.counts.available }}</dd>
+                </div>
+              </dl>
+
+              <el-radio-group v-model="form.accountId" class="v2-order-entry-candidate-list">
+                <el-radio
+                  v-for="candidate in candidateItems"
+                  :key="candidate.id"
+                  :value="candidate.id"
+                  class="v2-order-entry-candidate"
+                >
+                  <span class="v2-order-entry-candidate-main">
+                    <strong>{{ candidate.appleIdMasked }}</strong>
+                    <small>{{ candidate.country.name }} / {{ candidate.status.name }}</small>
+                  </span>
+                  <span class="v2-order-entry-candidate-balance">
+                    <strong>{{ formatDecimal(candidate.currentBalance) }}</strong>
+                    <small>匹配后 {{ formatDecimal(candidate.balanceAfterMatch) }}</small>
+                  </span>
+                </el-radio>
+              </el-radio-group>
+            </template>
+          </V2AsyncRegion>
         </aside>
       </section>
 
@@ -379,20 +417,24 @@
         </AppButton>
         <AppButton variant="ghost" @click="router.push('/v2/orders')">查看订单</AppButton>
       </section>
-    </template>
+    </V2AsyncRegion>
   </section>
 </template>
 
 <script setup lang="ts">
 import { computed, nextTick, onActivated, onDeactivated, reactive, ref, watch } from 'vue';
-import { CircleCheck, Refresh, RefreshLeft } from '@element-plus/icons-vue';
-import { ElMessage, type FormInstance, type FormRules } from 'element-plus';
+import { CircleCheck } from '@element-plus/icons-vue';
+import { ElMessage } from 'element-plus/es/components/message/index.mjs';
+import type { FormInstance, FormRules } from 'element-plus';
 import { useRouter } from 'vue-router';
 import { getApiErrorMessage } from '@/api/client';
 import AppButton from '@/components/ui/AppButton.vue';
+import { useAuthStore } from '@/stores/auth';
+import { hasUserPermission } from '@/utils/permissions';
 import { idBusinessV2OrdersApi } from '@/v2/api/orders';
-import V2PageState from '@/v2/components/V2PageState.vue';
-import V2WorkbenchTabs from '@/v2/components/V2WorkbenchTabs.vue';
+import { useV2ModuleRefresh } from '@/v2/composables/useV2Query';
+import V2AsyncRegion from '@/v2/components/V2AsyncRegion.vue';
+import V2SectionHeading from '@/v2/components/V2SectionHeading.vue';
 import type {
   ConsumeV2OrderResult,
   CreateV2OrderResult,
@@ -405,9 +447,11 @@ import { calculateOneMonthInclusiveDueAt } from '@/v2/utils/subscriptionPeriod';
 import '@/v2/styles/order-entry.css';
 
 const router = useRouter();
+const authStore = useAuthStore();
 const formRef = ref<FormInstance>();
 const optionsLoading = ref(true);
 const optionsError = ref('');
+const optionsResolved = ref(false);
 const customerSearching = ref(false);
 const matchingLoading = ref(false);
 const matchingError = ref('');
@@ -425,6 +469,7 @@ const entryOptions = ref<V2OrderEntryOptions>({
 });
 const form = reactive(createInitialForm());
 let customerSearchTimer: ReturnType<typeof setTimeout> | undefined;
+let optionsLoadSequence = 0;
 let matchingTimer: ReturnType<typeof setTimeout> | undefined;
 let matchingSequence = 0;
 let resumeCandidateMatch = false;
@@ -447,6 +492,19 @@ const selectedSettlementPlatform = computed(
     ) ?? null
 );
 const candidateItems = computed<V2OrderCandidate[]>(() => matchingResult.value?.items ?? []);
+const selectedCandidate = computed(
+  () => candidateItems.value.find((candidate) => candidate.id === form.accountId) ?? null
+);
+const missingOptionsConfiguration = computed(() => !entryOptions.value.countries.length);
+const missingCustomersConfiguration = computed(() => !entryOptions.value.customers.length);
+const canManageOptions = computed(() =>
+  hasUserPermission(authStore.user, 'data.dictionary.manage')
+);
+const canViewCustomers = computed(
+  () =>
+    hasUserPermission(authStore.user, 'customer.view') ||
+    hasUserPermission(authStore.user, 'customer.create')
+);
 const canMatch = computed(
   () => Boolean(form.serviceOptionId) && isPositiveDecimal(form.balanceAmount)
 );
@@ -479,6 +537,19 @@ const platformFeePreview = computed(() => {
   if (!Number.isFinite(fixedFee) || !Number.isFinite(percentageFee)) return '0.0000';
   return (fixedFee + (receivedAmount * percentageFee) / 100).toFixed(4);
 });
+const estimatedProfitPreview = computed(() => {
+  const receivedAmount = Number(form.receivedAmount);
+  const platformFee = Number(platformFeePreview.value);
+  const balanceCost = Number(selectedCandidate.value?.balanceCostAmount ?? 0);
+  if (
+    !Number.isFinite(receivedAmount) ||
+    !Number.isFinite(platformFee) ||
+    !Number.isFinite(balanceCost)
+  ) {
+    return '0.00';
+  }
+  return (receivedAmount - platformFee - balanceCost).toFixed(2);
+});
 const matchingEmptyMessage = computed(() => {
   const counts = matchingResult.value?.counts;
   if (!counts) return '';
@@ -489,8 +560,8 @@ const matchingEmptyMessage = computed(() => {
 });
 const emptyConfigurationMessage = computed(() => {
   const missing: string[] = [];
-  if (!entryOptions.value.countries.length) missing.push('国家与业务');
-  if (!entryOptions.value.customers.length) missing.push('客户');
+  if (missingOptionsConfiguration.value) missing.push('国家与业务');
+  if (missingCustomersConfiguration.value) missing.push('客户');
   return `暂无可用${missing.join('、')}资料`;
 });
 
@@ -594,10 +665,12 @@ function handleOpenedAtChange(openedAt: Date | null) {
 }
 
 async function loadEntryOptions(customerKeyword = '') {
+  const requestSequence = ++optionsLoadSequence;
   optionsLoading.value = !entryOptions.value.countries.length;
   optionsError.value = '';
   try {
     const result = await idBusinessV2OrdersApi.getEntryOptions(customerKeyword || undefined);
+    if (requestSequence !== optionsLoadSequence) return;
     const selectedCustomer = entryOptions.value.customers.find(
       (customer) => customer.id === form.customerId
     );
@@ -609,11 +682,15 @@ async function loadEntryOptions(customerKeyword = '') {
           ? [selectedCustomer, ...result.customers]
           : result.customers
     };
+    optionsResolved.value = true;
   } catch (error) {
+    if (requestSequence !== optionsLoadSequence) return;
     optionsError.value = getApiErrorMessage(error);
   } finally {
-    optionsLoading.value = false;
-    customerSearching.value = false;
+    if (requestSequence === optionsLoadSequence) {
+      optionsLoading.value = false;
+      customerSearching.value = false;
+    }
   }
 }
 
@@ -666,7 +743,6 @@ async function loadCandidates() {
     form.accountId = result.selectedCandidateId ?? '';
   } catch (error) {
     if (requestSequence !== matchingSequence) return;
-    matchingResult.value = null;
     matchingError.value = getApiErrorMessage(error);
   } finally {
     if (requestSequence === matchingSequence) matchingLoading.value = false;
@@ -805,6 +881,7 @@ function createConsumptionIdempotencyKey() {
 }
 
 function stopDeferredTasks() {
+  optionsLoadSequence += 1;
   if (customerSearchTimer) {
     clearTimeout(customerSearchTimer);
     customerSearchTimer = undefined;
@@ -823,11 +900,19 @@ function stopDeferredTasks() {
 }
 
 onActivated(() => {
-  void loadEntryOptions();
   if (resumeCandidateMatch && canMatch.value) {
     resumeCandidateMatch = false;
     scheduleCandidateMatch();
   }
 });
 onDeactivated(stopDeferredTasks);
+
+const { isInitialLoading } = useV2ModuleRefresh({
+  moduleKey: 'order-entry',
+  scope: 'order-entry-options',
+  load: async () => {
+    await loadEntryOptions();
+    if (optionsError.value) throw new Error(optionsError.value);
+  }
+});
 </script>

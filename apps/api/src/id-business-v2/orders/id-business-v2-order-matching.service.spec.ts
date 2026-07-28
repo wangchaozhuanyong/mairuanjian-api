@@ -42,7 +42,6 @@ function makeCountry() {
 function makeAccount() {
   return {
     id: accountId,
-    sortOrder: 10,
     appleIdMasked: 'us***@example.com',
     currentBalance: decimal('25'),
     balanceCostAmount: decimal('150'),
@@ -180,9 +179,6 @@ describe('IdBusinessV2OrderMatchingService', () => {
       },
       take: 20,
       orderBy: [
-        {
-          sortOrder: 'asc'
-        },
         {
           currentBalance: 'asc'
         },
