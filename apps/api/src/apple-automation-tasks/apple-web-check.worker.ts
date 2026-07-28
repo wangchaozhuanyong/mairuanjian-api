@@ -1,5 +1,8 @@
 import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import type { AutomationTask } from '@prisma/client';
+import { createHash } from 'node:crypto';
+import { mkdir } from 'node:fs/promises';
+import { resolve } from 'node:path';
 import type { Page } from 'playwright';
 import { FieldEncryptionService } from '../common/crypto/field-encryption.service';
 import { PrismaService } from '../common/prisma/prisma.service';
@@ -36,6 +39,20 @@ type AppleWebCheckResultStatus =
   | 'risk'
   | 'unknown';
 
+interface AppleWebCheckResolvedResult {
+  resultStatus: AppleWebCheckResultStatus;
+  taskStatus: 'success' | 'need_review';
+  message: string;
+  errorCode?: string | null;
+  applePageEvidence?: AppleWebPageEvidence;
+}
+
+interface AppleWebPageEvidence {
+  pageUrl: string | null;
+  pageTitle: string | null;
+  pageSummary: string;
+}
+
 @Injectable()
 export class AppleWebCheckWorker implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(AppleWebCheckWorker.name);
@@ -49,14 +66,14 @@ export class AppleWebCheckWorker implements OnModuleInit, OnModuleDestroy {
   ) {}
 
   onModuleInit() {
-    if (process.env.APPLE_WEB_CHECK_WORKER_ENABLED !== 'true') return;
+    if (!this.isWorkerEnabled()) return;
 
     const intervalMs = this.getIntervalMs();
     this.timer = setInterval(() => {
       void this.runOnce();
     }, intervalMs);
 
-    if (process.env.APPLE_WEB_CHECK_WORKER_RUN_ON_STARTUP === 'true') {
+    if (this.shouldRunOnStartup()) {
       void this.runOnce();
     }
 
@@ -67,6 +84,14 @@ export class AppleWebCheckWorker implements OnModuleInit, OnModuleDestroy {
     if (!this.timer) return;
     clearInterval(this.timer);
     this.timer = null;
+  }
+
+  private isWorkerEnabled() {
+    return process.env.APPLE_WEB_CHECK_WORKER_ENABLED !== 'false';
+  }
+
+  private shouldRunOnStartup() {
+    return process.env.APPLE_WEB_CHECK_WORKER_RUN_ON_STARTUP !== 'false';
   }
 
   private async runOnce() {
@@ -110,89 +135,107 @@ export class AppleWebCheckWorker implements OnModuleInit, OnModuleDestroy {
 
     if (locked.count !== 1) return;
 
-    const plan = this.getExecutionPlan(task);
-    const account = await this.prisma.appleAccount.findFirst({
-      where: { id: task.appleAccountId ?? '', deletedAt: null },
-      select: {
-        id: true,
-        appleId: true,
-        passwordEncrypted: true
-      }
-    });
+    let manualInputForAttempt: AppleWebManualInput | null = null;
+    let sensitiveValues: string[] = [];
 
-    if (!account) {
-      await this.automationTasksService.markManual(task.id, {
-        reason: 'Apple ID 不存在或已删除，无法执行官网检查'
+    try {
+      const plan = this.getExecutionPlan(task);
+      const account = await this.prisma.appleAccount.findFirst({
+        where: { id: task.appleAccountId ?? '', deletedAt: null },
+        select: {
+          id: true,
+          appleId: true,
+          passwordEncrypted: true
+        }
       });
-      return;
-    }
 
-    const password = this.fieldEncryptionService.decrypt(account.passwordEncrypted);
-    if (!password) {
-      await this.automationTasksService.markManual(task.id, {
-        reason: 'Apple ID 未保存密码，无法执行官网检查'
-      });
-      return;
-    }
-
-    const gatewayContext = await this.automationTasksService.webCheckGateways(task.id);
-    if (!gatewayContext.gatewayConfigured) {
-      await this.automationTasksService.markManual(task.id, {
-        reason: `缺少 ${plan.countryCode} 出口节点配置`
-      });
-      return;
-    }
-
-    const candidates = gatewayContext.candidates.filter(
-      (candidate) =>
-        candidate.countryCode === plan.countryCode && candidate.status !== 'unavailable'
-    );
-    const runnableCandidates = candidates.length
-      ? candidates
-      : gatewayContext.fallbackGatewayProfileCode
-        ? [
-            {
-              id: gatewayContext.fallbackGatewayProfileCode,
-              name: gatewayContext.fallbackGatewayProfileCode,
-              countryCode: plan.countryCode,
-              status: 'unknown' as const,
-              protocol: null,
-              hasEncryptedConfig: false,
-              latencyMs: null,
-              lastCheckedAt: null,
-              failureReason: null
-            }
-          ]
-        : [];
-
-    if (!runnableCandidates.length) {
-      await this.automationTasksService.markManual(task.id, {
-        reason: `没有可用的 ${plan.countryCode} 出口节点候选`
-      });
-      return;
-    }
-
-    for (const candidate of runnableCandidates) {
-      const switched = await this.switchSingBoxSelector(candidate.id);
-      if (!switched) {
-        await this.automationTasksService.recordWebCheckGatewayAttempt(task.id, {
-          nodeId: candidate.id,
-          status: 'failed',
-          failureReason: 'sing-box selector 切换失败'
+      if (!account) {
+        await this.automationTasksService.markManual(task.id, {
+          reason: 'Apple ID 不存在或已删除，无法执行官网检查'
         });
-        continue;
+        return;
       }
 
-      const attempt = await this.runWithBrowser({
-        taskId: task.id,
-        appleId: account.appleId,
-        password,
-        plan,
-        nodeId: candidate.id,
-        manualInput: this.getManualInput(task)
-      });
+      const password = this.fieldEncryptionService.decrypt(account.passwordEncrypted);
+      sensitiveValues = [account.appleId, password].filter(
+        (value): value is string => typeof value === 'string' && value.length > 0
+      );
+      if (!password) {
+        await this.automationTasksService.markManual(task.id, {
+          reason: 'Apple ID 未保存密码，无法执行官网检查'
+        });
+        return;
+      }
 
-      if (attempt.completed) return;
+      const gatewayContext = await this.automationTasksService.webCheckGateways(task.id);
+      if (!gatewayContext.gatewayConfigured) {
+        await this.automationTasksService.markManual(task.id, {
+          reason: `缺少 ${plan.countryCode} 出口节点配置`
+        });
+        return;
+      }
+
+      const candidates = gatewayContext.candidates.filter(
+        (candidate) =>
+          candidate.countryCode === plan.countryCode && candidate.status !== 'unavailable'
+      );
+      const runnableCandidates = candidates.length
+        ? candidates
+        : gatewayContext.fallbackGatewayProfileCode
+          ? [
+              {
+                id: gatewayContext.fallbackGatewayProfileCode,
+                name: gatewayContext.fallbackGatewayProfileCode,
+                countryCode: plan.countryCode,
+                status: 'unknown' as const,
+                protocol: null,
+                hasEncryptedConfig: false,
+                latencyMs: null,
+                lastCheckedAt: null,
+                failureReason: null
+              }
+            ]
+          : [];
+
+      if (!runnableCandidates.length) {
+        await this.automationTasksService.markManual(task.id, {
+          reason: `没有可用的 ${plan.countryCode} 出口节点候选`
+        });
+        return;
+      }
+
+      for (const candidate of runnableCandidates) {
+        const switched = await this.switchSingBoxSelector(candidate.id);
+        if (!switched) {
+          await this.automationTasksService.recordWebCheckGatewayAttempt(task.id, {
+            nodeId: candidate.id,
+            status: 'failed',
+            failureReason: 'sing-box selector 切换失败'
+          });
+          continue;
+        }
+
+        manualInputForAttempt = this.getManualInput(task);
+        const attempt = await this.runWithBrowser({
+          taskId: task.id,
+          appleId: account.appleId,
+          password,
+          plan,
+          nodeId: candidate.id,
+          manualInput: manualInputForAttempt
+        });
+        manualInputForAttempt = null;
+
+        if (attempt.completed) return;
+      }
+    } catch (error) {
+      if (manualInputForAttempt) {
+        await this.clearManualInputAfterAttempt({
+          taskId: task.id,
+          manualInput: manualInputForAttempt
+        });
+      }
+      await this.writeWorkerRuntimeFailure(task, error, sensitiveValues);
     }
   }
 
@@ -206,17 +249,17 @@ export class AppleWebCheckWorker implements OnModuleInit, OnModuleDestroy {
   }) {
     const { chromium } = await import('playwright');
     const timeoutMs = this.getTimeoutMs();
-    const browser = await chromium.launch({
+    const workerConfigFingerprint = this.getAppleWebWorkerConfigFingerprint();
+    const sessionDir = await this.prepareSessionDir(input.appleId, input.plan.countryCode);
+    const context = await chromium.launchPersistentContext(sessionDir, {
       headless: process.env.APPLE_WEB_CHECK_HEADLESS !== 'false',
-      proxy: this.getPlaywrightProxy()
+      proxy: this.getPlaywrightProxy(),
+      locale: input.plan.locale,
+      timezoneId: input.plan.timezone
     });
 
     try {
-      const context = await browser.newContext({
-        locale: input.plan.locale,
-        timezoneId: input.plan.timezone
-      });
-      const page = await context.newPage();
+      const page = context.pages()[0] ?? (await context.newPage());
       page.setDefaultTimeout(timeoutMs);
 
       const exitCheck = await this.checkExitCountry(page, input.plan.countryCode);
@@ -241,33 +284,33 @@ export class AppleWebCheckWorker implements OnModuleInit, OnModuleDestroy {
       }
 
       const result = await this.checkAppleAccountStatus(page, input);
-      if ('manualReason' in result && result.manualReason) {
+      await this.clearManualInputAfterAttempt(input);
+      if ('manualReason' in result) {
         await this.automationTasksService.markManual(input.taskId, {
           reason: result.manualReason
         });
         return { completed: true };
       }
 
-      if (!('resultStatus' in result)) {
-        await this.automationTasksService.markManual(input.taskId, {
-          reason: 'Apple 官网页面结果无法稳定判断，已转人工确认'
-        });
-        return { completed: true };
-      }
-
       await this.automationTasksService.writeResult(input.taskId, {
-        status: 'success',
+        status: result.taskStatus,
         resultPayload: {
           resultStatus: result.resultStatus,
+          message: result.message,
           source: 'apple_web_worker',
+          workerStatus: result.taskStatus === 'success' ? 'success' : 'need_review',
+          workerConfigFingerprint,
           adapterVersion: process.env.APPLE_WEB_CHECK_ADAPTER_VERSION || 'apple-web-v1',
           exitCountry: input.plan.countryCode,
+          applePageEvidence: result.applePageEvidence ?? null,
           checkedAt: new Date().toISOString()
-        }
+        },
+        errorCode: result.taskStatus === 'success' ? null : result.errorCode,
+        errorMessage: result.taskStatus === 'success' ? null : result.message
       });
       return { completed: true };
     } finally {
-      await browser.close();
+      await context.close();
     }
   }
 
@@ -314,9 +357,7 @@ export class AppleWebCheckWorker implements OnModuleInit, OnModuleDestroy {
       plan: AppleWebCheckExecutionPlan;
       manualInput: AppleWebManualInput | null;
     }
-  ): Promise<
-    { resultStatus: AppleWebCheckResultStatus; manualReason?: null } | { manualReason: string }
-  > {
+  ): Promise<AppleWebCheckResolvedResult | { manualReason: string }> {
     await page.goto(input.plan.appleAccountSignInUrl, { waitUntil: 'domcontentloaded' });
     await page.waitForLoadState('networkidle').catch(() => undefined);
 
@@ -349,7 +390,12 @@ export class AppleWebCheckWorker implements OnModuleInit, OnModuleDestroy {
     if (!passwordInput) {
       const pageText = await this.getPageText(page);
       if (this.isManualChallengeText(pageText)) {
-        return { manualReason: 'Apple 要求人工验证或验证码，已停止等待人工处理' };
+        return this.withApplePageEvidence(
+          page,
+          this.resolveVerificationRequired(pageText),
+          pageText,
+          input.appleId
+        );
       }
       return { manualReason: 'Apple 登录页密码输入框无法识别，需要更新 Worker adapter' };
     }
@@ -371,44 +417,79 @@ export class AppleWebCheckWorker implements OnModuleInit, OnModuleDestroy {
         await page.waitForLoadState('networkidle').catch(() => undefined);
         const nextPageText = await this.getPageText(page);
         if (!this.isManualChallengeText(nextPageText)) {
-          return this.resolveSignedInStatus(page, nextPageText);
+          return this.withApplePageEvidence(
+            page,
+            this.resolveSignedInStatus(page, nextPageText),
+            nextPageText,
+            input.appleId
+          );
         }
       }
-      return { manualReason: 'Apple 要求人工验证码、设备确认或 CAPTCHA，已停止等待人工处理' };
+      return this.withApplePageEvidence(
+        page,
+        this.resolveVerificationRequired(pageText),
+        pageText,
+        input.appleId
+      );
     }
 
-    return this.resolveSignedInStatus(page, pageText);
+    return this.withApplePageEvidence(
+      page,
+      this.resolveSignedInStatus(page, pageText),
+      pageText,
+      input.appleId
+    );
   }
 
   private resolveSignedInStatus(
     page: Page,
     pageText: string
-  ): { resultStatus: AppleWebCheckResultStatus; manualReason?: null } | { manualReason: string } {
-    if (this.includesAny(pageText, ['incorrect password', '密码错误', 'password is incorrect'])) {
-      return { resultStatus: 'password_error', manualReason: null };
+  ): AppleWebCheckResolvedResult | { manualReason: string } {
+    if (this.isPasswordErrorText(pageText)) {
+      return {
+        resultStatus: 'password_error',
+        taskStatus: 'success',
+        message: this.summarizeApplePageResult(pageText, 'Apple 官网提示账号或密码错误')
+      };
     }
-    if (this.includesAny(pageText, ['locked', 'disabled', '已锁定', '已停用'])) {
-      return { resultStatus: 'locked', manualReason: null };
+    if (this.isLockedText(pageText)) {
+      return {
+        resultStatus: 'locked',
+        taskStatus: 'success',
+        message: this.summarizeApplePageResult(pageText, 'Apple 官网提示账号被锁定、停用或不可用')
+      };
     }
-    if (this.includesAny(pageText, ['security reasons', 'risk', '安全原因', '风险'])) {
-      return { resultStatus: 'risk', manualReason: null };
+    if (this.isRiskText(pageText)) {
+      return {
+        resultStatus: 'risk',
+        taskStatus: 'success',
+        message: this.summarizeApplePageResult(pageText, 'Apple 官网提示账号存在安全风险')
+      };
     }
-    if (
-      this.includesAny(page.url().toLowerCase(), [
-        'account.apple.com/account',
-        'account.apple.com'
-      ]) &&
-      this.includesAny(pageText, [
-        'personal information',
-        'sign-out',
-        'account security',
-        '个人信息'
-      ])
-    ) {
-      return { resultStatus: 'normal', manualReason: null };
+    if (this.isManualChallengeText(pageText)) {
+      return this.resolveVerificationRequired(pageText);
+    }
+    if (this.isSignedInAccountPage(page, pageText)) {
+      return {
+        resultStatus: 'normal',
+        taskStatus: 'success',
+        message: '已成功登录 Apple Account 官网账号管理页'
+      };
     }
 
     return { manualReason: 'Apple 官网页面结果无法稳定判断，已转人工确认' };
+  }
+
+  private resolveVerificationRequired(pageText: string): AppleWebCheckResolvedResult {
+    return {
+      resultStatus: 'need_verify',
+      taskStatus: 'need_review',
+      errorCode: 'apple_verification_required',
+      message: this.summarizeApplePageResult(
+        pageText,
+        'Apple 官网要求验证码、设备确认、CAPTCHA 或身份验证'
+      )
+    };
   }
 
   private async trySubmitManualChallengeInput(page: Page, manualInput: AppleWebManualInput | null) {
@@ -472,7 +553,7 @@ export class AppleWebCheckWorker implements OnModuleInit, OnModuleDestroy {
 
   private async switchSingBoxSelector(nodeId: string) {
     const apiUrl = process.env.APPLE_WEB_CHECK_SING_BOX_API_URL;
-    const selector = process.env.APPLE_WEB_CHECK_SING_BOX_SELECTOR;
+    const selector = this.getSingBoxSelector();
     if (!apiUrl || !selector) return true;
 
     try {
@@ -502,9 +583,15 @@ export class AppleWebCheckWorker implements OnModuleInit, OnModuleDestroy {
       this.getNullableString(executionPlan?.accountRegion)
     );
     const exitCountry = this.normalizeCountry(this.getNullableString(executionPlan?.exitCountry));
+    const appleAccountSignInUrl =
+      this.getNullableString(executionPlan?.appleAccountSignInUrl) ??
+      'https://account.apple.com/sign-in';
 
     if (!countryCode || !accountRegion || !exitCountry) {
       throw new Error('Apple web check execution plan is missing');
+    }
+    if (!this.isAppleOfficialHttpsUrl(appleAccountSignInUrl)) {
+      throw new Error('APPLE_WEB_CHECK_SIGN_IN_URL 必须指向 Apple 官方 HTTPS 页面');
     }
 
     return {
@@ -513,15 +600,27 @@ export class AppleWebCheckWorker implements OnModuleInit, OnModuleDestroy {
       exitCountry,
       locale: this.getNullableString(executionPlan?.locale) ?? 'en-US',
       timezone: this.getNullableString(executionPlan?.timezone) ?? 'UTC',
-      appleAccountSignInUrl:
-        this.getNullableString(executionPlan?.appleAccountSignInUrl) ??
-        'https://account.apple.com/sign-in'
+      appleAccountSignInUrl
     };
   }
 
   private getPlaywrightProxy() {
     const server = process.env.APPLE_WEB_CHECK_PROXY_SERVER;
     return server ? { server } : undefined;
+  }
+
+  private async prepareSessionDir(appleId: string, countryCode: string) {
+    const baseDir = resolve(
+      process.env.APPLE_WEB_CHECK_SESSION_DIR || '.runtime/apple-web-sessions'
+    );
+    const normalizedCountry = this.normalizeCountry(countryCode) ?? 'XX';
+    const accountHash = createHash('sha256')
+      .update(`${normalizedCountry}:${appleId.trim().toLowerCase()}`)
+      .digest('hex')
+      .slice(0, 32);
+    const sessionDir = resolve(baseDir, `${normalizedCountry.toLowerCase()}-${accountHash}`);
+    await mkdir(sessionDir, { recursive: true });
+    return sessionDir;
   }
 
   private getManualInput(
@@ -534,7 +633,9 @@ export class AppleWebCheckWorker implements OnModuleInit, OnModuleDestroy {
     const manualInput = this.toObject(payload.manualInput);
     const inputType = this.getNullableString(manualInput?.inputType);
     const value = this.getNullableString(manualInput?.value);
+    const expiresAt = this.getNullableString(manualInput?.expiresAt);
     if (!value) return null;
+    if (expiresAt && Date.parse(expiresAt) <= Date.now()) return null;
     if (
       inputType === 'verification_code' ||
       inputType === 'captcha' ||
@@ -547,6 +648,67 @@ export class AppleWebCheckWorker implements OnModuleInit, OnModuleDestroy {
     return { inputType: 'verification_code' as const, value };
   }
 
+  private async clearManualInputAfterAttempt(input: {
+    taskId: string;
+    manualInput: AppleWebManualInput | null;
+  }) {
+    if (!input.manualInput) return;
+    await this.automationTasksService
+      .clearManualInput(input.taskId, {
+        consumedBy: 'apple_web_worker',
+        reason: 'consumed_after_web_check_attempt'
+      })
+      .catch((error) => {
+        this.logger.warn(
+          error instanceof Error
+            ? `Failed to clear Apple web manual input: ${error.message}`
+            : 'Failed to clear Apple web manual input'
+        );
+      });
+  }
+
+  private async writeWorkerRuntimeFailure(
+    task: Pick<AutomationTask, 'id'>,
+    error: unknown,
+    sensitiveValues: string[]
+  ) {
+    const message = this.sanitizeWorkerErrorMessage(error, sensitiveValues);
+    await this.automationTasksService.writeResult(task.id, {
+      status: 'failed',
+      resultPayload: {
+        source: 'apple_web_worker',
+        workerStatus: 'failed',
+        workerConfigFingerprint: this.getAppleWebWorkerConfigFingerprint(),
+        errorStage: 'worker_runtime',
+        errorMessage: message,
+        checkedAt: new Date().toISOString()
+      },
+      errorCode: 'apple_web_worker_runtime_error',
+      errorMessage: `Apple 官网 Worker 运行失败：${message}`
+    });
+  }
+
+  private sanitizeWorkerErrorMessage(error: unknown, sensitiveValues: string[]) {
+    const raw =
+      error instanceof Error
+        ? error.message
+        : typeof error === 'string'
+          ? error
+          : 'Apple 官网 Worker 运行异常';
+    let message = raw.replace(/https?:\/\/[^\s"'<>]+/gi, (match) => {
+      try {
+        const url = new URL(match);
+        return `${url.origin}${url.pathname}`;
+      } catch {
+        return match;
+      }
+    });
+    for (const value of sensitiveValues) {
+      if (value) message = message.split(value).join('[已脱敏]');
+    }
+    return message.trim().slice(0, 500) || 'Apple 官网 Worker 运行异常';
+  }
+
   private getIpCheckUrls() {
     const configuredUrl = this.getNullableString(process.env.APPLE_WEB_CHECK_IP_CHECK_URL);
     return Array.from(
@@ -554,6 +716,55 @@ export class AppleWebCheckWorker implements OnModuleInit, OnModuleDestroy {
         [configuredUrl, ...DEFAULT_IP_CHECK_URLS].filter((url): url is string => Boolean(url))
       )
     );
+  }
+
+  private getAppleWebWorkerConfigFingerprint() {
+    return `sha256:${createHash('sha256')
+      .update(JSON.stringify(this.getAppleWebWorkerConfigFingerprintSource()))
+      .digest('hex')}`;
+  }
+
+  private getAppleWebWorkerConfigFingerprintSource() {
+    const proxyServer = this.getNullableString(process.env.APPLE_WEB_CHECK_PROXY_SERVER);
+    const singBoxApiUrl = this.getNullableString(process.env.APPLE_WEB_CHECK_SING_BOX_API_URL);
+    const singBoxApiSecret = this.getNullableString(
+      process.env.APPLE_WEB_CHECK_SING_BOX_API_SECRET
+    );
+
+    return {
+      adapterVersion:
+        this.getNullableString(process.env.APPLE_WEB_CHECK_ADAPTER_VERSION) ?? 'apple-web-v1',
+      headless: process.env.APPLE_WEB_CHECK_HEADLESS !== 'false',
+      timeoutMs: this.getTimeoutMs(),
+      sessionDir:
+        this.getNullableString(process.env.APPLE_WEB_CHECK_SESSION_DIR) ??
+        '.runtime/apple-web-sessions',
+      proxyServerHash: proxyServer ? this.hashText(proxyServer) : null,
+      singBoxApiUrlHash: singBoxApiUrl ? this.hashText(singBoxApiUrl) : null,
+      singBoxApiSecretHash: singBoxApiSecret ? this.hashText(singBoxApiSecret) : null,
+      singBoxSelector: this.getSingBoxSelector(),
+      ipCheckUrls: this.getIpCheckUrls(),
+      fallbackGatewayRegions: this.getFallbackGatewayRegions()
+    };
+  }
+
+  private getSingBoxSelector() {
+    return this.getNullableString(process.env.APPLE_WEB_CHECK_SING_BOX_SELECTOR) ?? 'apple-web';
+  }
+
+  private getFallbackGatewayRegions() {
+    return Array.from(
+      new Set(
+        (process.env.APPLE_WEB_CHECK_GATEWAY_REGIONS ?? '')
+          .split(',')
+          .map((item) => item.trim().toUpperCase())
+          .filter(Boolean)
+      )
+    ).sort();
+  }
+
+  private hashText(value: string) {
+    return createHash('sha256').update(value).digest('hex');
   }
 
   private async findFirstVisibleLocator(page: Page, selectors: string[]) {
@@ -576,21 +787,197 @@ export class AppleWebCheckWorker implements OnModuleInit, OnModuleDestroy {
   }
 
   private async getPageText(page: Page) {
-    return ((await page.textContent('body').catch(() => '')) ?? '').toLowerCase();
+    const texts = await Promise.all(
+      page.frames().map((frame) => frame.textContent('body').catch(() => ''))
+    );
+    return texts.filter(Boolean).join('\n').toLowerCase();
   }
 
   private isManualChallengeText(value: string) {
     return this.includesAny(value, [
       'two-factor',
+      'two factor',
+      'two step',
       'verification code',
+      'enter the code',
       'captcha',
       'verify your identity',
+      'verify your account',
       'trusted phone number',
+      'trusted device',
+      'approve this sign in',
       '验证码',
+      '验证代码',
       '双重认证',
+      '两步验证',
       '验证你的身份',
-      '受信任电话号码'
+      '受信任电话号码',
+      '受信任设备'
     ]);
+  }
+
+  private isPasswordErrorText(value: string) {
+    return this.includesAny(value, [
+      'incorrect password',
+      'password is incorrect',
+      'apple account or password was incorrect',
+      'apple id or password was incorrect',
+      'invalid apple id or password',
+      'does not match our records',
+      "couldn't find an apple account",
+      'could not find an apple account',
+      'unable to find an apple account',
+      '密码错误',
+      '密码不正确',
+      '账号或密码不正确',
+      'apple id 或密码不正确',
+      '找不到 apple'
+    ]);
+  }
+
+  private isLockedText(value: string) {
+    return this.includesAny(value, [
+      'locked',
+      'disabled',
+      'not active',
+      'not available',
+      'cannot be used',
+      'can’t be used',
+      "can't be used",
+      '已锁定',
+      '已停用',
+      '不可用',
+      '无法使用',
+      '未激活'
+    ]);
+  }
+
+  private isRiskText(value: string) {
+    return this.includesAny(value, [
+      'security reasons',
+      'security concern',
+      'risk',
+      'suspicious',
+      'too many attempts',
+      'temporarily unavailable',
+      '安全原因',
+      '安全问题',
+      '风险',
+      '可疑',
+      '尝试次数过多',
+      '暂时无法'
+    ]);
+  }
+
+  private isSignedInAccountPage(page: Page, pageText: string) {
+    const urls = page
+      .frames()
+      .map((frame) => frame.url().toLowerCase())
+      .join(' ');
+    const onAccountDomain = urls.includes('account.apple.com');
+    const stillOnLoginFlow = this.includesAny(urls, [
+      '/sign-in',
+      '/signin',
+      '/auth/',
+      '/authorize'
+    ]);
+    const hasAccountShellText = this.includesAny(pageText, [
+      'personal information',
+      'sign-in and security',
+      'account security',
+      'payment methods',
+      'devices',
+      'sign out',
+      'sign-out',
+      '个人信息',
+      '登录与安全',
+      '账户安全',
+      '付款方式',
+      '设备',
+      '退出登录'
+    ]);
+
+    return onAccountDomain && !stillOnLoginFlow && hasAccountShellText;
+  }
+
+  private summarizeApplePageResult(pageText: string, fallback: string, appleId?: string) {
+    const normalized = this.redactApplePageText(pageText, appleId).replace(/\s+/g, ' ').trim();
+    return normalized ? `${fallback}：${normalized.slice(0, 240)}` : fallback;
+  }
+
+  private async withApplePageEvidence(
+    page: Page,
+    result: AppleWebCheckResolvedResult | { manualReason: string },
+    pageText: string,
+    appleId: string
+  ): Promise<AppleWebCheckResolvedResult | { manualReason: string }> {
+    if ('manualReason' in result) return result;
+    return {
+      ...result,
+      applePageEvidence: await this.buildApplePageEvidence(page, pageText, appleId)
+    };
+  }
+
+  private async buildApplePageEvidence(
+    page: Page,
+    pageText: string,
+    appleId: string
+  ): Promise<AppleWebPageEvidence> {
+    const title = await page.title().catch(() => '');
+    return {
+      pageUrl: this.redactAppleUrl(page.url(), appleId),
+      pageTitle: this.truncateNullable(this.redactApplePageText(title, appleId), 160),
+      pageSummary: this.summarizeApplePageResult(pageText, 'Apple 官网页面提示', appleId)
+    };
+  }
+
+  private redactAppleUrl(value: string | null | undefined, appleId?: string) {
+    const raw = this.getNullableString(value);
+    if (!raw) return null;
+
+    try {
+      const url = new URL(raw);
+      if (!this.isAppleOfficialHttpsUrl(url.toString())) return null;
+      url.username = '';
+      url.password = '';
+      url.search = '';
+      url.hash = '';
+      return this.truncateNullable(this.redactApplePageText(url.toString(), appleId), 220);
+    } catch {
+      const withoutQuery = raw.split(/[?#]/)[0] ?? raw;
+      return this.truncateNullable(this.redactApplePageText(withoutQuery, appleId), 220);
+    }
+  }
+
+  private isAppleOfficialHttpsUrl(value: string) {
+    try {
+      const url = new URL(value);
+      const hostname = url.hostname.toLowerCase();
+      return (
+        url.protocol === 'https:' && (hostname === 'apple.com' || hostname.endsWith('.apple.com'))
+      );
+    } catch {
+      return false;
+    }
+  }
+
+  private redactApplePageText(value: string, appleId?: string) {
+    const redactedAppleId = appleId
+      ? value.replace(new RegExp(this.escapeRegExp(appleId), 'gi'), '[apple-id]')
+      : value;
+    return redactedAppleId
+      .replace(/\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi, '[apple-id]')
+      .replace(/\b\d{6}\b/g, '[code]')
+      .replace(/\+?\d[\d\s().-]{7,}\d/g, '[number]');
+  }
+
+  private truncateNullable(value: string | null | undefined, length: number) {
+    const normalized = this.getNullableString(value);
+    return normalized ? normalized.slice(0, length) : null;
+  }
+
+  private escapeRegExp(value: string) {
+    return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   }
 
   private includesAny(value: string, keywords: string[]) {

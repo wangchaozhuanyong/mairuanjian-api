@@ -3,7 +3,7 @@
     title="数据备份"
     group="数据与记录"
     phase="Phase 11"
-    description="这里处理数据备份、恢复、导入、导出、回收站和数据清理。系统内部字典不放给普通用户看。"
+    description="这里处理数据备份、恢复演练、导入、导出、回收站和数据清理。人工改状态只更新台账，真实成功只能由执行器写入。"
   >
     <template #actions>
       <AppButton variant="soft" @click="() => refreshCurrentTab()">刷新</AppButton>
@@ -11,7 +11,7 @@
         创建备份
       </AppButton>
       <AppButton v-if="activeTab === 'restores'" variant="primary" @click="openRestoreDialog">
-        创建恢复
+        创建恢复演练
       </AppButton>
       <AppButton v-if="activeTab === 'imports'" variant="primary" @click="openImportDialog">
         新建导入
@@ -336,13 +336,10 @@
                     执行备份
                   </AppButton>
                   <AppButton size="small" variant="ghost" @click="markBackup(row, 'running')">
-                    运行
-                  </AppButton>
-                  <AppButton size="small" variant="success" @click="markBackup(row, 'success')">
-                    成功
+                    人工改为运行中
                   </AppButton>
                   <AppButton size="small" variant="danger" @click="markBackup(row, 'failed')">
-                    失败
+                    人工改为失败
                   </AppButton>
                 </div>
               </template>
@@ -376,13 +373,10 @@
                   执行备份
                 </AppButton>
                 <AppButton size="small" variant="ghost" @click="markBackup(row, 'running')">
-                  运行
-                </AppButton>
-                <AppButton size="small" variant="success" @click="markBackup(row, 'success')">
-                  成功
+                  人工改为运行中
                 </AppButton>
                 <AppButton size="small" variant="danger" @click="markBackup(row, 'failed')">
-                  失败
+                  人工改为失败
                 </AppButton>
               </div>
             </article>
@@ -403,7 +397,7 @@
           />
         </el-tab-pane>
 
-        <el-tab-pane label="恢复任务" name="restores">
+        <el-tab-pane label="恢复演练" name="restores">
           <TableToolbar
             v-model:keyword="restoreQuery.keyword"
             v-model:status="restoreQuery.status"
@@ -414,7 +408,7 @@
             :saved-views="restoreSavedViews"
             :show-date-shortcut="false"
             :show-primary="false"
-            placeholder="搜索恢复范围、审批说明"
+            placeholder="搜索演练范围、审批说明"
             @search="handleRestoreSearch"
             @refresh="() => loadRestores()"
             @clear-filters="clearRestoreFilters"
@@ -443,17 +437,17 @@
           >
             <template #empty>
               <div class="apple-core-empty-state">
-                <strong>暂无恢复任务</strong>
-                <span>可以创建恢复任务，或清空筛选后重新查看。</span>
+                <strong>暂无恢复演练任务</strong>
+                <span>可以创建恢复演练任务，或清空筛选后重新查看。</span>
                 <div class="apple-core-empty-state__actions">
                   <AppButton variant="soft" @click="clearRestoreFilters">清空筛选</AppButton>
-                  <AppButton variant="primary" @click="openRestoreDialog">创建恢复</AppButton>
+                  <AppButton variant="primary" @click="openRestoreDialog">创建恢复演练</AppButton>
                 </div>
               </div>
             </template>
             <el-table-column
               v-if="isRestoreColumnVisible('restoreScope')"
-              label="恢复范围"
+              label="演练范围"
               min-width="180"
               prop="restoreScope"
               sortable="custom"
@@ -498,13 +492,10 @@
                     恢复演练
                   </AppButton>
                   <AppButton size="small" variant="ghost" @click="markRestore(row.id, 'running')">
-                    运行
-                  </AppButton>
-                  <AppButton size="small" variant="success" @click="markRestore(row.id, 'success')">
-                    成功
+                    人工改为运行中
                   </AppButton>
                   <AppButton size="small" variant="danger" @click="markRestore(row.id, 'failed')">
-                    失败
+                    人工改为失败
                   </AppButton>
                 </div>
               </template>
@@ -534,13 +525,10 @@
                   恢复演练
                 </AppButton>
                 <AppButton size="small" variant="ghost" @click="markRestore(row.id, 'running')">
-                  运行
-                </AppButton>
-                <AppButton size="small" variant="success" @click="markRestore(row.id, 'success')">
-                  成功
+                  人工改为运行中
                 </AppButton>
                 <AppButton size="small" variant="danger" @click="markRestore(row.id, 'failed')">
-                  失败
+                  人工改为失败
                 </AppButton>
               </div>
             </article>
@@ -549,8 +537,8 @@
             v-else-if="!restoreLoading"
             class="mobile-record-list"
             type="empty"
-            title="暂无恢复任务"
-            description="恢复演练或恢复申请创建后会显示在这里。"
+            title="暂无恢复演练任务"
+            description="恢复演练任务创建后会显示在这里；执行只验证临时库，不覆盖生产数据。"
             compact
           />
           <PaginationBar
@@ -682,11 +670,8 @@
                   >
                     运行
                   </AppButton>
-                  <AppButton size="small" variant="success" @click="markImport(row.id, 'success')">
-                    成功
-                  </AppButton>
                   <AppButton size="small" variant="danger" @click="markImport(row.id, 'failed')">
-                    失败
+                    人工改为失败
                   </AppButton>
                   <AppButton
                     size="small"
@@ -742,11 +727,8 @@
                 >
                   运行
                 </AppButton>
-                <AppButton size="small" variant="success" @click="markImport(row.id, 'success')">
-                  成功
-                </AppButton>
                 <AppButton size="small" variant="danger" @click="markImport(row.id, 'failed')">
-                  失败
+                  人工改为失败
                 </AppButton>
                 <AppButton
                   size="small"
@@ -899,11 +881,8 @@
                   >
                     运行
                   </AppButton>
-                  <AppButton size="small" variant="success" @click="markExport(row.id, 'success')">
-                    成功
-                  </AppButton>
                   <AppButton size="small" variant="danger" @click="markExport(row.id, 'failed')">
-                    失败
+                    人工改为失败
                   </AppButton>
                   <AppButton
                     size="small"
@@ -955,11 +934,8 @@
                 >
                   运行
                 </AppButton>
-                <AppButton size="small" variant="success" @click="markExport(row.id, 'success')">
-                  成功
-                </AppButton>
                 <AppButton size="small" variant="danger" @click="markExport(row.id, 'failed')">
-                  失败
+                  人工改为失败
                 </AppButton>
                 <AppButton
                   size="small"
@@ -1037,7 +1013,7 @@
             <template #empty>
               <div class="apple-core-empty-state">
                 <strong>暂无回收站记录</strong>
-                <span>删除后的可恢复数据会进入这里统一管理。</span>
+                <span>这里记录软删除台账；支持的对象会真实恢复到原业务表。</span>
                 <div class="apple-core-empty-state__actions">
                   <AppButton variant="soft" @click="clearRecycleFilters">清空筛选</AppButton>
                 </div>
@@ -1160,7 +1136,7 @@
             class="mobile-record-list"
             type="empty"
             title="暂无回收站记录"
-            description="删除后的可恢复数据会进入这里统一管理。"
+            description="这里记录软删除台账；支持的对象会真实恢复到原业务表，不支持的对象会返回失败。"
             compact
           />
           <PaginationBar
@@ -1191,14 +1167,22 @@
             @export="exportCurrentTab"
           >
             <template #filters>
-              <el-input
+              <el-select
                 v-model="cleanupQuery.module"
                 class="toolbar-select"
                 placeholder="模块"
+                filterable
                 clearable
-                @keyup.enter="handleCleanupSearch"
                 @clear="handleCleanupSearch"
-              />
+                @change="handleCleanupSearch"
+              >
+                <el-option
+                  v-for="option in cleanupModuleOptions"
+                  :key="option.value"
+                  :label="option.label"
+                  :value="option.value"
+                />
+              </el-select>
             </template>
           </TableToolbar>
           <el-table
@@ -1225,7 +1209,9 @@
               width="130"
               prop="module"
               sortable="custom"
-            />
+            >
+              <template #default="{ row }">{{ getCleanupModuleLabel(row.module) }}</template>
+            </el-table-column>
             <el-table-column
               v-if="isCleanupColumnVisible('status')"
               label="状态"
@@ -1265,17 +1251,32 @@
             >
               <template #default="{ row }">{{ formatDate(row.createdAt) }}</template>
             </el-table-column>
-            <el-table-column label="操作" width="210" fixed="right">
+            <el-table-column label="操作" width="350" fixed="right">
               <template #default="{ row }">
                 <div class="table-action-group table-action-group--wrap">
-                  <AppButton size="small" variant="soft" @click="markCleanup(row.id, 'running')">
-                    运行
+                  <AppButton
+                    size="small"
+                    variant="soft"
+                    :loading="previewingCleanupJobId === row.id"
+                    :disabled="!isCleanupExecutable(row) || executingCleanupJobId === row.id"
+                    @click="previewCleanup(row)"
+                  >
+                    预览影响
                   </AppButton>
-                  <AppButton size="small" variant="success" @click="markCleanup(row.id, 'success')">
-                    成功
+                  <AppButton
+                    size="small"
+                    variant="primary"
+                    :loading="executingCleanupJobId === row.id"
+                    :disabled="!isCleanupExecutable(row) || previewingCleanupJobId === row.id"
+                    @click="executeCleanup(row)"
+                  >
+                    执行清理
+                  </AppButton>
+                  <AppButton size="small" variant="soft" @click="markCleanup(row.id, 'running')">
+                    人工改为运行中
                   </AppButton>
                   <AppButton size="small" variant="danger" @click="markCleanup(row.id, 'failed')">
-                    失败
+                    人工改为失败
                   </AppButton>
                 </div>
               </template>
@@ -1285,7 +1286,7 @@
             <article v-for="row in cleanupJobs" :key="row.id" class="mobile-record-card">
               <div class="mobile-record-card__head">
                 <div class="mobile-record-card__title">
-                  <strong>{{ row.module }}</strong>
+                  <strong>{{ getCleanupModuleLabel(row.module) }}</strong>
                   <span>{{ row.approvalNote || row.errorMessage || '暂无说明' }}</span>
                 </div>
                 <JobStatusTag :status="row.status" />
@@ -1305,14 +1306,29 @@
                 </div>
               </div>
               <div class="mobile-record-card__actions">
-                <AppButton size="small" variant="soft" @click="markCleanup(row.id, 'running')">
-                  运行
+                <AppButton
+                  size="small"
+                  variant="soft"
+                  :loading="previewingCleanupJobId === row.id"
+                  :disabled="!isCleanupExecutable(row) || executingCleanupJobId === row.id"
+                  @click="previewCleanup(row)"
+                >
+                  预览影响
                 </AppButton>
-                <AppButton size="small" variant="success" @click="markCleanup(row.id, 'success')">
-                  成功
+                <AppButton
+                  size="small"
+                  variant="primary"
+                  :loading="executingCleanupJobId === row.id"
+                  :disabled="!isCleanupExecutable(row) || previewingCleanupJobId === row.id"
+                  @click="executeCleanup(row)"
+                >
+                  执行清理
+                </AppButton>
+                <AppButton size="small" variant="soft" @click="markCleanup(row.id, 'running')">
+                  人工改为运行中
                 </AppButton>
                 <AppButton size="small" variant="danger" @click="markCleanup(row.id, 'failed')">
-                  失败
+                  人工改为失败
                 </AppButton>
               </div>
             </article>
@@ -1435,21 +1451,23 @@
             >
               <template #default="{ row }">{{ formatDate(row.createdAt) }}</template>
             </el-table-column>
-            <el-table-column label="操作" width="210" fixed="right">
+            <el-table-column label="操作" width="270" fixed="right">
               <template #default="{ row }">
                 <div class="table-action-group table-action-group--wrap">
-                  <AppButton size="small" variant="soft" @click="markDuplicate(row.id, 'running')">
-                    运行
-                  </AppButton>
                   <AppButton
                     size="small"
-                    variant="success"
-                    @click="markDuplicate(row.id, 'success')"
+                    variant="primary"
+                    :loading="executingDuplicateJobId === row.id"
+                    :disabled="!isDuplicateMergeExecutable(row)"
+                    @click="executeDuplicate(row)"
                   >
-                    成功
+                    执行合并
+                  </AppButton>
+                  <AppButton size="small" variant="soft" @click="markDuplicate(row.id, 'running')">
+                    人工改为运行中
                   </AppButton>
                   <AppButton size="small" variant="danger" @click="markDuplicate(row.id, 'failed')">
-                    失败
+                    人工改为失败
                   </AppButton>
                 </div>
               </template>
@@ -1485,14 +1503,20 @@
                 </div>
               </div>
               <div class="mobile-record-card__actions">
-                <AppButton size="small" variant="soft" @click="markDuplicate(row.id, 'running')">
-                  运行
+                <AppButton
+                  size="small"
+                  variant="primary"
+                  :loading="executingDuplicateJobId === row.id"
+                  :disabled="!isDuplicateMergeExecutable(row)"
+                  @click="executeDuplicate(row)"
+                >
+                  执行合并
                 </AppButton>
-                <AppButton size="small" variant="success" @click="markDuplicate(row.id, 'success')">
-                  成功
+                <AppButton size="small" variant="soft" @click="markDuplicate(row.id, 'running')">
+                  人工改为运行中
                 </AppButton>
                 <AppButton size="small" variant="danger" @click="markDuplicate(row.id, 'failed')">
-                  失败
+                  人工改为失败
                 </AppButton>
               </div>
             </article>
@@ -1683,7 +1707,7 @@
             class="mobile-record-list"
             type="empty"
             title="暂无数据字典"
-            description="新增字典项后可在这里维护分组、编码和值。"
+            description="新增字典项后可维护可选项；只有读取该分组和编码的业务代码才会生效。"
             compact
           />
           <PaginationBar
@@ -1734,7 +1758,9 @@
             <template #empty>
               <div class="apple-core-empty-state">
                 <strong>暂无系统参数</strong>
-                <span>系统参数加载后可在这里查看和编辑配置值。</span>
+                <span
+                  >系统参数加载后可查看和编辑配置值；是否生效取决于业务代码是否读取该 Key。</span
+                >
                 <div class="apple-core-empty-state__actions">
                   <AppButton variant="soft" @click="clearParameterFilters">清空筛选</AppButton>
                 </div>
@@ -1831,7 +1857,7 @@
             class="mobile-record-list"
             type="empty"
             title="暂无系统参数"
-            description="系统参数加载后可在这里查看和编辑配置值。"
+            description="系统参数加载后可查看和编辑配置值；未接入读取逻辑的模块不会自动生效。"
             compact
           />
           <PaginationBar
@@ -1886,7 +1912,7 @@
 
     <el-dialog
       v-model="restoreDialogVisible"
-      title="创建恢复任务"
+      title="创建恢复演练任务"
       width="min(560px, calc(100vw - 24px))"
     >
       <el-form label-width="110px">
@@ -1894,7 +1920,7 @@
           <template #label>
             <FieldHelpLabel
               label="备份任务 ID"
-              purpose="指定要从哪一次备份恢复。"
+              purpose="指定要用哪一次备份做临时库恢复演练。"
               example="从备份任务列表复制对应的任务 ID。"
             />
           </template>
@@ -1903,9 +1929,9 @@
         <el-form-item required>
           <template #label>
             <FieldHelpLabel
-              label="恢复范围"
-              purpose="说明这次要恢复哪些数据，避免误恢复整个系统。"
-              example="可以写仅恢复 customers，或恢复 2026-06-21 前的配置。"
+              label="演练范围"
+              purpose="说明这次要演练验证哪些数据；本操作不覆盖生产数据。"
+              example="可以写仅演练 customers，或验证 2026-06-21 前的配置备份。"
             />
           </template>
           <el-input v-model="restoreForm.restoreScope" />
@@ -1914,8 +1940,8 @@
           <template #label>
             <FieldHelpLabel
               label="审批说明"
-              purpose="记录恢复任务为什么被允许执行，方便上线和审计追踪。"
-              example="可以写客户误删数据，已由负责人确认恢复。"
+              purpose="记录恢复演练为什么被允许执行，方便上线和审计追踪。"
+              example="可以写上线前恢复演练，已由负责人确认。"
             />
           </template>
           <el-input v-model="restoreForm.approvalNote" type="textarea" :rows="3" />
@@ -2015,10 +2041,13 @@
             <FieldHelpLabel
               label="包含敏感字段"
               purpose="控制导出结果是否包含手机号、完整码等敏感字段。"
-              example="普通报表不要打开；确需完整资料时先确认权限和审批原因。"
+              example="普通报表不要打开；确需完整资料时必须先启用 sensitive_export 开关。"
             />
           </template>
-          <el-switch v-model="exportForm.containsSensitive" />
+          <el-switch v-model="exportForm.containsSensitive" :disabled="!canCreateSensitiveExport" />
+          <p v-if="!canCreateSensitiveExport" class="form-help-text">
+            sensitive_export 开关未启用，不能创建含敏感字段的导出任务。
+          </p>
         </el-form-item>
       </el-form>
       <template #footer>
@@ -2037,11 +2066,18 @@
           <template #label>
             <FieldHelpLabel
               label="模块"
-              purpose="选择要执行数据清理的模块，避免误清其他业务数据。"
-              example="只清导入失败任务就填 data_import，不要写整个系统。"
+              purpose="选择要执行数据清理的模块，当前真实执行器只支持明确低风险范围。"
+              example="回收站只清理已恢复台账；过期会话只清理 expiresAt < now()；通知日志只清理已读且超过保留期的记录。"
             />
           </template>
-          <el-input v-model="cleanupForm.module" />
+          <el-select v-model="cleanupForm.module" filterable>
+            <el-option
+              v-for="option in cleanupModuleOptions"
+              :key="option.value"
+              :label="option.label"
+              :value="option.value"
+            />
+          </el-select>
         </el-form-item>
         <el-form-item>
           <template #label>
@@ -2062,7 +2098,7 @@
 
     <el-dialog
       v-model="duplicateDialogVisible"
-      title="新建重复数据合并任务"
+      title="新建重复客户合并任务"
       width="min(600px, calc(100vw - 24px))"
     >
       <el-form label-width="120px">
@@ -2070,11 +2106,18 @@
           <template #label>
             <FieldHelpLabel
               label="模块"
-              purpose="选择要合并重复数据的模块。"
-              example="合并重复客户就填 customers，合并重复平台就填 source_platforms。"
+              purpose="选择要合并重复数据的模块，当前真实执行器只支持客户。"
+              example="客户合并会迁移客户关联的 Apple 业务记录，并软删除重复客户。"
             />
           </template>
-          <el-input v-model="duplicateForm.module" />
+          <el-select v-model="duplicateForm.module" filterable>
+            <el-option
+              v-for="option in duplicateMergeModuleOptions"
+              :key="option.value"
+              :label="option.label"
+              :value="option.value"
+            />
+          </el-select>
         </el-form-item>
         <el-form-item>
           <template #label>
@@ -2123,7 +2166,7 @@
           <template #label>
             <FieldHelpLabel
               label="分组"
-              purpose="数据字典所属分组，用来区分客户标签、地区、发货方式等不同选项。"
+              purpose="数据字典所属分组，用来区分客户标签、地区、发货方式等不同选项；只有业务代码读取该分组时才会生效。"
               example="客户标签可用 customer_tags，Apple 地区可用 apple_regions。"
             />
           </template>
@@ -2173,7 +2216,7 @@
           <template #label>
             <FieldHelpLabel
               label="状态"
-              purpose="控制这个字典项是否还能被选择。"
+              purpose="控制这个字典项是否还能被选择；只影响已接入该分组的下拉或规则。"
               example="正在用选启用；废弃选项选停用。"
             />
           </template>
@@ -2209,7 +2252,7 @@
           <template #label>
             <FieldHelpLabel
               label="Key"
-              purpose="系统参数的唯一键名，业务代码会按这个 Key 读取配置。"
+              purpose="系统参数的唯一键名；只有明确读取这个 Key 的业务代码才会生效。"
               example="可以填 apple.low_balance_threshold，创建后不要随意改。"
             />
           </template>
@@ -2229,7 +2272,7 @@
           <template #label>
             <FieldHelpLabel
               label="值 JSON"
-              purpose="系统参数的实际配置值，必须是合法 JSON。"
+              purpose="系统参数的实际配置值，必须是合法 JSON；不会让未接入读取逻辑的模块自动生效。"
               example='简单文本也要写成 JSON，例如 "enabled"；对象可写 {"days":7}。'
             />
           </template>
@@ -2260,6 +2303,7 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import type { Ref } from 'vue';
 import { useRoute } from 'vue-router';
 import { dataCenterApi, userTableViewsApi } from '@/api/system';
+import { useFeatureFlagStore } from '@/stores/featureFlags';
 import type {
   BackupJobQuery,
   DataDictionaryQuery,
@@ -2290,6 +2334,7 @@ import type {
   BackupJobType,
   DataCenterOverview,
   DataCleanupJob,
+  DataCleanupPreview,
   DataDictionary,
   DataDictionaryStatus,
   DataExportJob,
@@ -2318,6 +2363,7 @@ import {
 type LoadOptions = { background?: boolean; force?: boolean };
 
 const route = useRoute();
+const featureFlagStore = useFeatureFlagStore();
 const activeTab = ref(getInitialTab());
 const overview = ref<DataCenterOverview | null>(null);
 const backupTypeDictionaries = ref<DataDictionary[]>([]);
@@ -2362,7 +2408,7 @@ const backupColumnOptions = [
   { label: '创建时间', value: 'createdAt' }
 ];
 const restoreColumnOptions = [
-  { label: '恢复范围', value: 'restoreScope', required: true },
+  { label: '演练范围', value: 'restoreScope', required: true },
   { label: '备份任务', value: 'backupJob' },
   { label: '状态', value: 'status' },
   { label: '审批说明', value: 'approvalNote' },
@@ -2392,6 +2438,9 @@ const exportColumnOptions = [
 const exportModuleOptions = computed(() =>
   buildDataExportModuleOptions(exportModuleDictionaries.value)
 );
+const canCreateSensitiveExport = computed(() =>
+  featureFlagStore.isFeatureEnabled('sensitive_export')
+);
 const recycleColumnOptions = [
   { label: '对象', value: 'objectLabel', required: true },
   { label: '模块', value: 'module' },
@@ -2409,6 +2458,17 @@ const cleanupColumnOptions = [
   { label: '失败原因', value: 'errorMessage' },
   { label: '创建时间', value: 'createdAt' }
 ];
+const cleanupModuleOptions = [
+  { label: '回收站已恢复台账', value: 'recycle_bin' },
+  { label: '过期登录会话', value: 'active_sessions' },
+  { label: '旧定时任务日志', value: 'cron_job_logs' },
+  { label: '已读通知日志', value: 'notification_logs' },
+  { label: '旧平台接口日志', value: 'platform_sync_logs' },
+  { label: '旧错误日志', value: 'error_logs' },
+  { label: '过期导入文件', value: 'data_import_files' },
+  { label: '过期导出文件', value: 'data_exports' }
+];
+const duplicateMergeModuleOptions = [{ label: '客户', value: 'customers' }];
 const duplicateColumnOptions = [
   { label: '模块', value: 'module', required: true },
   { label: '状态', value: 'status' },
@@ -2527,6 +2587,8 @@ const recycleQuery = reactive({
 const cleanupJobs = ref<DataCleanupJob[]>([]);
 const cleanupTotal = ref(0);
 const cleanupLoading = ref(false);
+const previewingCleanupJobId = ref('');
+const executingCleanupJobId = ref('');
 const cleanupDensity = ref<TableDensity>('default');
 const cleanupVisibleColumns = ref<string[]>([]);
 const cleanupSavedViews = ref<UserTableView[]>([]);
@@ -2544,6 +2606,7 @@ const cleanupQuery = reactive({
 const duplicateJobs = ref<DuplicateMergeJob[]>([]);
 const duplicateTotal = ref(0);
 const duplicateLoading = ref(false);
+const executingDuplicateJobId = ref('');
 const duplicateDensity = ref<TableDensity>('default');
 const duplicateVisibleColumns = ref<string[]>([]);
 const duplicateSavedViews = ref<UserTableView[]>([]);
@@ -2609,11 +2672,11 @@ const exportDialogVisible = ref(false);
 const exportForm = reactive({ module: 'customers', fieldsText: '', containsSensitive: false });
 
 const cleanupDialogVisible = ref(false);
-const cleanupForm = reactive({ module: 'common', approvalNote: '' });
+const cleanupForm = reactive({ module: 'recycle_bin', approvalNote: '' });
 
 const duplicateDialogVisible = ref(false);
 const duplicateForm = reactive({
-  module: 'common',
+  module: 'customers',
   primaryObjectId: '',
   duplicateObjectIdsText: '',
   approvalNote: ''
@@ -2672,9 +2735,9 @@ const activeTabMeta = computed(() => {
       tone: 'red'
     },
     restores: {
-      title: '恢复任务',
-      description: '恢复操作必须记录范围和审批说明，避免误覆盖关键数据。',
-      badge: '恢复',
+      title: '恢复演练任务',
+      description: '只把备份恢复到临时库验证，不覆盖当前业务库；必须记录范围和审批说明。',
+      badge: '演练',
       tone: 'orange'
     },
     imports: {
@@ -2691,7 +2754,7 @@ const activeTabMeta = computed(() => {
     },
     recycle: {
       title: '回收站',
-      description: '查看软删除记录、恢复状态和彻底清理入口。',
+      description: '查看软删除记录、真实恢复支持对象和彻底清理回收站记录。',
       badge: '回收',
       tone: 'green'
     },
@@ -2724,6 +2787,7 @@ const activeTabMeta = computed(() => {
 });
 
 onMounted(() => {
+  void featureFlagStore.loadEffectiveFeatureFlags({ force: true });
   void refreshCurrentTab({ force: false });
 });
 
@@ -2988,7 +3052,7 @@ async function loadRestores(options: LoadOptions = {}) {
       restoreTotal.value = result.total;
     },
     fetcher: () => dataCenterApi.listRestoreJobs(params),
-    errorMessage: '加载恢复任务失败',
+    errorMessage: '加载恢复演练任务失败',
     options
   });
 }
@@ -3535,8 +3599,8 @@ async function saveBackupTableView() {
 
 async function saveRestoreTableView() {
   try {
-    const { value } = await ElMessageBox.prompt('请输入视图名称', '保存恢复任务视图', {
-      inputValue: '恢复任务常用视图',
+    const { value } = await ElMessageBox.prompt('请输入视图名称', '保存恢复演练视图', {
+      inputValue: '恢复演练常用视图',
       inputPattern: /^.{1,60}$/,
       inputErrorMessage: '视图名称不能为空，且不超过 60 个字符',
       confirmButtonText: '保存',
@@ -4169,7 +4233,7 @@ async function createBackup() {
   saving.value = true;
   try {
     await dataCenterApi.createBackupJob({ ...backupForm });
-    ElMessage.success('备份任务已创建');
+    ElMessage.info('备份任务已创建，等待执行备份脚本；创建任务本身不会生成备份文件');
     backupDialogVisible.value = false;
     await loadBackups();
     await loadOverview();
@@ -4191,7 +4255,7 @@ async function createRestore() {
       restoreScope: restoreForm.restoreScope,
       approvalNote: restoreForm.approvalNote || null
     });
-    ElMessage.success('恢复任务已创建');
+    ElMessage.info('恢复演练任务已创建，等待执行演练；创建任务本身不会恢复任何数据');
     restoreDialogVisible.value = false;
     await loadRestores();
   } finally {
@@ -4212,7 +4276,7 @@ async function createImport() {
       filePath: importForm.filePath || null,
       remark: importForm.remark || null
     });
-    ElMessage.success('导入任务已创建');
+    ElMessage.info('导入任务已创建，等待执行导入器；创建任务本身不会写入业务数据');
     importDialogVisible.value = false;
     await loadImports();
     await loadOverview();
@@ -4221,7 +4285,8 @@ async function createImport() {
   }
 }
 
-function openExportDialog() {
+async function openExportDialog() {
+  await featureFlagStore.loadEffectiveFeatureFlags({ force: true });
   Object.assign(exportForm, {
     module: getDefaultExportModule(),
     fieldsText: '',
@@ -4233,12 +4298,21 @@ function openExportDialog() {
 async function createExport() {
   saving.value = true;
   try {
+    if (exportForm.containsSensitive) {
+      await featureFlagStore.loadEffectiveFeatureFlags({ force: true });
+
+      if (!canCreateSensitiveExport.value) {
+        ElMessage.warning('sensitive_export 开关未启用，不能创建含敏感字段的导出任务');
+        return;
+      }
+    }
+
     await dataCenterApi.createExportJob({
       module: exportForm.module,
       fields: splitList(exportForm.fieldsText),
       containsSensitive: exportForm.containsSensitive
     });
-    ElMessage.success('导出任务已创建');
+    ElMessage.info('导出任务已创建，等待执行导出器；创建任务本身不会生成导出文件');
     exportDialogVisible.value = false;
     await loadExports();
     await loadOverview();
@@ -4248,7 +4322,7 @@ async function createExport() {
 }
 
 function openCleanupDialog() {
-  Object.assign(cleanupForm, { module: 'common', approvalNote: '' });
+  Object.assign(cleanupForm, { module: 'recycle_bin', approvalNote: '' });
   cleanupDialogVisible.value = true;
 }
 
@@ -4257,9 +4331,10 @@ async function createCleanup() {
   try {
     await dataCenterApi.createCleanupJob({
       module: cleanupForm.module,
+      cleanupScope: buildCleanupScope(cleanupForm.module),
       approvalNote: cleanupForm.approvalNote || null
     });
-    ElMessage.success('数据清理任务已创建');
+    ElMessage.info('数据清理任务已创建，等待执行清理器；创建任务本身不会删除数据');
     cleanupDialogVisible.value = false;
     await loadCleanupJobs();
   } finally {
@@ -4269,7 +4344,7 @@ async function createCleanup() {
 
 function openDuplicateDialog() {
   Object.assign(duplicateForm, {
-    module: 'common',
+    module: 'customers',
     primaryObjectId: '',
     duplicateObjectIdsText: '',
     approvalNote: ''
@@ -4278,15 +4353,24 @@ function openDuplicateDialog() {
 }
 
 async function createDuplicate() {
+  const duplicateObjectIds = splitList(duplicateForm.duplicateObjectIdsText);
+  if (!duplicateForm.primaryObjectId.trim()) {
+    ElMessage.error('请填写主客户 ID');
+    return;
+  }
+  if (duplicateObjectIds.length === 0) {
+    ElMessage.error('请填写至少一个重复客户 ID');
+    return;
+  }
   saving.value = true;
   try {
     await dataCenterApi.createDuplicateMergeJob({
       module: duplicateForm.module,
       primaryObjectId: duplicateForm.primaryObjectId || null,
-      duplicateObjectIds: splitList(duplicateForm.duplicateObjectIdsText),
+      duplicateObjectIds,
       approvalNote: duplicateForm.approvalNote || null
     });
-    ElMessage.success('重复合并任务已创建');
+    ElMessage.info('重复合并任务已创建，等待执行合并器；创建任务本身不会合并业务数据');
     duplicateDialogVisible.value = false;
     await loadDuplicateJobs();
   } finally {
@@ -4325,7 +4409,7 @@ async function saveDictionary() {
         value: dictionaryForm.value || null
       });
     }
-    ElMessage.success('数据字典已保存');
+    ElMessage.info('数据字典已保存；只更新可选项配置，只有读取该分组的业务代码才会生效');
     dictionaryDialogVisible.value = false;
     await loadDictionaries();
     await loadOverview();
@@ -4360,7 +4444,7 @@ async function saveParameter() {
       group: parameterForm.group,
       remark: parameterForm.remark || null
     });
-    ElMessage.success('系统参数已保存');
+    ElMessage.info('系统参数已保存；只有读取该 Key 的业务代码才会生效');
     parameterDialogVisible.value = false;
     await loadParameters();
   } finally {
@@ -4371,7 +4455,7 @@ async function saveParameter() {
 async function markBackup(row: BackupJob, status: DataJobStatus) {
   const errorMessage = await maybeAskFailureReason(status);
   await dataCenterApi.updateBackupJobStatus(row.id, { status, errorMessage });
-  ElMessage.success('备份任务状态已更新');
+  ElMessage.info('备份任务台账状态已更新；未执行备份脚本，成功仍只能由执行器写入');
   await loadBackups();
   await loadOverview();
 }
@@ -4401,7 +4485,7 @@ async function markRestore(id: string, status: DataJobStatus) {
 async function executeRestore(row: RestoreJob) {
   const expectedConfirmText = getRestoreConfirmText(row.id);
   const confirmText = await ElMessageBox.prompt(
-    `请输入 ${expectedConfirmText} 后执行恢复演练。本操作只恢复到临时库验证，不覆盖当前数据库。`,
+    `请输入 ${expectedConfirmText} 后执行恢复演练。本操作只恢复到临时库验证，不覆盖当前业务库或生产数据。`,
     '恢复演练确认',
     {
       confirmButtonText: '执行演练',
@@ -4415,7 +4499,7 @@ async function executeRestore(row: RestoreJob) {
   if (result.status === 'failed') {
     ElMessage.error(result.errorMessage ?? '恢复演练失败');
   } else {
-    ElMessage.success('恢复演练已通过');
+    ElMessage.success('恢复演练已通过，未覆盖生产数据');
   }
   await loadRestores();
   await loadOverview();
@@ -4457,8 +4541,145 @@ async function markCleanup(id: string, status: DataJobStatus) {
   await markGeneric(id, status, dataCenterApi.updateCleanupJobStatus, loadCleanupJobs);
 }
 
+function isCleanupExecutable(row: DataCleanupJob) {
+  const module = normalizeCleanupModule(row.module);
+  return (
+    [
+      'recycle_bin',
+      'active_sessions',
+      'cron_job_logs',
+      'notification_logs',
+      'platform_sync_logs',
+      'error_logs',
+      'data_import_files',
+      'data_exports'
+    ].includes(module) &&
+    row.status !== 'running' &&
+    row.status !== 'success' &&
+    row.status !== 'cancelled'
+  );
+}
+
+function getCleanupExecutionCopy(row: DataCleanupJob) {
+  const module = normalizeCleanupModule(row.module);
+  const message =
+    module === 'active_sessions'
+      ? '将真实清理已过期的后台登录会话，不会删除未过期会话、用户账号或业务数据。确认执行？'
+      : module === 'cron_job_logs'
+        ? '将真实清理超过 365 天的定时任务日志，不会删除任务配置、当前任务状态、用户账号或业务数据。确认执行？'
+        : module === 'notification_logs'
+          ? '将真实清理已读且超过 180 天的通知日志，不会删除未读通知、用户账号或业务数据。确认执行？'
+          : module === 'platform_sync_logs'
+            ? '将真实清理超过 365 天的平台接口日志，不会删除平台授权配置、接口模板、当前联调配置或业务数据。确认执行？'
+            : module === 'error_logs'
+              ? '将真实清理超过 365 天的系统错误日志，不会删除运维配置、当前告警、用户账号或业务数据。确认执行？'
+              : module === 'data_import_files'
+                ? '将真实删除已结束且超过 30 天的数据导入源文件和错误报告，不会删除导入结果或业务数据。确认执行？'
+                : module === 'data_exports'
+                  ? '将真实删除已过期的数据导出文件，并把对应导出任务改为不可下载；不会删除未过期导出文件或业务数据。确认执行？'
+                  : '将真实清理已恢复的回收站台账记录，不会删除客户、订单、Apple ID 等业务表数据。确认执行？';
+  const title =
+    module === 'active_sessions'
+      ? '执行过期会话清理'
+      : module === 'cron_job_logs'
+        ? '执行旧定时任务日志清理'
+        : module === 'notification_logs'
+          ? '执行已读通知日志清理'
+          : module === 'platform_sync_logs'
+            ? '执行旧平台接口日志清理'
+            : module === 'error_logs'
+              ? '执行旧错误日志清理'
+              : module === 'data_import_files'
+                ? '执行过期导入文件清理'
+                : module === 'data_exports'
+                  ? '执行过期导出文件清理'
+                  : '执行回收站清理';
+  return { message, title };
+}
+
+function getCleanupPreviewMessage(row: DataCleanupJob, preview: DataCleanupPreview) {
+  const cutoff = preview.cleanupScope.cutoff;
+  const cutoffText = typeof cutoff === 'string' ? `\n保留截止：${cutoff}` : '';
+  return `${getCleanupModuleLabel(row.module)}预计影响 ${preview.estimatedAffectedCount} 条记录。\n该预览只读，不会修改任何数据。${cutoffText}`;
+}
+
+async function loadCleanupPreview(row: DataCleanupJob) {
+  previewingCleanupJobId.value = row.id;
+  try {
+    return await dataCenterApi.previewCleanupJob(row.id);
+  } finally {
+    previewingCleanupJobId.value = '';
+  }
+}
+
+async function previewCleanup(row: DataCleanupJob) {
+  const preview = await loadCleanupPreview(row);
+  await ElMessageBox.alert(getCleanupPreviewMessage(row, preview), '清理影响预览', {
+    type: 'info'
+  });
+}
+
+async function executeCleanup(row: DataCleanupJob) {
+  const preview = await loadCleanupPreview(row);
+  const { message, title } = getCleanupExecutionCopy(row);
+  await ElMessageBox.confirm(`${message}\n\n${getCleanupPreviewMessage(row, preview)}`, title, {
+    type: 'warning'
+  });
+  executingCleanupJobId.value = row.id;
+  try {
+    const result = await dataCenterApi.executeCleanupJob(row.id);
+    if (result.status === 'failed') {
+      ElMessage.error(result.errorMessage ?? '数据清理执行失败');
+    } else {
+      ElMessage.success(
+        `${getCleanupModuleLabel(row.module)}清理完成，清理 ${result.affectedCount} 条记录`
+      );
+    }
+    await loadCleanupJobs();
+    await loadOverview();
+  } finally {
+    executingCleanupJobId.value = '';
+  }
+}
+
 async function markDuplicate(id: string, status: DataJobStatus) {
   await markGeneric(id, status, dataCenterApi.updateDuplicateMergeJobStatus, loadDuplicateJobs);
+}
+
+function isDuplicateMergeExecutable(row: DuplicateMergeJob) {
+  const module = row.module
+    .trim()
+    .toLowerCase()
+    .replace(/[\s-]+/g, '_');
+  return (
+    (module === 'customer' || module === 'customers') &&
+    row.status !== 'running' &&
+    row.status !== 'success' &&
+    row.status !== 'cancelled'
+  );
+}
+
+async function executeDuplicate(row: DuplicateMergeJob) {
+  await ElMessageBox.confirm(
+    '将把重复客户相关的 Apple 订单、开通记录、售出 Apple ID、续费任务、操作计划项和自动化任务迁移到主客户，并软删除重复客户。确认执行？',
+    '执行客户合并',
+    {
+      type: 'warning'
+    }
+  );
+  executingDuplicateJobId.value = row.id;
+  try {
+    const result = await dataCenterApi.executeDuplicateMergeJob(row.id);
+    if (result.status === 'failed') {
+      ElMessage.error(result.errorMessage ?? '重复客户合并失败');
+    } else {
+      ElMessage.success(`重复客户已合并，影响 ${result.affectedCount} 条记录`);
+    }
+    await loadDuplicateJobs();
+    await loadOverview();
+  } finally {
+    executingDuplicateJobId.value = '';
+  }
 }
 
 async function markGeneric(
@@ -4472,19 +4693,19 @@ async function markGeneric(
 ) {
   const errorMessage = await maybeAskFailureReason(status);
   await updater(id, { status, errorMessage });
-  ElMessage.success('任务状态已更新');
+  ElMessage.info('任务台账状态已更新；未执行任务，成功仍只能由执行器写入');
   await reload();
   await loadOverview();
 }
 
 async function maybeAskFailureReason(status: DataJobStatus) {
   if (status !== 'failed') return null;
-  const result = await ElMessageBox.prompt('请输入失败原因，便于后续排查。', '标记失败', {
+  const result = await ElMessageBox.prompt('请输入失败原因，便于后续排查。', '人工改为失败', {
     inputType: 'textarea',
     confirmButtonText: '确认',
     cancelButtonText: '取消'
   });
-  return result.value || '人工标记失败';
+  return result.value || '人工改为失败';
 }
 
 async function exportCurrentTab() {
@@ -4554,13 +4775,13 @@ async function exportBackups() {
 
 async function exportRestores() {
   await exportDataCenterRows({
-    filenamePrefix: 'data-restore-jobs',
-    label: '恢复任务',
+    filenamePrefix: 'data-restore-drill-jobs',
+    label: '恢复演练任务',
     params: buildRestoreParams(),
     fetcher: dataCenterApi.listRestoreJobs,
     columns: [
       { header: 'ID', value: (row) => row.id },
-      { header: '恢复范围', value: (row) => row.restoreScope },
+      { header: '演练范围', value: (row) => row.restoreScope },
       { header: '备份任务', value: (row) => getBackupJobSummary(row) },
       { header: '状态', value: (row) => getDataJobStatusLabel(row.status) },
       { header: '审批说明', value: (row) => row.approvalNote },
@@ -4818,7 +5039,7 @@ async function downloadImportErrorReport(row: DataImportJob) {
 
 async function restoreRecycle(id: string) {
   await dataCenterApi.restoreRecycleBinRecord(id);
-  ElMessage.success('回收站记录已标记恢复');
+  ElMessage.success('业务对象已恢复，回收站记录已写入恢复时间');
   await loadRecycleBin();
   await loadOverview();
 }
@@ -4855,6 +5076,32 @@ function getImportModuleLabel(module: string) {
 
 function getExportModuleLabel(module: string) {
   return getDataExportModuleLabel(module, exportModuleDictionaries.value);
+}
+
+function getCleanupModuleLabel(module: string) {
+  const normalized = normalizeCleanupModule(module);
+  return cleanupModuleOptions.find((option) => option.value === normalized)?.label ?? module;
+}
+
+function normalizeCleanupModule(module: string) {
+  return module
+    .trim()
+    .toLowerCase()
+    .replace(/[\s-]+/g, '_');
+}
+
+function buildCleanupScope(module: string) {
+  const normalized = normalizeCleanupModule(module);
+  if (normalized === 'active_sessions') return { expiredOnly: true };
+  if (normalized === 'cron_job_logs') return { oldOnly: true, retentionDays: 365 };
+  if (normalized === 'notification_logs') return { readOnly: true, retentionDays: 180 };
+  if (normalized === 'platform_sync_logs') return { oldOnly: true, retentionDays: 365 };
+  if (normalized === 'error_logs') return { oldOnly: true, retentionDays: 365 };
+  if (normalized === 'data_import_files') {
+    return { finishedOnly: true, deleteFiles: true, retentionDays: 30 };
+  }
+  if (normalized === 'data_exports') return { expiredOnly: true, deleteFiles: true };
+  return { restoredOnly: true };
 }
 
 function getDefaultBackupType() {

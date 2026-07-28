@@ -4,44 +4,47 @@
 
 ## 1. 当前仓库信息
 
-| 项目     | 当前值                                                     |
-| -------- | ---------------------------------------------------------- |
-| 分支     | `main`                                                     |
-| 远程仓库 | `https://github.com/wangchaozhuanyong/mairuanjian-api.git` |
-| 提交策略 | 等待用户明确授权后再执行 commit / push                     |
+| 项目     | 当前值                                                 |
+| -------- | ------------------------------------------------------ |
+| 分支     | `codex/replan-admin-ui-framework`                      |
+| 远程仓库 | `git@github.com:wangchaozhuanyong/mairuanjian-api.git` |
+| 提交策略 | 等待用户明确授权后再执行 commit / push                 |
 
-截至当前审查，`npm run git:readiness:verbose` 已通过，候选文件数量为 350 个。
+截至 2026-07-01 00:58 PDT 审查，`npm run git:readiness:verbose` 已通过，候选文件数量为 624 个；工作区仍有待审查改动，未执行 commit / push。
 
 ## 2. 候选文件范围
 
 按顶层目录统计：
 
-| 路径       | 数量 |
-| ---------- | ---- |
-| `apps`     | 291  |
-| `scripts`  | 20   |
-| 根目录     | 15   |
-| `docs`     | 18   |
-| `packages` | 3    |
-| `deploy`   | 2    |
-| `.github`  | 1    |
+| 路径           | 数量 |
+| -------------- | ---- |
+| `apps`         | 402  |
+| `qa-artifacts` | 128  |
+| `scripts`      | 47   |
+| `docs`         | 24   |
+| 根目录         | 16   |
+| `packages`     | 3    |
+| `deploy`       | 2    |
+| `.github`      | 1    |
+| `design`       | 1    |
 
 按扩展名统计：
 
 | 扩展名     | 数量 |
 | ---------- | ---- |
-| `.ts`      | 205  |
-| `.vue`     | 48   |
-| `.sql`     | 25   |
-| `.md`      | 20   |
-| `.json`    | 14   |
-| `.mjs`     | 15   |
-| 无扩展名   | 6    |
-| `.sh`      | 5    |
-| `.yml`     | 3    |
+| `.ts`      | 282  |
+| `.png`     | 122  |
+| `.vue`     | 63   |
+| `.mjs`     | 41   |
+| `.sql`     | 38   |
+| `.md`      | 31   |
+| `.json`    | 15   |
+| 无扩展名   | 8    |
+| `.sh`      | 6    |
+| `.yml`     | 4    |
 | `.conf`    | 2    |
 | `.example` | 2    |
-| `.css`     | 1    |
+| 其他       | 8+   |
 
 ## 3. 本次提交应包含
 
@@ -52,6 +55,7 @@
 - 共享包：`packages/shared`。
 - 部署和运维脚本：`deploy/*`、`scripts/*`。
 - 环境变量示例：`.env.example`、`.env.production.example`。
+- 已确认需要保留的 QA 证据：`qa-artifacts/*`，提交前仍需人工抽查是否包含敏感截图或个人信息。
 
 ## 4. 本次提交不得包含
 
@@ -77,6 +81,7 @@
 
 ```bash
 npm run release:review
+npm run prod:db:diagnose
 npm run git:readiness:verbose
 ```
 
@@ -86,7 +91,7 @@ npm run git:readiness:verbose
 REQUIRE_PROD_ENV=1 REQUIRE_MANUAL_GATES=1 npm run acceptance:launch
 ```
 
-当前由于 Telegram 真实测试和生产域名尚未完成，严格上线验收仍不应视为通过。
+当前 `.env.production` 校验已通过，但这台机器解析不到生产数据库 host，`npm run prod:db:diagnose` 返回 DNS `ENOTFOUND`；严格上线验收仍必须在能访问生产库的服务器或 CI 中重新运行。
 
 ## 6. 建议提交信息
 
@@ -112,7 +117,7 @@ npm run release:review
 npm run git:readiness:verbose
 git add .
 git commit -m "chore: scaffold admin system and launch readiness"
-git push -u origin main
+git push -u origin codex/replan-admin-ui-framework
 ```
 
 执行后确认 `git status --short` 为空，再记录 Git 基线门禁：
@@ -121,13 +126,14 @@ git push -u origin main
 npm run launch:checklist -- \
   --id=git_baseline \
   --status=passed \
-  --evidence="initial commit pushed to origin/main after npm run release:review and npm run git:readiness:verbose passed; working tree clean"
+  --evidence="initial commit pushed to origin/codex/replan-admin-ui-framework after npm run release:review and npm run git:readiness:verbose passed; working tree clean"
 ```
 
 ## 8. 当前不能标记完成的事项
 
-- `telegram_test`：尚未配置真实 Telegram Bot Token / Chat ID 并完成真实测试发送。
-- `prod_env`：`.env.production` 的 `APP_PUBLIC_URL` 和 `CORS_ORIGIN` 仍是占位或本地域名。
-- `git_baseline`：用户尚未明确授权首次 commit / push。
+- `production_database_evidence`：当前机器 DNS 无法解析生产数据库 host，不能读取生产上线清单、Telegram 状态或自动化证据。
+- `git_baseline`：用户尚未明确授权首次 commit / push，生产上线清单也未记录 `git_baseline=passed`。
+- `telegram_test`：半自动首版可后补；如要记录为通过，仍必须配置真实 Telegram Bot Token / Chat ID 并完成真实测试发送。
+- `full_automation_evidence`：Apple 状态/动作/余额 Worker、历史 normal Apple ID、平台业务 API 仍需生产或生产等效环境真实证据。
 
-这三个事项完成前，`npm run launch:gates` 必须继续显示 blocked。
+这些事项完成前，`npm run launch:gates` / `npm run release:blockers` 必须继续显示 blocked 或 deferred，不能把本地 runtime fallback 当作生产证据。

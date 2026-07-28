@@ -5,8 +5,11 @@
   "type": "module",
   "scripts": {
     "dev": "vite --host 0.0.0.0",
+    "dev:v2": "vite --config vite.v2.config.ts --host 0.0.0.0",
     "build": "vue-tsc -b && vite build",
+    "build:v2": "vue-tsc -b && vite build --config vite.v2.config.ts",
     "preview": "vite preview --host 0.0.0.0",
+    "preview:v2": "vite preview --config vite.v2.config.ts --host 0.0.0.0",
     "typecheck": "vue-tsc -b",
     "lint": "eslint \"src/**/*.{ts,vue}\"",
     "test": "echo \"No frontend tests configured yet\""

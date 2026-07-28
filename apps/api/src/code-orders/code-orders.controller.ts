@@ -4,6 +4,7 @@ import type { AuthenticatedUser } from '../auth/auth.types';
 import { CodeOrdersService } from './code-orders.service';
 import type { ConfirmCodeDeliveryDto } from './dto/confirm-code-delivery.dto';
 import type { CreateManualCodeOrderDto } from './dto/create-manual-code-order.dto';
+import type { DeliverCodeOrderExternalDto } from './dto/deliver-code-order-external.dto';
 import type { GenerateDeliveryContentDto } from './dto/generate-delivery-content.dto';
 import type { MarkCodeOrderManualDto } from './dto/mark-code-order-manual.dto';
 import { RealtimeService } from '../realtime/realtime.service';
@@ -115,6 +116,23 @@ export class CodeOrdersController {
       userAgent: this.getHeaderValue(request.headers['user-agent'])
     });
     this.publishCodeOrderEvent('codes.delivery.completed', 'delivered', id);
+    this.publishCodeOrderEvent('codes.inventory.updated', 'delivered', id);
+    return order;
+  }
+
+  @Post(':id/deliver-external')
+  @RequirePermissions('code.order.deliver')
+  async deliverExternal(
+    @Param('id') id: string,
+    @Body() dto: DeliverCodeOrderExternalDto,
+    @CurrentUser() operator: AuthenticatedUser | undefined,
+    @Req() request: RequestWithAuditMeta
+  ) {
+    const order = await this.codeOrdersService.deliverExternal(id, dto, operator, {
+      ip: request.ip,
+      userAgent: this.getHeaderValue(request.headers['user-agent'])
+    });
+    this.publishCodeOrderEvent('codes.delivery.external_completed', 'delivered', id);
     this.publishCodeOrderEvent('codes.inventory.updated', 'delivered', id);
     return order;
   }

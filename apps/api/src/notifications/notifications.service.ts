@@ -1138,8 +1138,13 @@ export class NotificationsService {
       action: 'notification.log.retry',
       objectType: 'notification_log',
       objectId: log.id,
-      afterData: this.toAuditJson({ channel: log.channel, status: 'sent' }),
-      remark: `Retried notification log ${log.id}`
+      afterData: this.toAuditJson({
+        channel: log.channel,
+        status: 'sent',
+        action: 'in_app_notification_restored',
+        externalSenderInvoked: false
+      }),
+      remark: `Restored in-app notification log ${log.id} without external sender`
     });
 
     return this.toLogResponse(updated);
@@ -1574,7 +1579,7 @@ export class NotificationsService {
   }
 
   private async retryTelegramLog(log: NotificationLog, operator?: AuthenticatedUser) {
-    const config = await this.findFirstTelegramConfigOrThrow();
+    const config = await this.findTelegramConfigForRetry(log);
 
     try {
       await this.sendTelegramMessage(config, log.title, log.contentDigest);
@@ -1595,7 +1600,11 @@ export class NotificationsService {
         action: 'notification.log.retry',
         objectType: 'notification_log',
         objectId: log.id,
-        afterData: this.toAuditJson({ channel: 'telegram', status: 'sent' }),
+        afterData: this.toAuditJson({
+          channel: 'telegram',
+          status: 'sent',
+          recipient: config.chatId
+        }),
         remark: `Retried Telegram notification log ${log.id}`
       });
 
@@ -1909,6 +1918,20 @@ export class NotificationsService {
     }
 
     return config;
+  }
+
+  private async findTelegramConfigForRetry(log: NotificationLog) {
+    const recipient = this.normalizeNullableString(log.recipient);
+    if (recipient) {
+      const config = await this.prisma.telegramConfig.findFirst({
+        where: { chatId: recipient, deletedAt: null, enabled: true },
+        orderBy: [{ createdAt: 'desc' }]
+      });
+
+      if (config) return config;
+    }
+
+    return this.findFirstTelegramConfigOrThrow();
   }
 
   private parseLevel(value: unknown, strict: true): NotificationLevel;

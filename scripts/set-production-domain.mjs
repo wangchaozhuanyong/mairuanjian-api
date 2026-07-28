@@ -2,6 +2,8 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 
 const defaultEnvFile = process.env.PROD_ENV_FILE ?? '.env.production';
+const weakValuePattern =
+  /(change_me|replace_with|placeholder|your[-_]?domain|example\.(com|net|org)|localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\]|::1|\.test(?::|\/|$)|\.invalid(?::|\/|$))/i;
 
 function parseArgs(argv) {
   const args = new Map();
@@ -28,17 +30,25 @@ function parseArgs(argv) {
 
 function usage() {
   console.log(`Usage:
-  npm run prod:env:set-domain -- --app-url=https://admin.example.com
-  npm run prod:env:set-domain -- https://admin.example.com
-  npm run prod:env:set-domain -- --app-url=https://admin.example.com --cors-origin=https://admin.example.com,https://api.example.com
-  npm run prod:env:set-domain -- --dry-run --app-url=https://admin.example.com
+  npm run prod:env:set-domain -- --app-url=https://admin.company.com
+  npm run prod:env:set-domain -- https://admin.company.com
+  npm run prod:env:set-domain -- --app-url=https://admin.company.com --cors-origin=https://admin.company.com,https://api.company.com
+  npm run prod:env:set-domain -- --dry-run --app-url=https://admin.company.com
 
 Options:
-  --app-url=URL       Required unless a positional URL is provided. Must use https://
+  --app-url=URL       Required unless a positional URL is provided. Must use a real https:// production domain
   --cors-origin=URLS  Optional comma-separated origins. Defaults to app URL
   --env-file=PATH     Optional env file path. Defaults to PROD_ENV_FILE or .env.production
   --dry-run           Validate and show changed keys without writing
 `);
+}
+
+function assertProductionDomainValue(value, field) {
+  if (weakValuePattern.test(value)) {
+    throw new Error(
+      `${field} must be a real production domain, not a placeholder or local-only value`
+    );
+  }
 }
 
 function normalizeUrl(value, field) {
@@ -58,7 +68,9 @@ function normalizeUrl(value, field) {
   }
 
   url.hash = '';
-  return url.toString().replace(/\/$/, '');
+  const normalized = url.toString().replace(/\/$/, '');
+  assertProductionDomainValue(normalized, field);
+  return normalized;
 }
 
 function normalizeCorsOrigins(value, appUrl) {

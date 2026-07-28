@@ -5,6 +5,17 @@ x-default-logging: &default-logging
     max-file: '${DOCKER_LOG_MAX_FILE:-10}'
 
 services:
+  api:
+    environment:
+      APPLE_WEB_CHECK_DEDICATED_WORKER_ENABLED: 'true'
+      APPLE_WEB_CHECK_PROCESS_ROLE: api
+      APPLE_WEB_CHECK_WORKER_ENABLED: 'false'
+      APPLE_WEB_CHECK_WORKER_RUN_ON_STARTUP: 'false'
+      APPLE_WEB_CHECK_PROXY_SERVER: socks5://sing-box:2080
+      APPLE_WEB_CHECK_SING_BOX_API_URL: http://sing-box:9090
+      APPLE_WEB_CHECK_SING_BOX_SELECTOR: ${APPLE_WEB_CHECK_SING_BOX_SELECTOR:-apple-web}
+      APPLE_WEB_CHECK_SING_BOX_API_SECRET: ${APPLE_WEB_CHECK_SING_BOX_API_SECRET:-}
+
   sing-box:
     image: ghcr.io/sagernet/sing-box:latest
     restart: unless-stopped
@@ -27,13 +38,20 @@ services:
     environment:
       NODE_ENV: production
       APP_PORT: 3000
-      DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}?schema=public
+      DATABASE_URL: ${DATABASE_URL:?set Supabase DATABASE_URL}
       REDIS_HOST: redis
       REDIS_PORT: 6379
       MINIO_ENDPOINT: minio
       MINIO_PORT: 9000
       MINIO_USE_SSL: 'false'
       ATTACHMENT_STORAGE_DIR: uploads
+      APPLE_OFFICIAL_PRICE_POLL_ENABLED: 'false'
+      APPLE_OFFICIAL_PRICE_POLL_RUN_ON_STARTUP: 'false'
+      APPLE_OFFICIAL_PRICE_POLL_BOOTSTRAP_PROVIDERS: 'false'
+      ID_BUSINESS_V2_EXCHANGE_RATE_AUTO_ENABLED: 'false'
+      ID_BUSINESS_V2_EXCHANGE_RATE_RUN_ON_STARTUP: 'false'
+      APPLE_WEB_CHECK_DEDICATED_WORKER_ENABLED: 'true'
+      APPLE_WEB_CHECK_PROCESS_ROLE: dedicated_worker
       APPLE_WEB_CHECK_WORKER_ENABLED: 'true'
       APPLE_WEB_CHECK_WORKER_RUN_ON_STARTUP: 'true'
       APPLE_WEB_CHECK_PROXY_SERVER: socks5://sing-box:2080
@@ -42,9 +60,8 @@ services:
       APPLE_WEB_CHECK_SING_BOX_API_SECRET: ${APPLE_WEB_CHECK_SING_BOX_API_SECRET:-}
     volumes:
       - api_uploads:/app/uploads
+      - api_runtime:/app/.runtime
     depends_on:
-      postgres:
-        condition: service_healthy
       redis:
         condition: service_healthy
       minio:

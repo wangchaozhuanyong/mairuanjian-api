@@ -121,6 +121,10 @@ type MaintenanceWindowWithUsers = MaintenanceWindow & {
   updatedBy: UserSnapshot | null;
 };
 type FeatureFlagWithUser = FeatureFlag & { updatedBy: UserSnapshot | null };
+export type EffectiveFeatureFlagResponse = Pick<
+  FeatureFlag,
+  'key' | 'enabled' | 'config' | 'updatedAt'
+>;
 type AppVersionWithUser = AppVersion & { createdBy: UserSnapshot | null };
 type ParameterWithUser = SystemParameter & { updatedBy: UserSnapshot | null };
 
@@ -231,12 +235,13 @@ const DEFAULT_LAUNCH_CHECKLIST_ITEMS = [
   {
     id: 'code_e2e',
     category: '兑换码',
-    title: '兑换码半自动发货端到端验收',
+    title: '兑换码半自动与外部发货验收',
     priority: 'P0',
     status: 'pending',
     owner: '业务',
     evidence: '',
-    remark: '需验收导入、去重、锁码、发货、防重复和售后'
+    remark:
+      '需验收导入、去重、锁码、人工确认、防重复；如启用外部发货，必须验收真实 HTTP 成功回执和售后补发证据'
   },
   {
     id: 'sensitive_audit',
@@ -393,6 +398,41 @@ export class MaintenanceService {
     }
 
     return [{ [sortField]: sortOrder }, { createdAt: 'desc' }];
+  }
+
+  async listActiveAnnouncements() {
+    const now = new Date();
+    const items = await this.prisma.appAnnouncement.findMany({
+      where: {
+        enabled: true,
+        deletedAt: null,
+        OR: [
+          { startAt: null },
+          {
+            startAt: {
+              lte: now
+            }
+          }
+        ],
+        AND: [
+          {
+            OR: [
+              { endAt: null },
+              {
+                endAt: {
+                  gte: now
+                }
+              }
+            ]
+          }
+        ]
+      },
+      include: this.getAnnouncementInclude(),
+      orderBy: [{ updatedAt: 'desc' }, { createdAt: 'desc' }],
+      take: 5
+    });
+
+    return items.map((item) => this.toAnnouncementResponse(item));
   }
 
   async createAnnouncement(dto: SaveAnnouncementInput, operator?: AuthenticatedUser) {
@@ -648,6 +688,21 @@ export class MaintenanceService {
     );
   }
 
+  async listEffectiveFeatureFlags(): Promise<EffectiveFeatureFlagResponse[]> {
+    return this.prisma.featureFlag.findMany({
+      where: {
+        deletedAt: null
+      },
+      select: {
+        key: true,
+        enabled: true,
+        config: true,
+        updatedAt: true
+      },
+      orderBy: { key: 'asc' }
+    });
+  }
+
   private buildFeatureFlagOrderBy(
     query: ListFeatureFlagsQuery
   ): Prisma.FeatureFlagOrderByWithRelationInput[] {
@@ -780,7 +835,14 @@ export class MaintenanceService {
 
   async saveLaunchChecklist(dto: SaveLaunchChecklistInput, operator?: AuthenticatedUser) {
     const items = this.normalizeLaunchChecklistItems(dto.items ?? DEFAULT_LAUNCH_CHECKLIST_ITEMS);
+    const previousParameter = await this.prisma.systemParameter.findUnique({
+      where: { key: LAUNCH_CHECKLIST_KEY }
+    });
+    const previousItems = this.normalizeLaunchChecklistItems(
+      previousParameter?.value ?? DEFAULT_LAUNCH_CHECKLIST_ITEMS
+    );
     this.assertRequiredManualGatesAreNotWaived(items);
+    this.assertRequiredManualGatesAreNotMarkedPassedFromAdmin(items, previousItems);
     const parameter = await this.saveParameter(
       LAUNCH_CHECKLIST_KEY,
       {
@@ -1230,6 +1292,24 @@ export class MaintenanceService {
     if (waivedGate) {
       throw new BadRequestException(
         `${waivedGate.id} is a first-release P0 gate and cannot be waived`
+      );
+    }
+  }
+
+  private assertRequiredManualGatesAreNotMarkedPassedFromAdmin(
+    items: Array<{ id: string; status: string }>,
+    previousItems: Array<{ id: string; status: string }>
+  ) {
+    const previousStatusById = new Map(previousItems.map((item) => [item.id, item.status]));
+    const newlyPassedGate = items.find(
+      (item) =>
+        REQUIRED_MANUAL_GATE_IDS.includes(item.id) &&
+        item.status === 'passed' &&
+        previousStatusById.get(item.id) !== 'passed'
+    );
+    if (newlyPassedGate) {
+      throw new BadRequestException(
+        `${newlyPassedGate.id} cannot be marked passed from launch checklist page; use npm run launch:checklist after real verification`
       );
     }
   }

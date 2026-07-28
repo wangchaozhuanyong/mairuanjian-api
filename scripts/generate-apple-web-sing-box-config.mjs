@@ -1,8 +1,79 @@
 #!/usr/bin/env node
 import { PrismaClient } from '@prisma/client';
 import { createDecipheriv, createHash } from 'node:crypto';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { existsSync, readFileSync } from 'node:fs';
+import { chmod, mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+
+const inheritedEnvKeys = new Set(Object.keys(process.env));
+const envLoadReports = [];
+
+function readText(filePath) {
+  return readFileSync(filePath, 'utf8');
+}
+
+function parseEnvFile(filePath) {
+  if (!existsSync(filePath)) return new Map();
+
+  const values = new Map();
+  for (const rawLine of readText(filePath).split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith('#') || !line.includes('=')) continue;
+    const index = line.indexOf('=');
+    const key = line.slice(0, index).trim();
+    let value = line.slice(index + 1).trim();
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) continue;
+    if (
+      (value.startsWith('"') && value.endsWith('"')) ||
+      (value.startsWith("'") && value.endsWith("'"))
+    ) {
+      value = value.slice(1, -1);
+    }
+    values.set(key, value);
+  }
+  return values;
+}
+
+function loadEnvFile(filePath, { overrideLoaded = false } = {}) {
+  const env = parseEnvFile(filePath);
+  let appliedCount = 0;
+  let preservedInheritedCount = 0;
+  for (const [key, value] of env.entries()) {
+    if (process.env[key] === undefined || (overrideLoaded && !inheritedEnvKeys.has(key))) {
+      process.env[key] = value;
+      appliedCount += 1;
+    } else if (overrideLoaded && inheritedEnvKeys.has(key)) {
+      preservedInheritedCount += 1;
+    }
+  }
+  envLoadReports.push({
+    path: filePath,
+    exists: existsSync(filePath),
+    keyCount: env.size,
+    appliedCount,
+    preservedInheritedCount
+  });
+}
+
+function loadReleaseEnv() {
+  loadEnvFile('.env');
+  loadEnvFile('.env.production', { overrideLoaded: true });
+}
+
+function printEnvLoadSummary() {
+  console.log('Env precedence: inherited process env > .env.production > .env.');
+  for (const report of envLoadReports) {
+    console.log(
+      `Loaded ${report.path}: ${report.exists ? `${report.appliedCount}/${report.keyCount} keys applied` : 'missing'}${
+        report.preservedInheritedCount
+          ? `, ${report.preservedInheritedCount} inherited keys preserved`
+          : ''
+      }`
+    );
+  }
+}
+
+loadReleaseEnv();
 
 const prisma = new PrismaClient();
 const outputPath = process.env.APPLE_WEB_SING_BOX_CONFIG_PATH || '.runtime/apple-web-sing-box.json';
@@ -14,6 +85,45 @@ const controllerSecret =
   process.env.APPLE_WEB_CHECK_SING_BOX_API_SECRET ||
   process.env.APPLE_WEB_SING_BOX_API_SECRET ||
   '';
+const preferredCountry =
+  normalizeCountryCode(process.env.APPLE_WEB_SING_BOX_DEFAULT_COUNTRY) ||
+  normalizeCountryCode(process.env.APPLE_WEB_CHECK_EXPECTED_COUNTRY) ||
+  parseCountryList(process.env.APPLE_WEB_CHECK_GATEWAY_REGIONS)[0] ||
+  null;
+
+const UTLS_FINGERPRINTS = new Set([
+  'chrome',
+  'firefox',
+  'edge',
+  'safari',
+  '360',
+  'qq',
+  'ios',
+  'android',
+  'random',
+  'randomized'
+]);
+
+function normalizeCountryCode(value) {
+  const normalized = String(value ?? '')
+    .trim()
+    .toUpperCase();
+  return /^[A-Z]{2}$/.test(normalized) ? normalized : null;
+}
+
+function parseCountryList(value) {
+  return String(value ?? '')
+    .split(',')
+    .map(normalizeCountryCode)
+    .filter(Boolean);
+}
+
+function normalizeUtlsFingerprint(value) {
+  const normalized = String(value ?? '')
+    .trim()
+    .toLowerCase();
+  return UTLS_FINGERPRINTS.has(normalized) ? normalized : 'chrome';
+}
 
 function decrypt(value) {
   if (!value) return null;
@@ -96,6 +206,7 @@ function parseTrojan(tag, raw) {
 function parseVless(tag, raw) {
   const url = new URL(raw);
   const security = url.searchParams.get('security');
+  const flow = url.searchParams.get('flow');
   const outbound = {
     type: 'vless',
     tag,
@@ -103,12 +214,19 @@ function parseVless(tag, raw) {
     server_port: parsePort(url.port),
     uuid: decodeURIComponent(url.username)
   };
+  if (flow) {
+    outbound.flow = flow;
+  }
   if (security === 'tls' || security === 'reality') {
     outbound.tls = {
       enabled: true,
       server_name: url.searchParams.get('sni') || url.searchParams.get('serverName') || url.hostname
     };
     if (security === 'reality') {
+      outbound.tls.utls = {
+        enabled: true,
+        fingerprint: normalizeUtlsFingerprint(url.searchParams.get('fp'))
+      };
       outbound.tls.reality = {
         enabled: true,
         public_key: url.searchParams.get('pbk') || url.searchParams.get('publicKey') || undefined,
@@ -121,6 +239,12 @@ function parseVless(tag, raw) {
       type: 'ws',
       path: url.searchParams.get('path') || '/',
       headers: url.searchParams.get('host') ? { Host: url.searchParams.get('host') } : undefined
+    };
+  } else if (url.searchParams.get('type') === 'grpc') {
+    outbound.transport = {
+      type: 'grpc',
+      service_name:
+        url.searchParams.get('serviceName') || url.searchParams.get('service_name') || ''
     };
   }
   return outbound;
@@ -184,6 +308,7 @@ function compact(value) {
 }
 
 async function main() {
+  printEnvLoadSummary();
   if (!Number.isInteger(listenPort) || listenPort <= 0 || listenPort > 65535) {
     throw new Error('APPLE_WEB_SING_BOX_LISTEN_PORT must be a valid port');
   }
@@ -194,15 +319,28 @@ async function main() {
   const items = Array.isArray(parameter?.value?.items) ? parameter.value.items : [];
   const outbounds = [];
   const unsupported = [];
+  let skippedNotAvailable = 0;
+  let preferredOutboundTag = null;
 
   for (const node of items) {
-    if (!node?.id || !node?.rawEncrypted || node.status === 'unavailable') continue;
+    if (!node?.id || !node?.rawEncrypted) continue;
+    if (node.status !== 'available') {
+      skippedNotAvailable += 1;
+      continue;
+    }
     const raw = decrypt(node.rawEncrypted);
     if (!raw) continue;
     try {
       const outbound = toOutbound(node, raw);
       if (outbound) {
         outbounds.push(compact(outbound));
+        if (
+          !preferredOutboundTag &&
+          preferredCountry &&
+          normalizeCountryCode(node.countryCode) === preferredCountry
+        ) {
+          preferredOutboundTag = outbound.tag;
+        }
       } else {
         unsupported.push(node.id);
       }
@@ -232,7 +370,7 @@ async function main() {
         type: 'selector',
         tag: selectorTag,
         outbounds: outbounds.map((item) => item.tag),
-        default: outbounds[0].tag
+        default: preferredOutboundTag ?? outbounds[0].tag
       },
       ...outbounds,
       {
@@ -252,9 +390,10 @@ async function main() {
   };
 
   await mkdir(path.dirname(outputPath), { recursive: true });
-  await writeFile(outputPath, `${JSON.stringify(compact(config), null, 2)}\n`);
+  await writeFile(outputPath, `${JSON.stringify(compact(config), null, 2)}\n`, { mode: 0o600 });
+  await chmod(outputPath, 0o600);
   console.log(
-    `Generated Apple web sing-box config: ${outputPath}; outbounds=${outbounds.length}; unsupported=${unsupported.length}`
+    `Generated Apple web sing-box config: ${outputPath}; mode=0600; outbounds=${outbounds.length}; skipped_not_available=${skippedNotAvailable}; unsupported=${unsupported.length}; preferred_country=${preferredOutboundTag ? preferredCountry : 'fallback'}`
   );
 }
 

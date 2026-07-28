@@ -13,6 +13,13 @@ import { PrismaService } from '../common/prisma/prisma.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import type { CreateAppleAccountStatusCheckDto } from './dto/create-apple-account-status-check.dto';
 
+type AppleStatusPageEvidence = {
+  pageUrl: string;
+  pageTitle: string;
+  pageSummary: string;
+  checkedAt: string;
+};
+
 type StatusCheckWithRelations = AppleAccountStatusCheck & {
   operator?: {
     id: string;
@@ -68,7 +75,13 @@ export class AppleAccountStatusChecksService {
     const checkType = this.parseCheckType(dto.checkType ?? 'manual');
     const resultStatus = this.parseResultStatus(dto.resultStatus);
     const balanceSnapshot = this.normalizeNullableDecimal(dto.balanceSnapshot, 'balanceSnapshot');
-    const remark = this.normalizeNullableString(dto.remark);
+    const applePageEvidence = this.normalizeApplePageEvidence(dto.applePageEvidence, {
+      requireAccountPage: resultStatus === 'normal'
+    });
+    const remark = this.buildRemarkWithApplePageEvidence(
+      this.normalizeNullableString(dto.remark),
+      applePageEvidence
+    );
     const evidenceAttachmentId = this.normalizeNullableString(dto.evidenceAttachmentId);
     const include = this.getInclude();
 
@@ -118,7 +131,8 @@ export class AppleAccountStatusChecksService {
         resultStatus,
         balanceSnapshot: balanceSnapshot?.toString() ?? null,
         remark,
-        evidenceAttachmentId
+        evidenceAttachmentId,
+        applePageEvidence
       }),
       remark: `Created Apple ID status check ${statusCheck.id}`
     });
@@ -209,6 +223,112 @@ export class AppleAccountStatusChecksService {
 
     const normalized = value.trim();
     return normalized || null;
+  }
+
+  private normalizeApplePageEvidence(
+    value: unknown,
+    options: { requireAccountPage?: boolean } = {}
+  ): AppleStatusPageEvidence {
+    const data = this.toRecord(value);
+    if (!data) {
+      throw new BadRequestException(
+        'applePageEvidence from an Apple official page is required for status check'
+      );
+    }
+
+    const pageUrl = this.normalizeAppleOfficialEvidenceUrl(
+      this.getString(data, 'pageUrl') ?? this.getString(data, 'url'),
+      { rejectCredentialPage: options.requireAccountPage === true }
+    );
+    if (!pageUrl) {
+      throw new BadRequestException('applePageEvidence.pageUrl must be an Apple official page URL');
+    }
+
+    const checkedAt = this.normalizeEvidenceTimestamp(
+      this.getString(data, 'checkedAt') ??
+        this.getString(data, 'completedAt') ??
+        this.getString(data, 'finishedAt')
+    );
+    if (!checkedAt) {
+      throw new BadRequestException('applePageEvidence.checkedAt must be a valid timestamp');
+    }
+
+    const pageTitle = this.getString(data, 'pageTitle') ?? '';
+    const pageSummary =
+      this.getString(data, 'pageSummary') ??
+      this.getString(data, 'evidenceSummary') ??
+      this.getString(data, 'summary') ??
+      pageTitle;
+    if (!pageSummary) {
+      throw new BadRequestException('applePageEvidence.pageSummary is required');
+    }
+
+    return {
+      pageUrl,
+      pageTitle,
+      pageSummary: pageSummary.slice(0, 500),
+      checkedAt
+    };
+  }
+
+  private buildRemarkWithApplePageEvidence(
+    remark: string | null,
+    evidence: AppleStatusPageEvidence
+  ) {
+    const evidenceRemark = [
+      'Apple官网证据',
+      `url=${evidence.pageUrl}`,
+      `checkedAt=${evidence.checkedAt}`,
+      evidence.pageTitle ? `title=${evidence.pageTitle}` : null,
+      `summary=${evidence.pageSummary}`
+    ]
+      .filter(Boolean)
+      .join('；');
+    return [remark, evidenceRemark].filter(Boolean).join('\n');
+  }
+
+  private normalizeAppleOfficialEvidenceUrl(
+    value: string | null,
+    options: { rejectCredentialPage?: boolean } = {}
+  ) {
+    if (!value) return null;
+    try {
+      const url = new URL(value);
+      const hostname = url.hostname.toLowerCase();
+      if (
+        url.protocol !== 'https:' ||
+        (hostname !== 'apple.com' && !hostname.endsWith('.apple.com'))
+      ) {
+        return null;
+      }
+      if (options.rejectCredentialPage && this.isAppleCredentialPageUrl(url)) {
+        return null;
+      }
+      return `${url.origin}${url.pathname}`;
+    } catch {
+      return null;
+    }
+  }
+
+  private isAppleCredentialPageUrl(url: URL) {
+    return /\/(sign-?in|auth|authorize)\b/i.test(url.pathname);
+  }
+
+  private normalizeEvidenceTimestamp(value: string | null) {
+    if (!value) return null;
+    const date = new Date(value);
+    return Number.isNaN(date.getTime()) ? null : date.toISOString();
+  }
+
+  private toRecord(value: unknown): Record<string, unknown> | null {
+    return value && typeof value === 'object' && !Array.isArray(value)
+      ? (value as Record<string, unknown>)
+      : null;
+  }
+
+  private getString(data: Record<string, unknown>, key: string) {
+    const value = data[key];
+    return typeof value === 'string' && value.trim() ? value.trim() : null;
   }
 
   private toAuditJson(data: unknown) {

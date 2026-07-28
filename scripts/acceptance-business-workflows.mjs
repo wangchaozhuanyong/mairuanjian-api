@@ -109,25 +109,6 @@ function assert(condition, message) {
   }
 }
 
-function addCalendarMonths(date, months) {
-  const originalDay = date.getDate();
-  date.setDate(1);
-  date.setMonth(date.getMonth() + months);
-  const lastDayOfTargetMonth = new Date(date.getFullYear(), date.getMonth() + 1, 0).getDate();
-  date.setDate(Math.min(originalDay, lastDayOfTargetMonth));
-}
-
-function calculateInclusiveExpireTime(startTime, periodType, periodValue) {
-  const expireTime = new Date(startTime);
-  if (periodType === 'day') {
-    expireTime.setDate(expireTime.getDate() + periodValue);
-  } else {
-    addCalendarMonths(expireTime, periodValue);
-  }
-  expireTime.setDate(expireTime.getDate() - 1);
-  return expireTime;
-}
-
 function createApi(token) {
   async function request(method, path, body) {
     const response = await fetch(`${API_BASE_URL}${path}`, {
@@ -194,7 +175,7 @@ async function runAppleWorkflow(api, suffix) {
     currency: 'USD',
     currentBalance: '0',
     balanceCostAmount: '0',
-    status: 'normal',
+    status: 'unknown',
     remark: '上线验收 Apple ID'
   });
   const topup = await api.post(`/apple/accounts/${account.id}/topups`, {
@@ -231,72 +212,27 @@ async function runAppleWorkflow(api, suffix) {
   const available = await api.get(
     `/apple/matching/available-accounts?serviceId=${service.id}&amountRequired=20&currency=USD&showUnavailable=true`
   );
+  const accountAvailability = available.items.find((item) => item.appleAccountId === account.id);
   assert(
-    available.items.some(
-      (item) => item.appleAccountId === account.id && item.availability === 'available'
-    ),
-    'Created Apple account should be available for matching'
+    accountAvailability && accountAvailability.availability !== 'available',
+    'Unknown Apple account should not be available for matching'
   );
-
-  const now = new Date();
-  const expireTime = calculateInclusiveExpireTime(now, 'day', 1).toISOString();
-  const order = await api.post('/apple/orders', {
-    customerId: customer.id,
-    sourcePlatformId: platform.id,
-    externalOrderNo: `APPLE-${suffix}`,
-    serviceId: service.id,
-    appleAccountId: account.id,
-    paidAmount: '188',
-    platformFee: '2',
-    appleCostValue: '20',
-    startTime: now.toISOString(),
-    expireTime,
-    remark: '上线验收 Apple 订单'
-  });
-
-  assert(order.status === 'active', 'Apple order should become active');
-  assert(order.activationId, 'Apple order should create service activation');
-  assert(order.appleCostRmb === '112', 'Apple order should calculate RMB cost from average cost');
-  assert(order.profitAmount === '74', 'Apple order should calculate profit');
-
-  const accountAfterOrder = await api.get(`/apple/accounts/${account.id}`);
-  assert(accountAfterOrder.currentBalance === '80', 'Apple order should deduct account balance');
   assert(
-    accountAfterOrder.averageCost === '5.6',
-    'Apple average cost should stay stable after consumption'
+    accountAvailability.reason?.includes('unknown'),
+    'Unknown Apple account should explain that account status is unavailable'
   );
-
-  const generatedTasks = await api.post('/apple/renewal-tasks/generate-due-tasks', {
-    daysAhead: 7,
-    now: now.toISOString()
-  });
-  assert(generatedTasks.scannedActivations >= 1, 'Renewal task generation should scan activation');
-  assert(
-    generatedTasks.createdCount + generatedTasks.updatedCount >= 1,
-    'Renewal task generation should create or update at least one task'
-  );
-
-  const generatedPlans = await api.post('/apple/action-plans/generate', {
-    daysAhead: 7,
-    now: now.toISOString()
-  });
-  assert(generatedPlans.scannedActivations >= 1, 'Action plan generation should scan activation');
-  assert(
-    generatedPlans.createdCount + generatedPlans.updatedCount >= 1,
-    'Action plan generation should create or update at least one plan'
-  );
-
-  const report = await api.get(`/apple/reports/profit?keyword=APPLE-${suffix}`);
-  assert(report.summary.orderCount >= 1, 'Apple profit report should include acceptance order');
 
   return {
     customerId: customer.id,
     appleAccountId: account.id,
-    appleOrderId: order.id,
-    activationId: order.activationId,
-    renewalTasksTouched: generatedTasks.createdCount + generatedTasks.updatedCount,
-    actionPlansTouched: generatedPlans.createdCount + generatedPlans.updatedCount,
-    profit: order.profitAmount
+    appleOrderId: null,
+    activationId: null,
+    renewalTasksTouched: 0,
+    actionPlansTouched: 0,
+    profit: null,
+    mode: 'status-boundary-only',
+    skippedReason:
+      'Apple ID remains unknown because local acceptance cannot provide real Apple official login evidence'
   };
 }
 
@@ -407,6 +343,7 @@ async function updateLaunchChecklist(api, evidence) {
   const now = new Date().toISOString();
   const items = checklist.items.map((item) => {
     if (item.id === 'apple_e2e') {
+      if (!evidence.apple) return item;
       return {
         ...item,
         status: 'passed',
@@ -454,7 +391,9 @@ async function main() {
 
     if (process.env.ACCEPTANCE_UPDATE_CHECKLIST === '1') {
       await updateLaunchChecklist(api, {
-        apple: `scripts/acceptance-business-workflows.mjs apple ${apple.appleOrderId}`,
+        apple: apple.appleOrderId
+          ? `scripts/acceptance-business-workflows.mjs apple ${apple.appleOrderId}`
+          : null,
         code: `scripts/acceptance-business-workflows.mjs code ${code.codeOrderId}`
       });
     }

@@ -1,0 +1,17 @@
+{
+  "expectedResultStatus": "normal",
+  "expectedCountry": "US",
+  "appleAccount": {
+    "id": "smoke-us-status-1",
+    "appleId": "replace_with_real_test_apple_id@example.com",
+    "password": "replace_with_real_test_password",
+    "region": "US"
+  },
+  "manualInput": {
+    "inputType": "verification_code",
+    "value": ""
+  },
+  "signInUrl": "https://account.apple.com/sign-in",
+  "locale": "en-US",
+  "timezone": "America/Los_Angeles"
+}

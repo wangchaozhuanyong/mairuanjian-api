@@ -213,7 +213,7 @@
             <FieldHelpLabel
               label="模板名称"
               purpose="发货模板的内部名称，员工选择模板时会看到它。"
-              example="可以填兑换码自动发货模板、售后补发模板、手工说明模板。"
+              example="可以填兑换码半自动发货内容模板、外部发货成功回执模板、手工说明模板。"
             />
           </template>
           <el-input v-model.trim="form.name" />
@@ -657,7 +657,7 @@ async function saveTemplate() {
       await messageTemplatesApi.create(payload);
     }
 
-    ElMessage.success('发货模板已保存');
+    ElMessage.info('发货模板已保存；只影响后续生成发货内容，不会自动发送给客户或平台');
     dialogVisible.value = false;
     await loadTemplates({ force: true });
   } catch (error) {
@@ -670,7 +670,7 @@ async function saveTemplate() {
 async function removeTemplate(template: MessageTemplate) {
   try {
     await ElMessageBox.confirm(
-      `确认删除发货模板「${template.name}」吗？删除后自动发货和售后补发不能再选择这个模板，历史发货记录不受影响。`,
+      `确认删除发货模板「${template.name}」吗？删除后半自动发货内容生成、外部发货回执和售后补发不能再选择这个模板，历史发货记录不受影响。`,
       '删除发货模板',
       {
         type: 'warning',

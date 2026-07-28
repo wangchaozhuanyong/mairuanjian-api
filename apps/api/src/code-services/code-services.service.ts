@@ -9,6 +9,7 @@ import type {
   CodePlatformMapping,
   CodeService,
   CodeServiceStatus,
+  PlatformSyncLog,
   Prisma
 } from '@prisma/client';
 import { AuditLogsService } from '../audit-logs/audit-logs.service';
@@ -16,6 +17,11 @@ import type { AuthenticatedUser } from '../auth/auth.types';
 import { getListCacheKey } from '../common/cache/list-cache-key';
 import { TimedMemoryCache } from '../common/cache/timed-memory-cache';
 import { getPagination, type PaginationQuery } from '../common/pagination';
+import {
+  type CodeDeliveryAdapterValue,
+  getCodeDeliveryAdapterParameterKey,
+  getCodeExternalDeliveryEndpointBlockReason
+} from '../common/platform-delivery-adapter';
 import { PrismaService } from '../common/prisma/prisma.service';
 import type { CreateCodePlatformMappingDto } from './dto/create-code-platform-mapping.dto';
 import type { CreateCodeServiceDto } from './dto/create-code-service.dto';
@@ -158,6 +164,11 @@ export class CodeServicesService {
 
   async create(dto: CreateCodeServiceDto, operator?: AuthenticatedUser) {
     this.assertRequiredString(dto.name, 'name');
+    if ((this.parseDeliveryMode(dto.deliveryMode, true) ?? 'semi_auto') === 'auto') {
+      throw new BadRequestException(
+        'deliveryMode=auto must be enabled after platform mappings exist and each mapped platform has a verified external delivery adapter'
+      );
+    }
     const data = this.buildCreateData(dto, operator);
     const service = await this.prisma.codeService.create({ data });
 
@@ -183,6 +194,12 @@ export class CodeServicesService {
 
     if (!existingService) {
       throw new NotFoundException('Code service not found');
+    }
+
+    const requestedDeliveryMode =
+      dto.deliveryMode === undefined ? undefined : this.parseDeliveryMode(dto.deliveryMode, true);
+    if (requestedDeliveryMode === 'auto') {
+      await this.assertAutoDeliveryModeReady(existingService.id);
     }
 
     const data = this.buildUpdateData(dto, operator);
@@ -653,7 +670,11 @@ export class CodeServicesService {
       return undefined;
     }
 
-    if (value === 'auto' || value === 'semi_auto' || value === 'manual') {
+    if (value === 'auto') {
+      return value satisfies CodeDeliveryMode;
+    }
+
+    if (value === 'semi_auto' || value === 'manual') {
       return value satisfies CodeDeliveryMode;
     }
 
@@ -662,6 +683,161 @@ export class CodeServicesService {
     }
 
     return undefined;
+  }
+
+  private async assertAutoDeliveryModeReady(serviceId: string) {
+    const mappings = await this.prisma.codePlatformMapping.findMany({
+      where: {
+        serviceId,
+        enabled: true,
+        platform: {
+          deletedAt: null,
+          status: 'active'
+        }
+      },
+      select: {
+        platformId: true,
+        platform: {
+          select: {
+            name: true
+          }
+        }
+      }
+    });
+
+    const mappedPlatforms = Array.from(
+      new Map(
+        mappings.map((mapping) => [
+          mapping.platformId,
+          {
+            id: mapping.platformId,
+            name: mapping.platform.name
+          }
+        ])
+      ).values()
+    );
+
+    if (!mappedPlatforms.length) {
+      throw new BadRequestException(
+        'deliveryMode=auto requires at least one enabled platform mapping before it can be enabled'
+      );
+    }
+
+    const adapterKeys = mappedPlatforms.map((platform) =>
+      getCodeDeliveryAdapterParameterKey(platform.id)
+    );
+    const adapterParameters = await this.prisma.systemParameter.findMany({
+      where: { key: { in: adapterKeys } },
+      select: { key: true, value: true, updatedAt: true }
+    });
+    const adapterParameterByKey = new Map(adapterParameters.map((item) => [item.key, item]));
+    const notReady: string[] = [];
+
+    for (const platform of mappedPlatforms) {
+      const adapterParameter = adapterParameterByKey.get(
+        getCodeDeliveryAdapterParameterKey(platform.id)
+      );
+      const adapter = this.normalizeDeliveryAdapterValue(adapterParameter?.value);
+      if (!this.isDeliveryAdapterConfigured(adapter)) {
+        notReady.push(`${platform.name}: 未配置真实外部发货 Adapter`);
+        continue;
+      }
+      const endpointBlockReason = getCodeExternalDeliveryEndpointBlockReason(
+        adapter.endpointUrl as string
+      );
+      if (endpointBlockReason) {
+        notReady.push(`${platform.name}: ${endpointBlockReason}`);
+        continue;
+      }
+
+      const recentLogs = await this.prisma.platformSyncLog.findMany({
+        where: {
+          platform: platform.id,
+          syncType: 'code_delivery_external',
+          status: 'success',
+          requestCount: { gt: 0 },
+          ...(adapterParameter?.updatedAt
+            ? {
+                OR: [
+                  { finishedAt: { gte: adapterParameter.updatedAt } },
+                  { finishedAt: null, createdAt: { gte: adapterParameter.updatedAt } }
+                ]
+              }
+            : {})
+        },
+        orderBy: [{ finishedAt: 'desc' }, { createdAt: 'desc' }],
+        take: 20
+      });
+      const verifiedLog = recentLogs.find((log) => this.isVerifiedExternalDeliveryEvidenceLog(log));
+
+      if (!verifiedLog) {
+        notReady.push(`${platform.name}: 当前 Adapter 配置后没有真实 HTTP 成功回执日志`);
+      }
+    }
+
+    if (notReady.length) {
+      throw new BadRequestException(
+        `deliveryMode=auto requires verified external delivery evidence for every enabled mapped platform: ${notReady.join(
+          '；'
+        )}`
+      );
+    }
+  }
+
+  private isVerifiedExternalDeliveryEvidenceLog(
+    log: Pick<PlatformSyncLog, 'metadata' | 'requestCount' | 'status' | 'syncType'>
+  ) {
+    if (
+      log.status !== 'success' ||
+      log.syncType !== 'code_delivery_external' ||
+      log.requestCount <= 0
+    ) {
+      return false;
+    }
+
+    const metadata = this.toObject(log.metadata);
+    const httpStatus = typeof metadata?.httpStatus === 'number' ? metadata.httpStatus : null;
+
+    return (
+      metadata?.action === 'code_delivery_external' &&
+      metadata.endpointConfigured === true &&
+      metadata.requestBlockedBeforeHttp === false &&
+      httpStatus !== null &&
+      httpStatus >= 200 &&
+      httpStatus < 300
+    );
+  }
+
+  private normalizeDeliveryAdapterValue(value: unknown): CodeDeliveryAdapterValue {
+    const data = this.toObject(value) ?? {};
+    return {
+      endpointUrl: this.normalizeNullableString(this.getStringValue(data.endpointUrl)),
+      authMode: this.parseDeliveryAdapterAuthMode(data.authMode),
+      accessTokenEncrypted: this.normalizeNullableString(
+        this.getStringValue(data.accessTokenEncrypted)
+      ),
+      accessTokenTail: this.normalizeNullableString(this.getStringValue(data.accessTokenTail)),
+      updatedAt: this.normalizeNullableString(this.getStringValue(data.updatedAt))
+    };
+  }
+
+  private isDeliveryAdapterConfigured(value: CodeDeliveryAdapterValue) {
+    return Boolean(value.endpointUrl && (value.authMode === 'none' || value.accessTokenEncrypted));
+  }
+
+  private parseDeliveryAdapterAuthMode(value: unknown) {
+    if (value === 'none' || value === 'bearer' || value === 'x_api_key') return value;
+    return 'bearer';
+  }
+
+  private toObject(value: unknown) {
+    return value && typeof value === 'object' && !Array.isArray(value)
+      ? (value as Record<string, unknown>)
+      : null;
+  }
+
+  private getStringValue(value: unknown) {
+    return typeof value === 'string' ? value : null;
   }
 
   private parseStatus(value: unknown, strict: boolean) {

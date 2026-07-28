@@ -241,6 +241,45 @@ describe('MaintenanceService', () => {
     expect(prisma.appAnnouncement.count).toHaveBeenCalled();
   });
 
+  it('lists only active announcements for the global admin banner', async () => {
+    const { service, prisma } = createService();
+
+    const result = await service.listActiveAnnouncements();
+
+    expect(result).toHaveLength(1);
+    expect(result[0]?.title).toBe('维护公告');
+    expect(prisma.appAnnouncement.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          enabled: true,
+          deletedAt: null,
+          OR: expect.arrayContaining([
+            { startAt: null },
+            {
+              startAt: {
+                lte: expect.any(Date)
+              }
+            }
+          ]),
+          AND: expect.arrayContaining([
+            expect.objectContaining({
+              OR: expect.arrayContaining([
+                { endAt: null },
+                {
+                  endAt: {
+                    gte: expect.any(Date)
+                  }
+                }
+              ])
+            })
+          ])
+        }),
+        take: 5,
+        orderBy: [{ updatedAt: 'desc' }, { createdAt: 'desc' }]
+      })
+    );
+  });
+
   it('applies whitelisted feature flag sorting', async () => {
     const { service, prisma } = createService();
 
@@ -263,6 +302,27 @@ describe('MaintenanceService', () => {
       })
     );
     expect(prisma.featureFlag.count).toHaveBeenCalled();
+  });
+
+  it('lists effective feature flags for runtime gating', async () => {
+    const { service, prisma } = createService();
+
+    const result = await service.listEffectiveFeatureFlags();
+
+    expect(result).toHaveLength(1);
+    expect(result[0]?.key).toBe('sensitive_export');
+    expect(prisma.featureFlag.findMany).toHaveBeenCalledWith({
+      where: {
+        deletedAt: null
+      },
+      select: {
+        key: true,
+        enabled: true,
+        config: true,
+        updatedAt: true
+      },
+      orderBy: { key: 'asc' }
+    });
   });
 
   it('applies whitelisted app version sorting', async () => {
@@ -440,5 +500,81 @@ describe('MaintenanceService', () => {
         user
       )
     ).rejects.toThrow('telegram_test is a first-release P0 gate and cannot be waived');
+  });
+
+  it('rejects marking first-release manual gates as passed from generic checklist save', async () => {
+    const { service, prisma } = createService();
+
+    await expect(
+      service.saveLaunchChecklist(
+        {
+          items: [
+            {
+              id: 'prod_env',
+              category: '部署',
+              title: '生产环境变量',
+              priority: 'P0',
+              status: 'passed',
+              owner: '技术',
+              evidence: 'typed in admin page',
+              remark: '不能绕过脚本'
+            }
+          ]
+        },
+        user
+      )
+    ).rejects.toThrow(
+      'prod_env cannot be marked passed from launch checklist page; use npm run launch:checklist after real verification'
+    );
+    expect(prisma.systemParameter.upsert).not.toHaveBeenCalled();
+  });
+
+  it('keeps already verified manual gates passed when saving checklist edits', async () => {
+    const { service, prisma } = createService();
+    const passedGate = {
+      id: 'prod_env',
+      category: '部署',
+      title: '生产环境变量',
+      priority: 'P0',
+      status: 'passed',
+      owner: '技术',
+      evidence: 'npm run prod:env:check passed via launch:checklist',
+      remark: '脚本已校验'
+    };
+    const persistedParameter = {
+      id: '55555555-5555-4555-8555-555555555555',
+      key: 'maintenance_launch_checklist',
+      value: [passedGate],
+      group: 'maintenance',
+      remark: '上线检查清单',
+      updatedByUserId: user.id,
+      createdAt: now,
+      updatedAt: now,
+      updatedBy: userSnapshot
+    };
+    (prisma.systemParameter.findUnique as jest.Mock)
+      .mockResolvedValueOnce(persistedParameter)
+      .mockResolvedValueOnce(persistedParameter);
+
+    const result = await service.saveLaunchChecklist(
+      {
+        items: [
+          {
+            ...passedGate,
+            remark: '页面只补充备注'
+          }
+        ]
+      },
+      user
+    );
+
+    expect(result.items[0]).toEqual(
+      expect.objectContaining({
+        id: 'prod_env',
+        status: 'passed',
+        remark: '页面只补充备注'
+      })
+    );
+    expect(prisma.systemParameter.upsert).toHaveBeenCalled();
   });
 });

@@ -66,6 +66,7 @@ export interface GenerateActionPlansDto {
 }
 
 export interface CompleteActionPlanDto {
+  confirmManualCompletion?: boolean;
   mainNote?: string | null;
 }
 
@@ -901,6 +902,7 @@ export class AppleActionPlansService {
   }
 
   async complete(id: string, dto: CompleteActionPlanDto, operator?: AuthenticatedUser) {
+    this.assertManualCompletionConfirmed(dto.confirmManualCompletion);
     const plan = await this.prisma.$transaction(async (tx) => {
       const existing = await tx.appleAccountActionPlan.findUnique({
         where: { id }
@@ -935,17 +937,28 @@ export class AppleActionPlansService {
     await this.auditLogsService.create({
       userId: operator?.id,
       module: 'apple_action_plan',
-      action: 'apple_action_plan.complete',
+      action: 'apple_action_plan.manual_complete',
       objectType: 'apple_action_plan',
       objectId: plan.id,
       afterData: this.toAuditJson({
+        completionSource: 'manual_operator_confirmation',
+        confirmManualCompletion: true,
+        externalRequestSent: false,
         status: plan.status,
         mainNote: plan.mainNote
       }),
-      remark: `Completed Apple action plan ${plan.id}`
+      remark: `Manually confirmed Apple action plan ${plan.id}`
     });
 
     return this.get(plan.id);
+  }
+
+  private assertManualCompletionConfirmed(value: unknown) {
+    if (value !== true) {
+      throw new BadRequestException(
+        'Manual Apple action plan completion requires confirmManualCompletion=true; Apple official actions must use Apple automation workers or official-page evidence'
+      );
+    }
   }
 
   buildPlanSnapshot(input: ActionPlanSnapshotInput): ActionPlanSnapshot {

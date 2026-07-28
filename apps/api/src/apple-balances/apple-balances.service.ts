@@ -19,6 +19,7 @@ import type { AuthenticatedUser } from '../auth/auth.types';
 import { FieldEncryptionService } from '../common/crypto/field-encryption.service';
 import { getPagination, type PaginationQuery } from '../common/pagination';
 import { PrismaService } from '../common/prisma/prisma.service';
+import { verifySensitiveAccessApproval } from '../common/sensitive-access-approval';
 import type { CreateAppleBalanceAdjustmentDto } from './dto/create-apple-balance-adjustment.dto';
 import type { CreateAppleBalanceConsumptionDto } from './dto/create-apple-balance-consumption.dto';
 import type { CreateAppleBalanceTopupDto } from './dto/create-apple-balance-topup.dto';
@@ -410,6 +411,15 @@ export class AppleBalancesService {
       throw new NotFoundException('Gift card code not found');
     }
 
+    const approved = await verifySensitiveAccessApproval(this.prisma, {
+      approvalId: dto.approvalId,
+      requesterId: operator?.id,
+      module: 'apple_balance',
+      fieldName: 'giftCardCode',
+      objectType: 'apple_balance_topup',
+      objectId: topup.id
+    });
+
     await this.prisma.sensitiveAccessLog.create({
       data: {
         userId: operator?.id,
@@ -418,7 +428,7 @@ export class AppleBalancesService {
         objectType: 'apple_balance_topup',
         objectId: topup.id,
         accessReason: reason,
-        approved: true,
+        approved,
         ip: requestMeta?.ip,
         userAgent: requestMeta?.userAgent
       }
@@ -434,7 +444,9 @@ export class AppleBalancesService {
         appleAccountId: topup.appleAccountId,
         field: 'giftCardCode',
         giftCardCodeTail: topup.giftCardCodeTail,
-        reason
+        reason,
+        approved,
+        approvalId: dto.approvalId?.trim() || null
       }),
       ip: requestMeta?.ip,
       userAgent: requestMeta?.userAgent,
@@ -703,7 +715,7 @@ export class AppleBalancesService {
       avgCostBefore: topup.avgCostBefore.toString(),
       avgCostAfter: topup.avgCostAfter.toString(),
       hasGiftCardCode: Boolean(topup.giftCardCodeEncrypted),
-      giftCardCode: this.fieldEncryptionService.decrypt(topup.giftCardCodeEncrypted),
+      giftCardCode: topup.giftCardCodeTail ? `****${topup.giftCardCodeTail}` : null,
       giftCardCodeTail: topup.giftCardCodeTail,
       remark: topup.remark,
       createdAt: topup.createdAt

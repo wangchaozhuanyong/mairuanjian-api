@@ -3,7 +3,7 @@
     title="系统配置"
     group="系统配置"
     phase="Phase 13"
-    description="集中管理系统公告、维护模式、版本信息、更新日志、功能开关、菜单配置、主题配置和系统参数。"
+    description="集中管理系统公告、维护模式、版本信息、更新日志、功能开关配置、菜单配置、主题配置和系统参数。"
   >
     <template #actions>
       <AppButton @click="() => refreshCurrentTab({ force: true })">刷新</AppButton>
@@ -20,7 +20,7 @@
             维护{{ overview?.maintenanceModeEnabled ? '开启' : '关闭' }}
           </StatusChip>
           <StatusChip tone="orange"
-            >功能开关 {{ overview?.enabledFeatureFlagCount ?? '-' }}</StatusChip
+            >开关配置 {{ overview?.enabledFeatureFlagCount ?? '-' }}</StatusChip
           >
           <StatusChip tone="purple">版本 {{ overview?.latestVersion?.version ?? '-' }}</StatusChip>
         </div>
@@ -451,7 +451,7 @@
           </div>
         </el-tab-pane>
 
-        <el-tab-pane label="功能开关" name="flags">
+        <el-tab-pane label="开关配置" name="flags">
           <TableToolbar
             v-model:keyword="flagQuery.keyword"
             v-model:status="flagQuery.enabled"
@@ -590,7 +590,7 @@
           <div v-else-if="!flagsLoading" class="mobile-record-list">
             <div class="apple-core-empty-state">
               <strong>暂无功能开关</strong>
-              <span>新增功能开关后可在这里控制模块启停。</span>
+              <span>新增开关配置后，只有已接入对应 key 的业务代码才会读取生效。</span>
             </div>
           </div>
           <PaginationBar
@@ -736,7 +736,7 @@
           <div v-else-if="!versionsLoading" class="mobile-record-list">
             <div class="apple-core-empty-state">
               <strong>暂无版本记录</strong>
-              <span>登记版本后可追踪发布时间和影响模块。</span>
+              <span>登记版本后可追踪发布时间和影响模块；登记记录不会触发代码部署。</span>
             </div>
           </div>
           <PaginationBar
@@ -899,8 +899,8 @@
 
         <el-tab-pane label="菜单配置" name="menu">
           <ConfigEditor
-            title="菜单配置"
-            description="控制菜单折叠、隐藏模块、固定模块等后台菜单体验参数。"
+            title="菜单运行时配置"
+            description="保存后 AdminLayout 会读取并应用：支持 collapsedByDefault、showBadges、hiddenModules、pinnedModules、hiddenSections、sectionOrder、moduleOrder；系统配置入口会保留，避免误隐藏后无法恢复。"
             :model-value="menuConfigText"
             :loading="menuConfigLoading"
             @update:model-value="menuConfigText = $event"
@@ -910,8 +910,8 @@
 
         <el-tab-pane label="主题配置" name="theme">
           <ConfigEditor
-            title="主题配置"
-            description="控制后台主色、密度、侧边栏样式、表格样式等体验参数。"
+            title="主题运行时配置"
+            description="保存后 AdminLayout 会读取并应用：支持 primaryColor、primaryStrongColor、density、darkSidebar、tableStripe；颜色只接受 #RRGGBB，非法值会回退默认主题。"
             :model-value="themeConfigText"
             :loading="themeConfigLoading"
             @update:model-value="themeConfigText = $event"
@@ -1057,7 +1057,7 @@
           <div v-else-if="!parametersLoading" class="mobile-record-list">
             <div class="apple-core-empty-state">
               <strong>暂无系统参数</strong>
-              <span>新增参数后可集中管理维护配置。</span>
+              <span>新增参数后可集中管理配置；是否生效取决于业务代码是否读取该 key。</span>
             </div>
           </div>
           <PaginationBar
@@ -1080,7 +1080,7 @@
           <template #label>
             <FieldHelpLabel
               label="标题"
-              purpose="公告标题，用户或员工第一眼看到的内容。"
+              purpose="公告标题，后台用户或员工第一眼看到的内容。"
               example="可以写系统维护通知、版本升级公告。"
             />
           </template>
@@ -1117,7 +1117,7 @@
           <template #label>
             <FieldHelpLabel
               label="启用"
-              purpose="控制这条公告是否对用户或员工展示。"
+              purpose="控制这条公告是否在后台全局公告带展示。"
               example="确认文案无误后启用；草稿或过期公告关闭。"
             />
           </template>
@@ -1164,7 +1164,7 @@
 
     <el-dialog
       v-model="flagDialogVisible"
-      :title="flagForm.id ? '编辑功能开关' : '新增功能开关'"
+      :title="flagForm.id ? '编辑功能开关配置' : '新增功能开关配置'"
       width="min(560px, calc(100vw - 24px))"
     >
       <el-form label-width="90px">
@@ -1172,7 +1172,7 @@
           <template #label>
             <FieldHelpLabel
               label="编码"
-              purpose="功能开关的唯一代码，前端或后端按它判断功能是否开启。"
+              purpose="功能开关配置的唯一代码，只有已接入该 key 的前端或后端代码才会读取。"
               example="可以填 code.auto_delivery、apple.automation。"
             />
           </template>
@@ -1182,8 +1182,8 @@
           <template #label>
             <FieldHelpLabel
               label="名称"
-              purpose="功能开关的显示名称，方便员工理解控制的是哪个功能。"
-              example="可以填兑换码自动发货、Apple ID 自动化任务。"
+              purpose="功能开关配置的显示名称，方便员工理解它预留给哪个功能读取。"
+              example="可以填兑换码外部发货门禁、Apple ID 自动化与人工任务。"
             />
           </template>
           <el-input v-model="flagForm.name" />
@@ -1192,8 +1192,8 @@
           <template #label>
             <FieldHelpLabel
               label="启用"
-              purpose="控制这个功能开关是否生效。"
-              example="新功能测试通过后开启；有故障时可临时关闭。"
+              purpose="保存这个开关配置的启用状态，不代表未接入业务代码的模块会自动被拦截。"
+              example="已接入该 key 的功能测试通过后开启；有故障时可临时关闭。"
             />
           </template>
           <el-switch v-model="flagForm.enabled" />
@@ -1235,7 +1235,7 @@
           <template #label>
             <FieldHelpLabel
               label="版本号"
-              purpose="登记本次发布或变更的版本编号。"
+              purpose="登记本次发布或变更的版本编号；这是发布台账，不会触发代码部署。"
               example="可以填 0.1.1、2026.06.21。"
             />
           </template>
@@ -1255,7 +1255,7 @@
           <template #label>
             <FieldHelpLabel
               label="状态"
-              purpose="标记这个版本当前处于草稿、已发布还是废弃。"
+              purpose="标记这个版本记录当前处于草稿、已发布还是废弃，不会自动部署或回滚代码。"
               example="还没上线选草稿；已经上线选已发布；回滚废弃选已废弃。"
             />
           </template>
@@ -1282,7 +1282,7 @@
           <template #label>
             <FieldHelpLabel
               label="发布时间"
-              purpose="记录版本正式发布时间。"
+              purpose="记录版本正式发布时间；只有真实上线后再填写实际时间。"
               example="正式上线时选择实际发布时间；草稿可以留空。"
             />
           </template>
@@ -1322,7 +1322,7 @@
           <template #label>
             <FieldHelpLabel
               label="参数 key"
-              purpose="系统参数唯一键名，代码会按它读取配置。"
+              purpose="系统参数唯一键名；只有明确读取该 key 的业务代码才会生效。"
               example="可以填 maintenance.banner 或 code.low_stock_threshold。"
             />
           </template>
@@ -1332,7 +1332,7 @@
           <template #label>
             <FieldHelpLabel
               label="值 JSON"
-              purpose="系统参数的配置值，必须是合法 JSON。"
+              purpose="系统参数的配置值，必须是合法 JSON；不会让未接入读取逻辑的模块自动生效。"
               example='简单开关可填 true，对象可填 {"days":7}。'
             />
           </template>
@@ -1662,9 +1662,9 @@ const activeTabMeta = computed(() => {
       tone: modeForm.enabled ? 'red' : 'green'
     },
     flags: {
-      title: '功能开关',
-      description: '管理功能启停和灰度配置，避免临时开关散落在代码里。',
-      badge: '开关',
+      title: '功能开关配置',
+      description: '保存可审计的开关配置；只有业务代码读取对应 key 后才会实际控制功能。',
+      badge: '配置',
       tone: 'orange'
     },
     versions: {
@@ -1680,15 +1680,15 @@ const activeTabMeta = computed(() => {
       tone: 'blue'
     },
     menu: {
-      title: '菜单配置',
-      description: '维护菜单配置 JSON，用于控制后台菜单展示和入口顺序。',
-      badge: '菜单',
+      title: '菜单配置库',
+      description: '保存菜单配置 JSON；当前后台菜单未读取该配置，不能当成已生效的菜单控制。',
+      badge: '配置',
       tone: 'neutral'
     },
     theme: {
-      title: '主题配置',
-      description: '保存主题配置 JSON，保持视觉参数可控可追溯。',
-      badge: '主题',
+      title: '主题配置库',
+      description: '保存主题配置 JSON；当前后台主题未读取该配置，不能当成已生效的主题切换。',
+      badge: '配置',
       tone: 'cyan'
     },
     parameters: {
@@ -2877,7 +2877,7 @@ async function saveMode() {
       endAt: modeForm.endAt || null
     });
     applyMode(mode);
-    ElMessage.success('维护模式已保存');
+    ElMessage.info('维护模式已保存；当前作用于后台前端路由守卫，不等同于 Nginx/CDN/API 网关级拦截');
     await loadOverview();
   } finally {
     modeSaving.value = false;
@@ -2926,7 +2926,7 @@ async function saveFeatureFlag() {
     } else {
       await maintenanceApi.createFeatureFlag(payload);
     }
-    ElMessage.success('功能开关已保存');
+    ElMessage.info('功能开关配置已保存；只代表运行时配置已更新，未接入业务代码的模块不会自动生效');
     flagDialogVisible.value = false;
     await loadFeatureFlags();
     await loadOverview();
@@ -2943,7 +2943,11 @@ async function toggleFeatureFlag(row: FeatureFlag) {
     config: row.config ?? {}
   });
   Object.assign(row, updated);
-  ElMessage.success(updated.enabled ? '功能开关已启用' : '功能开关已停用');
+  ElMessage.info(
+    updated.enabled
+      ? '功能开关配置已启用；只代表运行时配置已开启，具体业务仍以已接入的路由守卫/按钮门禁为准'
+      : '功能开关配置已停用；已接入的业务入口会按运行时配置拦截'
+  );
   await loadOverview();
 }
 
@@ -2970,7 +2974,7 @@ async function saveAppVersion() {
       impactModules: splitList(versionForm.impactModulesText),
       releasedAt: versionForm.releasedAt || null
     });
-    ElMessage.success('版本已登记');
+    ElMessage.info('版本记录已登记；只更新发布台账，不会触发代码部署或回滚');
     versionDialogVisible.value = false;
     await Promise.all([loadAppVersions(), loadChangelogs(), loadOverview()]);
   } finally {
@@ -2987,7 +2991,7 @@ async function saveMenuConfig() {
       value,
       remark: '系统配置菜单配置'
     });
-    ElMessage.success('菜单配置已保存');
+    ElMessage.success('菜单配置已保存，后台菜单会按运行时配置刷新');
   } finally {
     menuConfigLoading.value = false;
   }
@@ -3002,7 +3006,7 @@ async function saveThemeConfig() {
       value,
       remark: '系统配置主题配置'
     });
-    ElMessage.success('主题配置已保存');
+    ElMessage.success('主题配置已保存，后台主题会按运行时配置刷新');
   } finally {
     themeConfigLoading.value = false;
   }
@@ -3047,7 +3051,7 @@ async function saveSystemParameter() {
         remark: parameterForm.remark || null
       });
     }
-    ElMessage.success('系统参数已保存');
+    ElMessage.info('系统参数已保存；只有读取该 key 的业务代码才会生效');
     parameterDialogVisible.value = false;
     await loadSystemParameters();
   } finally {

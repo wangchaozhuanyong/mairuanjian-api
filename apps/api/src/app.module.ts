@@ -22,11 +22,13 @@ import { CodeOrdersModule } from './code-orders/code-orders.module';
 import { CodeAfterSalesModule } from './code-after-sales/code-after-sales.module';
 import { CodeReportsModule } from './code-reports/code-reports.module';
 import { CodeServicesModule } from './code-services/code-services.module';
+import { LegacyBusinessReadOnlyInterceptor } from './common/interceptors/legacy-business-read-only.interceptor';
 import { PrismaModule } from './common/prisma/prisma.module';
 import { validateEnv } from './config/env.validation';
 import { CustomersModule } from './customers/customers.module';
 import { DataCenterModule } from './data-center/data-center.module';
 import { ExchangeRatesModule } from './exchange-rates/exchange-rates.module';
+import { IdBusinessV2Module } from './id-business-v2/id-business-v2.module';
 import { MaintenanceModule } from './maintenance/maintenance.module';
 import { MessageTemplatesModule } from './message-templates/message-templates.module';
 import { NotificationsModule } from './notifications/notifications.module';
@@ -64,6 +66,7 @@ import { UsersModule } from './users/users.module';
     CustomersModule,
     DataCenterModule,
     ExchangeRatesModule,
+    IdBusinessV2Module,
     MaintenanceModule,
     SourcePlatformsModule,
     MessageTemplatesModule,
@@ -83,6 +86,10 @@ import { UsersModule } from './users/users.module';
   ],
   controllers: [AppController],
   providers: [
+    {
+      provide: APP_INTERCEPTOR,
+      useClass: LegacyBusinessReadOnlyInterceptor
+    },
     {
       provide: APP_INTERCEPTOR,
       useClass: SensitiveActionAuditInterceptor

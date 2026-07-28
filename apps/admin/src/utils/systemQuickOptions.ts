@@ -169,8 +169,12 @@ export const systemQuickOptionGroups: SystemQuickOptionGroupConfig[] = [
 
 export const defaultSecurityIpScopes: SecurityIpScopeOption[] = [
   { value: 'admin', label: '后台' },
-  { value: 'api', label: 'API' },
-  { value: 'automation', label: '自动化' }
+  { value: 'api', label: 'API' }
+];
+
+const legacySecurityIpScopes: SecurityIpScopeOption[] = [
+  ...defaultSecurityIpScopes,
+  { value: 'automation', label: '自动化（保留，未接入守卫）' }
 ];
 
 export const defaultPlatformAuthModes: PlatformAuthModeOption[] = [
@@ -237,6 +241,9 @@ export const defaultAttachmentPurposes: DataModuleOption[] = [
 ];
 
 const supportedSecurityIpScopes = new Set<IpWhitelistScope>(
+  legacySecurityIpScopes.map((item) => item.value)
+);
+const enforcedSecurityIpScopes = new Set<IpWhitelistScope>(
   defaultSecurityIpScopes.map((item) => item.value)
 );
 const supportedPlatformAuthModes = new Set<PlatformAuthMode>(
@@ -459,7 +466,22 @@ export function isSystemQuickOptionCode(key: SystemQuickOptionGroupKey, value: s
 export function buildSecurityIpScopeOptions(
   dictionaries: DataDictionary[]
 ): SecurityIpScopeOption[] {
-  return buildFixedOptions(dictionaries, isSecurityIpScope, defaultSecurityIpScopes);
+  const configured = dictionaries.filter(
+    (item): item is DataDictionary & { code: IpWhitelistScope } =>
+      isSecurityIpScope(item.code) && enforcedSecurityIpScopes.has(item.code)
+  );
+
+  if (!configured.length) {
+    return defaultSecurityIpScopes;
+  }
+
+  return configured
+    .filter((item) => item.status === 'active')
+    .sort((left, right) => left.sortOrder - right.sortOrder)
+    .map((item) => ({
+      value: item.code,
+      label: item.label
+    }));
 }
 
 export function buildPlatformAuthModeOptions(
@@ -534,7 +556,7 @@ export function getSecurityIpScopeLabel(value: string, dictionaries: DataDiction
   if (!isSecurityIpScope(value)) {
     return value;
   }
-  return getFixedLabel(value, dictionaries, defaultSecurityIpScopes);
+  return getFixedLabel(value, dictionaries, legacySecurityIpScopes);
 }
 
 export function getPlatformAuthModeLabel(value: PlatformAuthMode, dictionaries: DataDictionary[]) {

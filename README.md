@@ -19,7 +19,7 @@
 - Prisma schema、迁移和 seed 基础结构
 - PostgreSQL、Redis、MinIO 的 Docker Compose
 - 共享类型包 `packages/shared`
-- Git remote：`https://github.com/wangchaozhuanyong/mairuanjian-api.git`
+- Git remote：`git@github.com:wangchaozhuanyong/mairuanjian-api.git`
 - ESLint / Prettier 工程质量工具
 - 后端环境变量校验、统一响应、统一异常处理和 PrismaService
 - Phase 1 身份权限底座：users / roles / permissions / audit_logs schema、JWT auth、RBAC guard、默认角色权限 seed
@@ -52,7 +52,7 @@
 
 - 后端：NestJS + TypeScript
 - ORM：Prisma
-- 数据库：PostgreSQL
+- 数据库：Supabase PostgreSQL
 - 队列：Redis + BullMQ
 - 前端：Vue 3 + Vite + TypeScript + Element Plus
 - 包管理器：npm workspaces
@@ -183,11 +183,9 @@ http://localhost:5374
 docs/DEPLOYMENT.md
 ```
 
-当前公网线上入口不是本地 Docker Compose 入口：前端在 Cloudflare Pages，后端 API 由 AWS 服务器上的 PM2 应用 `mairuanjian-api` 承载，Nginx 反代到服务器本机 `127.0.0.1:3100`。后端线上发布使用 `npm run deploy:api`，它会同步 API 构建产物、执行 Prisma migration、重启 PM2，并验证公网 API 新路由返回 401 而不是 404。
+AWS/EC2 运行入口已经退役，V2 禁止连接旧 AWS 地址、旧域名和旧 Supabase 项目。当前可验证运行链路是本机 V2 前端与 API连接独立 Supabase 项目；Cloudflare Pages 仍可作为前端托管方案，但新的长期公网 API 主机尚未配置。
 
-```bash
-npm run deploy:api
-```
+`npm run deploy:api` 只保留为非 AWS SSH/PM2 主机的通用发布入口。它要求私密部署配置显式声明 `SERVER_PROVIDER`，并拒绝 `aws`、`amazon` 或 `ec2`。在新的非 AWS API 主机和公网域名确认前，不得执行远端发布。
 
 前端 Pages 发布使用：
 
@@ -211,6 +209,8 @@ npm run deploy:admin
 
 ```bash
 npm run prod:config:example
+npm run check:cloud-independence
+npm run check:cloud-independence:strict
 ```
 
 生产启动前生成并填写：
@@ -255,6 +255,7 @@ npm run launch:checklist -- --list
 npm run release:review
 npm run release:ready
 npm run release:blockers
+npm run prod:db:diagnose
 ```
 
 `launch:status` 是只读速览命令，用来查看 Phase 16/17/18 未完成项、第一版上线策略、生产环境变量校验状态和 Git 状态，不会修改数据库、发送通知或启动服务。
@@ -265,9 +266,13 @@ npm run release:blockers
 
 `release:review` 是只读发布审查聚合命令，会集中输出 `launch:status`、`launch:gates`、上线检查清单手工项和 `git:readiness:verbose`。它不会写数据库、发送通知、提交或推送代码；如果 `prod_env`、`git_baseline` 等首发硬门禁仍 blocked，就不能视为生产已就绪。
 
-`release:ready` 是 strict 发布就绪门禁命令，也不会修改文件、数据库或 Git；`FIRST_RELEASE_MODE=semi_auto` 时允许 Telegram 后补，但仍会在生产 env、上线检查清单硬门禁或 Git 安全检查未通过时返回失败退出码。正式上线前必须以它通过作为硬门禁之一。
+`release:ready` 是 strict 发布就绪门禁命令，也不会修改文件、数据库或 Git；`FIRST_RELEASE_MODE=semi_auto` 时允许 Telegram 后补，但仍会在生产 env、上线检查清单硬门禁、发布阻塞项或 Git 安全检查未通过时返回失败退出码。正式上线前必须以它通过作为硬门禁之一。
 
 `release:blockers` 是只读阻塞项行动清单命令，会按当前状态列出还差哪些门禁、负责人、处理动作、验证命令和证据记录命令。它不会替代 `release:ready`，只用于快速安排下一步。
+
+`prod:db:diagnose` 是只读生产数据库连通性诊断命令，会按外部进程环境变量 > `.env.production` > `.env` 加载配置，输出脱敏数据库目标、DNS、TCP 和 Prisma `SELECT 1` 结果，不打印数据库用户名、密码或完整连接串。生产证据不可读时，先用它区分 DNS、网络、SSL/凭据或权限问题。
+
+`automation:evidence-status:strict` 是只读自动化证据硬门禁。它不会登录 Apple、不会请求外部平台、不会写数据库；但只要生产库不可达、Apple 官网状态/余额/动作证据不完整、历史 `normal` Apple ID 缺官网证据，或平台业务 API 缺当前配置指纹下的真实成功日志，就会返回失败退出码。
 
 `prod:env:review` 是只读生产环境变量审查命令，会展示公开域名和密钥状态摘要，但不会打印任何真实密钥。它用于配置真实域名前后复核 `.env.production`，最终仍以 `npm run prod:env:check` 和 strict 上线验收为准。
 
@@ -275,12 +280,12 @@ npm run release:blockers
 
 拿到真实生产域名后，可以用 `npm run prod:env:set-domain -- --app-url=https://your-domain.com` 更新 `.env.production` 的 `APP_PUBLIC_URL` 和 `CORS_ORIGIN`。先加 `--dry-run` 可以只验证不写入；脚本不会打印或改动生产密钥。
 
-`acceptance:launch` 已包含 `launch:gates` 和 `git:readiness`。本地默认只展示手工门禁状态；设置 `REQUIRE_PROD_ENV=1` 或 `REQUIRE_MANUAL_GATES=1` 时，会改用 `launch:gates:strict`，让生产 env、Telegram 真实测试或上线检查清单手工项未完成时直接失败。如果只想单独检查提交前是否会误带 `.env`、备份、上传文件、构建产物、Telegram Bot Token 或常见密钥，可以单独运行 `npm run git:readiness`；首次提交前建议运行 `npm run git:readiness:verbose` 查看候选文件摘要。
+`acceptance:launch` 已包含 `launch:gates` 和 `git:readiness`。本地默认只展示手工门禁状态；设置 `REQUIRE_PROD_ENV=1` 或 `REQUIRE_MANUAL_GATES=1` 时，会先执行 `npm run release:ready`，再改用 `launch:gates:strict`，让生产 env、发布阻塞项、生产库证据、Telegram 真实测试或上线检查清单手工项未完成时直接失败。如果只想单独检查提交前是否会误带 `.env`、备份、上传文件、构建产物、Telegram Bot Token 或常见密钥，可以单独运行 `npm run git:readiness`；首次提交前建议运行 `npm run git:readiness:verbose` 查看候选文件摘要。
 
 本地 `acceptance:launch` 会把缺少真实生产域名的 `.env.production` 视为外部门禁提示，不阻断本地等效验收。预发布或生产等效验收时使用：
 
 ```bash
-REQUIRE_PROD_ENV=1 npm run acceptance:launch
+REQUIRE_PROD_ENV=1 REQUIRE_MANUAL_GATES=1 npm run acceptance:launch
 ```
 
 `lint` 使用 ESLint，`format:check` 使用 Prettier。

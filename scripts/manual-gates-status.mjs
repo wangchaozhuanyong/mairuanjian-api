@@ -15,6 +15,8 @@ const checklistTitles = {
   prod_env: '生产 .env.production 无占位密钥',
   git_baseline: '确认 Git 基线、提交和推送策略'
 };
+const inheritedEnvKeys = new Set(Object.keys(process.env));
+const envLoadReports = [];
 
 function readText(path) {
   return readFileSync(path, 'utf8');
@@ -43,19 +45,48 @@ function parseEnvFile(path) {
   return values;
 }
 
-function loadLocalEnv() {
-  const env = parseEnvFile('.env');
+function loadEnvFile(path, { overrideLoaded = false } = {}) {
+  const env = parseEnvFile(path);
+  let appliedCount = 0;
+  let preservedInheritedCount = 0;
   for (const [key, value] of env.entries()) {
-    if (process.env[key] === undefined) {
+    if (process.env[key] === undefined || (overrideLoaded && !inheritedEnvKeys.has(key))) {
       process.env[key] = value;
+      appliedCount += 1;
+    } else if (overrideLoaded && inheritedEnvKeys.has(key)) {
+      preservedInheritedCount += 1;
     }
   }
-  return env;
+  envLoadReports.push({
+    path,
+    exists: existsSync(path),
+    keyCount: env.size,
+    appliedCount,
+    preservedInheritedCount
+  });
+}
+
+function loadReleaseEnv() {
+  loadEnvFile('.env');
+  loadEnvFile('.env.production', { overrideLoaded: true });
+}
+
+function printEnvLoadSummary() {
+  console.log('Env precedence: inherited process env > .env.production > .env.');
+  for (const report of envLoadReports) {
+    console.log(
+      `Loaded ${report.path}: ${report.exists ? `${report.appliedCount}/${report.keyCount} keys applied` : 'missing'}${
+        report.preservedInheritedCount
+          ? `, ${report.preservedInheritedCount} inherited keys preserved`
+          : ''
+      }`
+    );
+  }
 }
 
 function getReleaseMode() {
   const productionEnv = parseEnvFile('.env.production');
-  return (productionEnv.get('FIRST_RELEASE_MODE') || process.env.FIRST_RELEASE_MODE || '').trim();
+  return (process.env.FIRST_RELEASE_MODE || productionEnv.get('FIRST_RELEASE_MODE') || '').trim();
 }
 
 function canDeferTelegramGate() {
@@ -237,6 +268,7 @@ function printChecklist(items, options = {}) {
   const deferredIds = options.deferredIds ?? new Set();
   const runtimePassedIds = options.runtimePassedIds ?? new Set();
   const runtimeFailedIds = options.runtimeFailedIds ?? new Set();
+  const runtimeFailureDetails = options.runtimeFailureDetails ?? new Map();
   const databaseAvailable = options.databaseAvailable ?? true;
 
   console.log('Launch checklist manual items:');
@@ -248,6 +280,10 @@ function printChecklist(items, options = {}) {
 
     if (runtimeFailedIds.has(id)) {
       console.log(`  - ${id}: runtime-failed | ${title}`);
+      const detail = runtimeFailureDetails.get(id);
+      if (detail) {
+        console.log(`    runtime detail: ${detail}`);
+      }
       if (item?.status) {
         console.log(`    stored checklist status: ${item.status}`);
       }
@@ -290,13 +326,19 @@ function printChecklist(items, options = {}) {
 function gitReadinessStatus() {
   const result = run(process.execPath, ['scripts/git-readiness.mjs']);
   const status = run('git', ['status', '--short', '--untracked-files=all']);
-  const hasChanges = Boolean(status.stdout.trim());
+  const scanOk = result.status === 0;
+  const statusOk = status.status === 0;
+  const hasChanges = statusOk && Boolean(status.stdout.trim());
 
   return {
-    ok: result.status === 0 && status.status === 0 && !hasChanges,
-    detail: hasChanges
-      ? 'Working tree has uncommitted or untracked files.'
-      : `${result.stderr || result.stdout}`.trim()
+    ok: scanOk && statusOk && !hasChanges,
+    detail: !scanOk
+      ? `${result.stderr || result.stdout}`.trim()
+      : !statusOk
+        ? `${status.stderr || status.stdout}`.trim()
+        : hasChanges
+          ? 'Git readiness scan passed, but working tree has uncommitted or untracked files pending review.'
+          : `${result.stderr || result.stdout}`.trim()
   };
 }
 
@@ -315,7 +357,7 @@ function checklistBlockers(items, deferredIds = new Set(), runtimePassedIds = ne
 }
 
 async function main() {
-  loadLocalEnv();
+  loadReleaseEnv();
   const telegramDeferred = canDeferTelegramGate();
   const deferredChecklistIds = telegramDeferred ? new Set(['telegram_test']) : new Set();
   const production = productionEnvStatus();
@@ -323,10 +365,14 @@ async function main() {
   const git = gitReadinessStatus();
   const runtimePassedIds = new Set();
   if (production.ok) runtimePassedIds.add('prod_env');
-  if (git.ok) runtimePassedIds.add('git_baseline');
   const runtimeFailedIds = new Set();
+  const runtimeFailureDetails = new Map();
   if (!production.ok) runtimeFailedIds.add('prod_env');
-  if (!git.ok) runtimeFailedIds.add('git_baseline');
+  if (!production.ok) runtimeFailureDetails.set('prod_env', production.detail);
+  if (!git.ok) {
+    runtimeFailedIds.add('git_baseline');
+    runtimeFailureDetails.set('git_baseline', git.detail);
+  }
   const blockers = [];
 
   if (!production.ok) blockers.push('production env');
@@ -336,6 +382,7 @@ async function main() {
 
   console.log('Manual launch gates');
   console.log('===================');
+  printEnvLoadSummary();
   console.log();
   printProduction(production);
   console.log();
@@ -345,6 +392,7 @@ async function main() {
     deferredIds: deferredChecklistIds,
     runtimePassedIds,
     runtimeFailedIds,
+    runtimeFailureDetails,
     databaseAvailable: database.sourceAvailable !== false
   });
   console.log();

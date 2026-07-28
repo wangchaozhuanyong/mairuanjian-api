@@ -1,23 +1,23 @@
 <template>
   <PageScaffold
     title="售后补发"
-    group="兑换码自动发货"
+    group="兑换码半自动发货"
     phase="Phase 6"
-    description="处理已发货兑换码的售后补发，记录原码、新码、损耗成本和处理状态。"
+    description="处理已发货兑换码的售后补发；可人工确认，也可调用通过证据门禁的外部发货接口真实补发。"
   >
     <section class="content-panel code-compact-list-panel">
       <div class="panel-title-row">
         <PanelTitleHelp
           title="售后补发列表"
-          help="这里处理兑换码发货后的售后。要核对原订单和原码，记录补发的新码、损耗成本、处理结果和责任原因。"
+          help="这里处理兑换码发货后的售后。生成补发只锁定新码和记录损耗；外部补发要拿到平台成功回执，人工确认只用于线下已发出的兜底。"
         />
         <div class="inline-actions">
           <StatusChip tone="blue" dot>共 {{ total }} 个售后单</StatusChip>
           <StatusChip :tone="pendingCount > 0 ? 'orange' : 'green'" dot>
             {{ pendingCount > 0 ? `待处理 ${pendingCount}` : '无待处理' }}
           </StatusChip>
-          <StatusChip tone="green">已补发 {{ reissuedCount }}</StatusChip>
-          <StatusChip tone="purple">已完成 {{ completedCount }}</StatusChip>
+          <StatusChip tone="green">已生成补发 {{ reissuedCount }}</StatusChip>
+          <StatusChip tone="purple">已确认完成 {{ completedCount }}</StatusChip>
         </div>
       </div>
 
@@ -145,7 +145,7 @@
         >
           <template #default="{ row }">{{ formatDate(row.completedAt) }}</template>
         </el-table-column>
-        <el-table-column label="操作" width="220" fixed="right">
+        <el-table-column label="操作" width="330" fixed="right">
           <template #default="{ row }">
             <div class="table-action-group table-action-group--wrap">
               <AppButton variant="ghost" @click="openDetail(row)">详情</AppButton>
@@ -155,7 +155,16 @@
                 :disabled="row.status !== 'pending' || Boolean(row.newCodeId)"
                 @click="openReissue(row)"
               >
-                补发
+                生成补发
+              </AppButton>
+              <AppButton
+                v-if="canManageAfterSales"
+                variant="primary"
+                :loading="externalDeliveringAfterSaleId === row.id"
+                :disabled="row.status !== 'pending' || !row.newCodeId"
+                @click="deliverAfterSaleExternal(row)"
+              >
+                外部补发
               </AppButton>
               <AppButton
                 v-if="canManageAfterSales"
@@ -163,7 +172,7 @@
                 :disabled="row.status !== 'pending' || !row.newCodeId"
                 @click="completeAfterSale(row)"
               >
-                完成
+                人工确认完成
               </AppButton>
             </div>
           </template>
@@ -221,7 +230,16 @@
               :disabled="afterSale.status !== 'pending' || Boolean(afterSale.newCodeId)"
               @click="openReissue(afterSale)"
             >
-              补发
+              生成补发
+            </AppButton>
+            <AppButton
+              v-if="canManageAfterSales"
+              variant="primary"
+              :loading="externalDeliveringAfterSaleId === afterSale.id"
+              :disabled="afterSale.status !== 'pending' || !afterSale.newCodeId"
+              @click="deliverAfterSaleExternal(afterSale)"
+            >
+              外部补发
             </AppButton>
             <AppButton
               v-if="canManageAfterSales"
@@ -229,7 +247,7 @@
               :disabled="afterSale.status !== 'pending' || !afterSale.newCodeId"
               @click="completeAfterSale(afterSale)"
             >
-              完成
+              人工确认完成
             </AppButton>
           </div>
         </article>
@@ -362,10 +380,10 @@
       width="min(680px, calc(100vw - 24px))"
     >
       <div class="apple-core-alert apple-core-alert--orange">
-        <StatusChip tone="orange">补发</StatusChip>
+        <StatusChip tone="orange">半自动补发</StatusChip>
         <div>
-          <strong>补发会自动选择同业务、同面值的未售兑换码</strong>
-          <p>新兑换码成本会计入原订单利润，提交前请确认订单和客户反馈一致。</p>
+          <strong>本步骤只生成补发内容并锁定新码，不会调用外部平台</strong>
+          <p>生成后可点击“外部补发”真实调用平台接口；线下已发出时再用人工确认完成。</p>
         </div>
       </div>
       <el-form ref="reissueFormRef" :model="reissueForm" label-position="top">
@@ -383,7 +401,7 @@
           <template #label>
             <FieldHelpLabel
               label="发货方式"
-              purpose="记录本次补发实际通过什么方式发给客户。"
+              purpose="记录准备通过什么方式把补发内容发给客户；提交本步只生成内容，不会调用外部平台。"
               example="人工复制给客户选手工发货；通过电子凭证渠道发出选电子凭证。"
             />
           </template>
@@ -400,22 +418,22 @@
           <template #label>
             <FieldHelpLabel
               label="发货内容快照"
-              purpose="保存本次补发实际发送给客户的内容，方便售后回查。"
-              example="留空时系统会生成包含新兑换码的补发内容；手动发过就粘贴实际内容。"
+              purpose="保存本次生成或准备发送给客户的补发内容，方便售后回查。"
+              example="留空时系统会生成包含新兑换码的补发内容；生成后可以外部补发或人工发送。"
             />
           </template>
           <el-input
             v-model="reissueForm.deliveryContent"
             type="textarea"
             :rows="7"
-            placeholder="留空时系统会生成包含新兑换码的补发内容"
+            placeholder="留空时系统会生成包含新兑换码的补发内容；生成后可外部补发或人工发送"
           />
         </el-form-item>
         <el-form-item v-if="generatedContent">
           <template #label>
             <FieldHelpLabel
               label="本次补发内容"
-              purpose="系统本次生成的补发内容，确认后会保存到补发记录里。"
+              purpose="系统本次生成的补发内容。可用于外部补发请求或人工发送核对。"
               example="复制给客户前先核对新码面值、数量和订单号。"
             />
           </template>
@@ -430,7 +448,7 @@
           :loading="reissuing"
           @click="reissueAfterSale"
         >
-          确认补发
+          生成补发内容
         </AppButton>
       </template>
     </el-dialog>
@@ -468,6 +486,32 @@
             {{ selectedAfterSale.reason }}
           </el-descriptions-item>
         </el-descriptions>
+        <div v-if="selectedAfterSale && canManageAfterSales" class="inline-actions">
+          <AppButton
+            variant="soft"
+            :disabled="
+              selectedAfterSale.status !== 'pending' || Boolean(selectedAfterSale.newCodeId)
+            "
+            @click="openReissue(selectedAfterSale)"
+          >
+            生成补发
+          </AppButton>
+          <AppButton
+            variant="primary"
+            :loading="externalDeliveringAfterSaleId === selectedAfterSale.id"
+            :disabled="selectedAfterSale.status !== 'pending' || !selectedAfterSale.newCodeId"
+            @click="deliverAfterSaleExternal(selectedAfterSale)"
+          >
+            外部补发
+          </AppButton>
+          <AppButton
+            variant="success"
+            :disabled="selectedAfterSale.status !== 'pending' || !selectedAfterSale.newCodeId"
+            @click="completeAfterSale(selectedAfterSale)"
+          >
+            人工确认完成
+          </AppButton>
+        </div>
       </div>
     </AppDrawer>
   </PageScaffold>
@@ -528,6 +572,7 @@ const authStore = useAuthStore();
 const loading = ref(false);
 const saving = ref(false);
 const reissuing = ref(false);
+const externalDeliveringAfterSaleId = ref('');
 const createDialogVisible = ref(false);
 const reissueDialogVisible = ref(false);
 const detailVisible = ref(false);
@@ -632,7 +677,7 @@ function formatDate(value?: string | null) {
 function getAfterSaleStatusLabel(status: CodeAfterSale['status']) {
   const labels: Record<CodeAfterSale['status'], string> = {
     pending: '待处理',
-    completed: '已完成',
+    completed: '人工确认完成',
     rejected: '已拒绝'
   };
   return labels[status];
@@ -999,7 +1044,7 @@ async function saveAfterSale() {
       originalCodeId: createForm.originalCodeId || null,
       reason: createForm.reason
     });
-    ElMessage.success('售后单已创建');
+    ElMessage.info('售后单已创建；尚未生成补发内容，也未调用外部平台');
     createDialogVisible.value = false;
     await reloadAll();
   } catch (error) {
@@ -1044,12 +1089,55 @@ async function reissueAfterSale() {
     });
     generatedContent.value = data.deliveryContent;
     selectedAfterSale.value = data.afterSale;
-    ElMessage.success(`已补发兑换码，尾号 ${data.codeTail}`);
+    ElMessage.info(
+      `补发内容已生成并锁定新码，尾号 ${data.codeTail}；尚未外部补发，也未人工确认完成`
+    );
     await reloadAll();
   } catch (error) {
     ElMessage.error(error instanceof Error ? error.message : '售后补发失败');
   } finally {
     reissuing.value = false;
+  }
+}
+
+async function deliverAfterSaleExternal(afterSale: CodeAfterSale) {
+  if (!canManageAfterSales.value) {
+    ElMessage.warning('当前账号没有售后补发权限');
+    return;
+  }
+  if (afterSale.status !== 'pending' || !afterSale.newCodeId) {
+    ElMessage.warning('请先生成补发码，且售后单必须处于待处理状态');
+    return;
+  }
+
+  try {
+    await ElMessageBox.confirm(
+      '将使用来源平台通过证据门禁的外部发货接口真实发送补发兑换码。只有平台返回明确成功回执后，系统才会把售后单写为完成；接口失败不会人工伪装成功。',
+      '外部平台补发',
+      {
+        confirmButtonText: '真实外部补发',
+        cancelButtonText: '取消',
+        type: 'warning'
+      }
+    );
+  } catch {
+    return;
+  }
+
+  externalDeliveringAfterSaleId.value = afterSale.id;
+  try {
+    const updated = await codeAfterSalesApi.deliverExternal(afterSale.id, {
+      reason: 'admin_after_sale_external_reissue'
+    });
+    if (selectedAfterSale.value?.id === updated.id) {
+      selectedAfterSale.value = updated;
+    }
+    ElMessage.success('外部平台返回补发成功回执，售后单已完成');
+    await reloadAll();
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : '外部平台补发失败');
+  } finally {
+    externalDeliveringAfterSaleId.value = '';
   }
 }
 
@@ -1060,18 +1148,25 @@ async function completeAfterSale(afterSale: CodeAfterSale) {
   }
 
   try {
-    await ElMessageBox.confirm('确认该售后补发已经处理完成？', '完成售后', {
-      confirmButtonText: '确认完成',
-      cancelButtonText: '取消',
-      type: 'warning'
-    });
+    await ElMessageBox.confirm(
+      '系统不会在这里调用外部平台。请确认补发内容已经人工发送给客户，或电子凭证渠道已实际发出；确认后才会把补发发货日志记为成功。',
+      '人工确认售后完成',
+      {
+        confirmButtonText: '确认已人工发出',
+        cancelButtonText: '取消',
+        type: 'warning'
+      }
+    );
   } catch {
     return;
   }
 
   try {
-    await codeAfterSalesApi.complete(afterSale.id);
-    ElMessage.success('售后单已完成');
+    await codeAfterSalesApi.complete(afterSale.id, {
+      confirmManualDelivery: true,
+      deliveryEvidenceNote: '后台人工确认：补发内容已线下发送或电子凭证渠道已实际发出'
+    });
+    ElMessage.info('售后单已人工确认完成并保存记录；未调用外部平台');
     await reloadAll();
   } catch (error) {
     ElMessage.error(error instanceof Error ? error.message : '完成售后单失败');

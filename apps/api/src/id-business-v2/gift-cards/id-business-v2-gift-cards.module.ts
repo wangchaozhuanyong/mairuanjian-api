@@ -1,0 +1,30 @@
+import { Module } from '@nestjs/common';
+import { AuditLogsModule } from '../../audit-logs/audit-logs.module';
+import { FieldEncryptionService } from '../../common/crypto/field-encryption.service';
+import { RealtimeModule } from '../../realtime/realtime.module';
+import { IdBusinessV2BalancesModule } from '../balances/id-business-v2-balances.module';
+import { IdBusinessV2ExchangeRatesModule } from '../exchange-rates/id-business-v2-exchange-rates.module';
+import { IdBusinessV2OptionsModule } from '../options/id-business-v2-options.module';
+import { IdBusinessV2GiftCardCreditService } from './id-business-v2-gift-card-credit.service';
+import { IdBusinessV2GiftCardRecordsService } from './id-business-v2-gift-card-records.service';
+import { IdBusinessV2GiftCardReversalService } from './id-business-v2-gift-card-reversal.service';
+import { IdBusinessV2GiftCardsController } from './id-business-v2-gift-cards.controller';
+
+@Module({
+  imports: [
+    AuditLogsModule,
+    RealtimeModule,
+    IdBusinessV2BalancesModule,
+    IdBusinessV2ExchangeRatesModule,
+    IdBusinessV2OptionsModule
+  ],
+  controllers: [IdBusinessV2GiftCardsController],
+  providers: [
+    FieldEncryptionService,
+    IdBusinessV2GiftCardCreditService,
+    IdBusinessV2GiftCardRecordsService,
+    IdBusinessV2GiftCardReversalService
+  ],
+  exports: [IdBusinessV2GiftCardCreditService]
+})
+export class IdBusinessV2GiftCardsModule {}

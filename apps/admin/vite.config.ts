@@ -6,7 +6,10 @@ const workspaceRoot = fileURLToPath(new URL('../..', import.meta.url));
 
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, workspaceRoot, '');
-  const devApiProxyTarget = env.VITE_DEV_API_PROXY_TARGET || 'http://localhost:3000';
+  const apiProxyTarget =
+    process.env.VITE_DEV_API_PROXY_TARGET ||
+    env.VITE_DEV_API_PROXY_TARGET ||
+    'http://localhost:3000';
 
   return {
     plugins: [vue()],
@@ -20,7 +23,15 @@ export default defineConfig(({ mode }) => {
       strictPort: true,
       proxy: {
         '/api': {
-          target: devApiProxyTarget,
+          target: apiProxyTarget,
+          changeOrigin: true
+        }
+      }
+    },
+    preview: {
+      proxy: {
+        '/api': {
+          target: apiProxyTarget,
           changeOrigin: true
         }
       }

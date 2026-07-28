@@ -353,4 +353,86 @@ describe('AppleActionPlansService', () => {
     expect(snapshot.hasWrongChargeRisk).toBe(false);
     expect(snapshot.items[0]?.actionType).toBe('cancel');
   });
+
+  it('records action plan completion as a manual confirmation in audit logs', async () => {
+    const completedPlan = {
+      id: '00000000-0000-0000-0000-000000000201',
+      status: 'completed',
+      mainNote: '已人工确认全部处理完'
+    };
+    const tx = {
+      appleAccountActionPlan: {
+        findUnique: jest.fn().mockResolvedValue({
+          id: completedPlan.id,
+          mainNote: '旧备注'
+        }),
+        update: jest.fn().mockResolvedValue(completedPlan)
+      },
+      appleAccountActionPlanItem: {
+        updateMany: jest.fn().mockResolvedValue({ count: 2 })
+      }
+    };
+    const prisma = {
+      $transaction: jest.fn((callback: (txClient: typeof tx) => Promise<unknown>) => callback(tx))
+    };
+    const auditLogsService = {
+      create: jest.fn().mockResolvedValue({})
+    };
+    const serviceWithPrisma = new AppleActionPlansService(
+      prisma as never,
+      auditLogsService as never,
+      renewalTasksService as never
+    );
+    jest.spyOn(serviceWithPrisma, 'get').mockResolvedValue(completedPlan as never);
+
+    await serviceWithPrisma.complete(
+      completedPlan.id,
+      {
+        mainNote: completedPlan.mainNote,
+        confirmManualCompletion: true
+      },
+      {
+        id: 'operator-id'
+      } as never
+    );
+
+    expect(auditLogsService.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: 'apple_action_plan.manual_complete',
+        afterData: expect.objectContaining({
+          completionSource: 'manual_operator_confirmation',
+          confirmManualCompletion: true,
+          externalRequestSent: false,
+          status: 'completed'
+        }),
+        remark: `Manually confirmed Apple action plan ${completedPlan.id}`
+      })
+    );
+  });
+
+  it('rejects action plan completion without manual confirmation', async () => {
+    const prisma = {
+      $transaction: jest.fn()
+    };
+    const auditLogsService = {
+      create: jest.fn().mockResolvedValue({})
+    };
+    const serviceWithPrisma = new AppleActionPlansService(
+      prisma as never,
+      auditLogsService as never,
+      renewalTasksService as never
+    );
+
+    await expect(
+      serviceWithPrisma.complete(
+        '00000000-0000-0000-0000-000000000301',
+        {
+          mainNote: '已人工确认'
+        },
+        { id: 'operator-id' } as never
+      )
+    ).rejects.toThrow('confirmManualCompletion=true');
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+    expect(auditLogsService.create).not.toHaveBeenCalled();
+  });
 });

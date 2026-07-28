@@ -20,8 +20,26 @@ import { AuditLogsService } from '../audit-logs/audit-logs.service';
 import type { AuthenticatedUser } from '../auth/auth.types';
 import { FieldEncryptionService } from '../common/crypto/field-encryption.service';
 import { getPagination, type PaginationQuery } from '../common/pagination';
+import {
+  type CodeDeliveryAdapterAuthMode,
+  type CodeDeliveryAdapterValue,
+  type CodeExternalDeliveryAdapterRuntimeConfig,
+  type ExternalDeliveryAttemptSummary,
+  EXTERNAL_CODE_DELIVERY_DEFAULT_RETRY_DELAY_MS,
+  EXTERNAL_CODE_DELIVERY_DEFAULT_RETRY_MAX_ATTEMPTS,
+  EXTERNAL_CODE_DELIVERY_MAX_RETRY_DELAY_MS,
+  EXTERNAL_CODE_DELIVERY_MAX_RETRY_MAX_ATTEMPTS,
+  EXTERNAL_CODE_DELIVERY_RATE_LIMIT_WINDOW_MS,
+  CODE_DELIVERY_RATE_LIMIT_PARAMETER_GROUP,
+  getCodeDeliveryAdapterParameterKey,
+  getCodeDeliveryRateLimitParameterKey,
+  getCodeExternalDeliveryEndpointBlockReason,
+  sendCodeExternalDelivery
+} from '../common/platform-delivery-adapter';
 import { PrismaService } from '../common/prisma/prisma.service';
+import type { CompleteCodeAfterSaleDto } from './dto/complete-code-after-sale.dto';
 import type { CreateCodeAfterSaleDto } from './dto/create-code-after-sale.dto';
+import type { DeliverCodeAfterSaleExternalDto } from './dto/deliver-code-after-sale-external.dto';
 import type { ReissueCodeAfterSaleDto } from './dto/reissue-code-after-sale.dto';
 
 interface ListCodeAfterSalesQuery extends PaginationQuery {
@@ -37,8 +55,12 @@ type AfterSaleOrder = Pick<
   | 'id'
   | 'platformId'
   | 'externalOrderNo'
+  | 'buyerId'
+  | 'itemId'
+  | 'skuId'
   | 'itemTitle'
   | 'skuName'
+  | 'quantity'
   | 'deliveryStatus'
   | 'refundStatus'
   | 'paidAmount'
@@ -54,6 +76,7 @@ type AfterSaleCode = Pick<
   RedeemCode,
   'id' | 'serviceId' | 'codeTail' | 'faceValue' | 'cost' | 'status'
 >;
+type AfterSaleEncryptedCode = AfterSaleCode & Pick<RedeemCode, 'codeEncrypted'>;
 
 type AfterSaleWithRelations = CodeAfterSale & {
   order: AfterSaleOrder;
@@ -61,6 +84,17 @@ type AfterSaleWithRelations = CodeAfterSale & {
   newCode?: AfterSaleCode | null;
   handledBy?: Pick<User, 'id' | 'username' | 'displayName'> | null;
 };
+type AfterSaleWithEncryptedReissueCode = Omit<AfterSaleWithRelations, 'newCode'> & {
+  newCode?: AfterSaleEncryptedCode | null;
+};
+
+interface ExternalDeliveryRateLimitReservation {
+  blocked: boolean;
+  message?: string;
+  recentRequestCount: number;
+  rateLimitMaxPerMinute: number;
+  windowStartedAt: Date;
+}
 
 type ReissueCandidate = Pick<
   RedeemCode,
@@ -284,7 +318,7 @@ export class CodeAfterSalesService {
           faceValue: newCode.faceValue,
           deliveryMethod,
           deliveryContentSnapshot: deliveryContent,
-          deliveryStatus: 'success',
+          deliveryStatus: 'pending',
           cost: newCode.cost,
           paidAmount: new PrismaNamespace.Decimal(0),
           profit: new PrismaNamespace.Decimal(0).minus(newCode.cost)
@@ -330,7 +364,7 @@ export class CodeAfterSalesService {
     };
   }
 
-  async complete(id: string, operator?: AuthenticatedUser) {
+  async complete(id: string, dto: CompleteCodeAfterSaleDto = {}, operator?: AuthenticatedUser) {
     const afterSale = await this.findAfterSaleOrThrow(id);
 
     if (afterSale.status !== 'pending') {
@@ -341,14 +375,38 @@ export class CodeAfterSalesService {
       throw new BadRequestException('After-sale must be reissued before completion');
     }
 
-    const completed = await this.prisma.codeAfterSale.update({
-      where: { id: afterSale.id },
-      data: {
-        status: 'completed',
-        handledByUserId: operator?.id,
-        completedAt: new Date()
-      },
-      include: this.getAfterSaleInclude()
+    if (dto.confirmManualDelivery !== true) {
+      throw new BadRequestException(
+        'Manual after-sale completion requires confirmManualDelivery=true; use deliver-external for real platform delivery'
+      );
+    }
+
+    const newCodeId = afterSale.newCodeId;
+    const deliveryEvidenceNote = this.normalizeNullableString(dto.deliveryEvidenceNote);
+    const completed = await this.prisma.$transaction(async (tx) => {
+      const completedAfterSale = await tx.codeAfterSale.update({
+        where: { id: afterSale.id },
+        data: {
+          status: 'completed',
+          handledByUserId: operator?.id,
+          completedAt: new Date()
+        },
+        include: this.getAfterSaleInclude()
+      });
+
+      await tx.codeDeliveryLog.updateMany({
+        where: {
+          orderId: afterSale.orderId,
+          codeId: newCodeId,
+          deliveryStatus: 'pending'
+        },
+        data: {
+          deliveryStatus: 'success',
+          errorMessage: null
+        }
+      });
+
+      return completedAfterSale;
     });
 
     await this.auditLogsService.create({
@@ -361,9 +419,271 @@ export class CodeAfterSalesService {
         id: completed.id,
         orderId: completed.orderId,
         status: completed.status,
-        newCodeTail: completed.newCode?.codeTail ?? null
+        newCodeTail: completed.newCode?.codeTail ?? null,
+        completionSource: 'manual_operator_confirmation',
+        confirmManualDelivery: true,
+        externalRequestSent: false,
+        deliveryEvidenceNote
       }),
-      remark: `Completed code after-sale record ${afterSale.id}`
+      remark: `Manually confirmed code after-sale record ${afterSale.id}`
+    });
+
+    return this.toResponse(completed);
+  }
+
+  async deliverExternal(
+    id: string,
+    dto: DeliverCodeAfterSaleExternalDto = {},
+    operator?: AuthenticatedUser
+  ) {
+    const reason = this.normalizeNullableString(dto.reason) ?? 'after_sale_reissue_external';
+    const afterSale = await this.findAfterSaleWithEncryptedReissueCodeOrThrow(id);
+
+    if (afterSale.status !== 'pending') {
+      throw new ConflictException('Only pending after-sales can be externally delivered');
+    }
+
+    if (!afterSale.newCodeId || !afterSale.newCode) {
+      throw new BadRequestException('After-sale must be reissued before external delivery');
+    }
+    const newCodeId = afterSale.newCode.id;
+
+    const adapter = await this.getExternalDeliveryAdapter(afterSale.order.platformId);
+    if (!adapter.endpointUrl) {
+      throw new BadRequestException(
+        'External delivery endpoint is not configured for this platform'
+      );
+    }
+    const endpointBlockReason = getCodeExternalDeliveryEndpointBlockReason(adapter.endpointUrl);
+    if (endpointBlockReason) {
+      const now = new Date();
+      await this.writeExternalReissuePlatformLog({
+        afterSale,
+        adapter,
+        startedAt: now,
+        finishedAt: now,
+        status: 'failed',
+        message: endpointBlockReason,
+        httpStatus: null,
+        codeTail: afterSale.newCode.codeTail,
+        reason: 'placeholder_code_delivery_endpoint_url',
+        requestCount: 0,
+        requestBlockedBeforeHttp: true
+      });
+      await this.auditLogsService.create({
+        userId: operator?.id,
+        module: 'code_after_sale',
+        action: 'code_after_sale.reissue_external_blocked',
+        objectType: 'code_after_sale',
+        objectId: afterSale.id,
+        afterData: this.toAuditJson({
+          id: afterSale.id,
+          orderId: afterSale.orderId,
+          externalOrderNo: afterSale.order.externalOrderNo,
+          platformId: afterSale.order.platformId,
+          endpointUrl: adapter.endpointUrl,
+          newCodeTail: afterSale.newCode.codeTail,
+          reason: 'placeholder_code_delivery_endpoint_url',
+          message: endpointBlockReason
+        }),
+        remark: `Blocked placeholder external reissue delivery for after-sale ${afterSale.id}`
+      });
+      throw new BadRequestException(endpointBlockReason);
+    }
+
+    const rateLimitReservation = await this.reserveExternalDeliveryRateLimitSlot(
+      afterSale.order.platformId,
+      adapter
+    );
+    if (rateLimitReservation?.blocked) {
+      const now = new Date();
+      await this.writeExternalReissuePlatformLog({
+        afterSale,
+        adapter,
+        startedAt: now,
+        finishedAt: now,
+        status: 'failed',
+        message: rateLimitReservation.message ?? 'External delivery rate limit exceeded',
+        httpStatus: null,
+        codeTail: afterSale.newCode.codeTail,
+        reason: 'code_delivery_rate_limited',
+        requestCount: 0,
+        requestBlockedBeforeHttp: true,
+        rateLimitMaxPerMinute: rateLimitReservation.rateLimitMaxPerMinute,
+        rateLimitRecentRequestCount: rateLimitReservation.recentRequestCount
+      });
+      await this.auditLogsService.create({
+        userId: operator?.id,
+        module: 'code_after_sale',
+        action: 'code_after_sale.reissue_external_rate_limited',
+        objectType: 'code_after_sale',
+        objectId: afterSale.id,
+        afterData: this.toAuditJson({
+          id: afterSale.id,
+          orderId: afterSale.orderId,
+          externalOrderNo: afterSale.order.externalOrderNo,
+          platformId: afterSale.order.platformId,
+          endpointUrl: adapter.endpointUrl,
+          newCodeTail: afterSale.newCode.codeTail,
+          reason: 'code_delivery_rate_limited',
+          recentRequestCount: rateLimitReservation.recentRequestCount,
+          rateLimitMaxPerMinute: rateLimitReservation.rateLimitMaxPerMinute,
+          windowStartedAt: rateLimitReservation.windowStartedAt.toISOString(),
+          message: rateLimitReservation.message
+        }),
+        remark: `Blocked rate-limited external reissue delivery for after-sale ${afterSale.id}`
+      });
+      throw new BadRequestException(
+        rateLimitReservation.message ?? 'External delivery rate limit exceeded'
+      );
+    }
+
+    const redeemCode = this.fieldEncryptionService.decrypt(afterSale.newCode.codeEncrypted);
+    if (!redeemCode) {
+      throw new NotFoundException('Redeem code not found');
+    }
+
+    const deliveryContent = [
+      `订单 ${afterSale.order.externalOrderNo} 的售后补发兑换码如下：`,
+      redeemCode,
+      '请尽快兑换，如有问题请联系客服。'
+    ].join('\n');
+    const startedAt = new Date();
+    const result = await sendCodeExternalDelivery(
+      {
+        orderId: afterSale.order.id,
+        externalOrderNo: afterSale.order.externalOrderNo,
+        buyerId: afterSale.order.buyerId,
+        itemId: afterSale.order.itemId,
+        skuId: afterSale.order.skuId,
+        itemTitle: afterSale.order.itemTitle,
+        skuName: afterSale.order.skuName,
+        quantity: 1,
+        deliveryContent,
+        codes: [
+          {
+            codeTail: afterSale.newCode.codeTail,
+            redeemCode
+          }
+        ]
+      },
+      adapter
+    );
+    const finishedAt = new Date();
+
+    if (!result.success) {
+      await this.prisma.codeDeliveryLog.updateMany({
+        where: {
+          orderId: afterSale.orderId,
+          codeId: newCodeId,
+          deliveryStatus: { in: ['pending', 'failed'] }
+        },
+        data: {
+          deliveryStatus: 'failed',
+          errorMessage: result.message
+        }
+      });
+      await this.writeExternalReissuePlatformLog({
+        afterSale,
+        adapter,
+        startedAt,
+        finishedAt,
+        status: 'failed',
+        message: result.message,
+        httpStatus: result.httpStatus,
+        codeTail: afterSale.newCode.codeTail,
+        reason,
+        requestCount: result.requestCount,
+        attempts: result.attempts,
+        retryMaxAttempts: adapter.retryMaxAttempts,
+        retryDelayMs: adapter.retryDelayMs,
+        rateLimitMaxPerMinute: rateLimitReservation?.rateLimitMaxPerMinute,
+        rateLimitRecentRequestCount: rateLimitReservation?.recentRequestCount
+      });
+      await this.auditLogsService.create({
+        userId: operator?.id,
+        module: 'code_after_sale',
+        action: 'code_after_sale.reissue_external_failed',
+        objectType: 'code_after_sale',
+        objectId: afterSale.id,
+        afterData: this.toAuditJson({
+          id: afterSale.id,
+          orderId: afterSale.orderId,
+          externalOrderNo: afterSale.order.externalOrderNo,
+          platformId: afterSale.order.platformId,
+          endpointUrl: adapter.endpointUrl,
+          httpStatus: result.httpStatus,
+          newCodeTail: afterSale.newCode.codeTail,
+          reason,
+          requestCount: result.requestCount,
+          errorMessage: result.message
+        }),
+        remark: `External after-sale reissue delivery failed for ${afterSale.id}`
+      });
+      throw new BadRequestException(result.message);
+    }
+
+    const completed = await this.prisma.$transaction(async (tx) => {
+      const completedAfterSale = await tx.codeAfterSale.update({
+        where: { id: afterSale.id },
+        data: {
+          status: 'completed',
+          handledByUserId: operator?.id,
+          completedAt: new Date()
+        },
+        include: this.getAfterSaleInclude()
+      });
+
+      await tx.codeDeliveryLog.updateMany({
+        where: {
+          orderId: afterSale.orderId,
+          codeId: newCodeId,
+          deliveryStatus: { in: ['pending', 'failed'] }
+        },
+        data: {
+          deliveryStatus: 'success',
+          errorMessage: null
+        }
+      });
+
+      return completedAfterSale;
+    });
+
+    await this.writeExternalReissuePlatformLog({
+      afterSale,
+      adapter,
+      startedAt,
+      finishedAt,
+      status: 'success',
+      message: result.message,
+      httpStatus: result.httpStatus,
+      codeTail: afterSale.newCode.codeTail,
+      reason,
+      requestCount: result.requestCount,
+      attempts: result.attempts,
+      retryMaxAttempts: adapter.retryMaxAttempts,
+      retryDelayMs: adapter.retryDelayMs,
+      rateLimitMaxPerMinute: rateLimitReservation?.rateLimitMaxPerMinute,
+      rateLimitRecentRequestCount: rateLimitReservation?.recentRequestCount
+    });
+    await this.auditLogsService.create({
+      userId: operator?.id,
+      module: 'code_after_sale',
+      action: 'code_after_sale.reissue_external',
+      objectType: 'code_after_sale',
+      objectId: afterSale.id,
+      afterData: this.toAuditJson({
+        id: afterSale.id,
+        orderId: afterSale.orderId,
+        externalOrderNo: afterSale.order.externalOrderNo,
+        platformId: afterSale.order.platformId,
+        endpointUrl: adapter.endpointUrl,
+        httpStatus: result.httpStatus,
+        newCodeTail: afterSale.newCode.codeTail,
+        reason,
+        requestCount: result.requestCount
+      }),
+      remark: `External after-sale reissue delivery succeeded for ${afterSale.id}`
     });
 
     return this.toResponse(completed);
@@ -381,6 +701,127 @@ export class CodeAfterSalesService {
     }
 
     return afterSale;
+  }
+
+  private async findAfterSaleWithEncryptedReissueCodeOrThrow(
+    id: string
+  ): Promise<AfterSaleWithEncryptedReissueCode> {
+    const afterSaleId = this.normalizeRequiredUuid(id, 'id');
+    const afterSale = await this.prisma.codeAfterSale.findUnique({
+      where: { id: afterSaleId },
+      include: {
+        ...this.getAfterSaleInclude(),
+        newCode: {
+          select: {
+            id: true,
+            serviceId: true,
+            codeEncrypted: true,
+            codeTail: true,
+            faceValue: true,
+            cost: true,
+            status: true
+          }
+        }
+      }
+    });
+
+    if (!afterSale) {
+      throw new NotFoundException('Code after-sale record not found');
+    }
+
+    return afterSale;
+  }
+
+  private async getExternalDeliveryAdapter(
+    platformId: string
+  ): Promise<CodeExternalDeliveryAdapterRuntimeConfig> {
+    const parameter = await this.prisma.systemParameter.findUnique({
+      where: { key: getCodeDeliveryAdapterParameterKey(platformId) }
+    });
+    const value = this.normalizeDeliveryAdapterValue(parameter?.value);
+    const accessToken = this.fieldEncryptionService.decrypt(value.accessTokenEncrypted);
+
+    if (value.endpointUrl && value.authMode !== 'none' && !accessToken) {
+      throw new BadRequestException('External delivery access token is not configured');
+    }
+
+    return {
+      endpointUrl: value.endpointUrl ?? null,
+      authMode: value.authMode ?? 'bearer',
+      accessToken,
+      retryMaxAttempts: value.retryMaxAttempts ?? EXTERNAL_CODE_DELIVERY_DEFAULT_RETRY_MAX_ATTEMPTS,
+      retryDelayMs: value.retryDelayMs ?? EXTERNAL_CODE_DELIVERY_DEFAULT_RETRY_DELAY_MS,
+      rateLimitMaxPerMinute: value.rateLimitMaxPerMinute ?? 0
+    };
+  }
+
+  private normalizeDeliveryAdapterValue(value: unknown): CodeDeliveryAdapterValue {
+    const data = this.toObject(value) ?? {};
+    return {
+      endpointUrl: this.getNullableString(data.endpointUrl),
+      authMode: this.parseDeliveryAdapterAuthMode(data.authMode),
+      accessTokenEncrypted: this.getNullableString(data.accessTokenEncrypted),
+      accessTokenTail: this.getNullableString(data.accessTokenTail),
+      retryMaxAttempts: this.parseExternalDeliveryAdapterInteger(
+        data.retryMaxAttempts,
+        'retryMaxAttempts',
+        1,
+        EXTERNAL_CODE_DELIVERY_MAX_RETRY_MAX_ATTEMPTS
+      ),
+      retryDelayMs: this.parseExternalDeliveryAdapterInteger(
+        data.retryDelayMs,
+        'retryDelayMs',
+        0,
+        EXTERNAL_CODE_DELIVERY_MAX_RETRY_DELAY_MS
+      ),
+      rateLimitMaxPerMinute: this.parseExternalDeliveryAdapterInteger(
+        data.rateLimitMaxPerMinute,
+        'rateLimitMaxPerMinute',
+        0,
+        600,
+        0
+      ),
+      updatedAt: this.getNullableString(data.updatedAt)
+    };
+  }
+
+  private parseDeliveryAdapterAuthMode(value: unknown): CodeDeliveryAdapterAuthMode {
+    if (value === undefined || value === null || value === '') {
+      return 'bearer';
+    }
+
+    if (value === 'none' || value === 'bearer' || value === 'x_api_key') {
+      return value;
+    }
+
+    throw new BadRequestException('delivery adapter authMode is invalid');
+  }
+
+  private parseExternalDeliveryAdapterInteger(
+    value: unknown,
+    field: string,
+    min: number,
+    max: number,
+    fallback?: number
+  ) {
+    if (value === undefined || value === null || value === '') {
+      if (fallback !== undefined) return fallback;
+      return field === 'retryDelayMs'
+        ? EXTERNAL_CODE_DELIVERY_DEFAULT_RETRY_DELAY_MS
+        : EXTERNAL_CODE_DELIVERY_DEFAULT_RETRY_MAX_ATTEMPTS;
+    }
+
+    const normalized = typeof value === 'string' ? Number(value.trim()) : value;
+    if (
+      typeof normalized !== 'number' ||
+      !Number.isInteger(normalized) ||
+      normalized < min ||
+      normalized > max
+    ) {
+      throw new BadRequestException(`${field} must be an integer between ${min} and ${max}`);
+    }
+
+    return normalized;
   }
 
   private async findReissueCode(afterSale: AfterSaleWithRelations, newCodeId?: string | null) {
@@ -419,8 +860,12 @@ export class CodeAfterSalesService {
           id: true,
           platformId: true,
           externalOrderNo: true,
+          buyerId: true,
+          itemId: true,
+          skuId: true,
           itemTitle: true,
           skuName: true,
+          quantity: true,
           deliveryStatus: true,
           refundStatus: true,
           paidAmount: true,
@@ -566,6 +1011,167 @@ export class CodeAfterSalesService {
 
     const normalized = value.trim();
     return normalized || null;
+  }
+
+  private async writeExternalReissuePlatformLog(input: {
+    afterSale: AfterSaleWithEncryptedReissueCode;
+    adapter: { endpointUrl: string | null; authMode: CodeDeliveryAdapterAuthMode };
+    startedAt: Date;
+    finishedAt: Date;
+    status: 'success' | 'failed';
+    message: string;
+    httpStatus: number | null;
+    codeTail: string;
+    reason: string;
+    requestCount?: number;
+    requestBlockedBeforeHttp?: boolean;
+    attempts?: ExternalDeliveryAttemptSummary[];
+    retryMaxAttempts?: number;
+    retryDelayMs?: number;
+    rateLimitMaxPerMinute?: number;
+    rateLimitRecentRequestCount?: number;
+  }) {
+    await this.prisma.platformSyncLog.create({
+      data: {
+        platform: input.afterSale.order.platformId,
+        syncType: 'code_after_sale_reissue_external',
+        status: input.status,
+        requestCount: input.requestCount ?? 1,
+        errorRate: new PrismaNamespace.Decimal(input.status === 'success' ? 0 : 1),
+        errorMessage: input.status === 'success' ? null : this.truncateMessage(input.message),
+        startedAt: input.startedAt,
+        finishedAt: input.finishedAt,
+        metadata: this.toAuditJson({
+          action: 'code_after_sale_reissue_external',
+          afterSaleId: input.afterSale.id,
+          orderId: input.afterSale.orderId,
+          externalOrderNo: input.afterSale.order.externalOrderNo,
+          endpointConfigured: Boolean(input.adapter.endpointUrl),
+          authMode: input.adapter.authMode,
+          httpStatus: input.httpStatus,
+          codeTail: input.codeTail,
+          reason: input.reason,
+          retryMaxAttempts: input.retryMaxAttempts ?? null,
+          retryDelayMs: input.retryDelayMs ?? null,
+          rateLimitMaxPerMinute: input.rateLimitMaxPerMinute ?? null,
+          rateLimitRecentRequestCount: input.rateLimitRecentRequestCount ?? null,
+          requestAttempts: input.attempts ?? [],
+          requestBlockedBeforeHttp: Boolean(input.requestBlockedBeforeHttp),
+          externalRequestSent: Boolean(
+            !input.requestBlockedBeforeHttp && (input.requestCount ?? 1) > 0
+          )
+        })
+      }
+    });
+  }
+
+  private async reserveExternalDeliveryRateLimitSlot(
+    platformId: string,
+    adapter: CodeExternalDeliveryAdapterRuntimeConfig
+  ): Promise<ExternalDeliveryRateLimitReservation | null> {
+    if (adapter.rateLimitMaxPerMinute <= 0) {
+      return null;
+    }
+
+    const key = getCodeDeliveryRateLimitParameterKey(platformId);
+    const lockKey = `code_delivery_rate_limit:${platformId}`;
+    const now = new Date();
+
+    return this.prisma.$transaction(async (tx) => {
+      await tx.$executeRaw(
+        PrismaNamespace.sql`SELECT pg_advisory_xact_lock(hashtext(${lockKey})::bigint)`
+      );
+
+      const parameter = await tx.systemParameter.findUnique({ where: { key } });
+      const state = this.normalizeRateLimitState(parameter?.value);
+      const existingWindowStartedAt = state.windowStartedAt;
+      const windowStartedAt =
+        existingWindowStartedAt &&
+        now.getTime() - existingWindowStartedAt.getTime() <
+          EXTERNAL_CODE_DELIVERY_RATE_LIMIT_WINDOW_MS
+          ? existingWindowStartedAt
+          : now;
+      const currentCount = windowStartedAt === existingWindowStartedAt ? state.reservedCount : 0;
+
+      if (currentCount >= adapter.rateLimitMaxPerMinute) {
+        return {
+          blocked: true,
+          message: `外部发货接口已达到平台限流：最近 60 秒已有 ${currentCount} 次预占或真实请求，当前限制为 ${adapter.rateLimitMaxPerMinute} 次/分钟，请稍后重试`,
+          recentRequestCount: currentCount,
+          rateLimitMaxPerMinute: adapter.rateLimitMaxPerMinute,
+          windowStartedAt
+        };
+      }
+
+      const nextCount = currentCount + 1;
+      await tx.systemParameter.upsert({
+        where: { key },
+        update: {
+          value: this.toAuditJson({
+            platformId,
+            windowStartedAt: windowStartedAt.toISOString(),
+            reservedCount: nextCount,
+            rateLimitMaxPerMinute: adapter.rateLimitMaxPerMinute,
+            updatedAt: now.toISOString()
+          }),
+          group: CODE_DELIVERY_RATE_LIMIT_PARAMETER_GROUP,
+          remark: '兑换码外部发货限流预占用状态'
+        },
+        create: {
+          key,
+          value: this.toAuditJson({
+            platformId,
+            windowStartedAt: windowStartedAt.toISOString(),
+            reservedCount: nextCount,
+            rateLimitMaxPerMinute: adapter.rateLimitMaxPerMinute,
+            updatedAt: now.toISOString()
+          }),
+          group: CODE_DELIVERY_RATE_LIMIT_PARAMETER_GROUP,
+          remark: '兑换码外部发货限流预占用状态'
+        }
+      });
+
+      return {
+        blocked: false,
+        recentRequestCount: nextCount,
+        rateLimitMaxPerMinute: adapter.rateLimitMaxPerMinute,
+        windowStartedAt
+      };
+    });
+  }
+
+  private normalizeRateLimitState(value: unknown) {
+    const data = this.toObject(value) ?? {};
+    const windowStartedAtValue = this.getNullableString(data.windowStartedAt);
+    const windowStartedAt = windowStartedAtValue ? new Date(windowStartedAtValue) : null;
+    const reservedCountValue = data.reservedCount;
+    const reservedCount =
+      typeof reservedCountValue === 'number' && Number.isInteger(reservedCountValue)
+        ? reservedCountValue
+        : typeof reservedCountValue === 'string' && reservedCountValue.trim()
+          ? Number(reservedCountValue.trim())
+          : 0;
+
+    return {
+      windowStartedAt:
+        windowStartedAt && Number.isFinite(windowStartedAt.getTime()) ? windowStartedAt : null,
+      reservedCount: Number.isInteger(reservedCount) && reservedCount > 0 ? reservedCount : 0
+    };
+  }
+
+  private toObject(value: unknown) {
+    return value && typeof value === 'object' && !Array.isArray(value)
+      ? (value as Record<string, unknown>)
+      : null;
+  }
+
+  private getNullableString(value: unknown) {
+    return typeof value === 'string' && value.trim() ? value.trim() : null;
+  }
+
+  private truncateMessage(value: string) {
+    const normalized = value.replace(/\s+/g, ' ').trim();
+    return normalized.length > 500 ? `${normalized.slice(0, 497)}...` : normalized;
   }
 
   private toAuditJson(data: unknown) {

@@ -119,4 +119,177 @@ describe('AppleRenewalTasksService', () => {
     expect(plan[0]?.priority).toBe('urgent');
     expect(service.calculateDaysUntil(new Date('2026-07-06T00:00:00.000Z'), now)).toBe(-1);
   });
+
+  it('records status updates to completed as manual confirmations in audit logs', async () => {
+    const completedTask = {
+      id: '00000000-0000-0000-0000-000000000401',
+      activationId: '00000000-0000-0000-0000-000000000402',
+      taskType: 'check_renewal_result',
+      title: '检查续费结果：测试客户',
+      status: 'completed',
+      priority: 'medium',
+      customerDecision: 'renewed_success'
+    };
+    const tx = {
+      renewalTask: {
+        findUnique: jest.fn().mockResolvedValue({ id: completedTask.id }),
+        update: jest.fn().mockResolvedValue(completedTask)
+      }
+    };
+    const prisma = {
+      $transaction: jest.fn((callback: (txClient: typeof tx) => Promise<unknown>) => callback(tx))
+    } as unknown as PrismaService;
+    const auditLogsService = {
+      create: jest.fn().mockResolvedValue({})
+    } as unknown as AuditLogsService;
+    const serviceWithPrisma = new AppleRenewalTasksService(
+      prisma,
+      auditLogsService,
+      {} as NotificationsService
+    );
+    jest.spyOn(serviceWithPrisma, 'get').mockResolvedValue(completedTask as never);
+
+    await serviceWithPrisma.update(
+      completedTask.id,
+      {
+        status: 'completed',
+        confirmManualCompletion: true
+      },
+      { id: 'operator-id' } as never
+    );
+
+    expect(auditLogsService.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: 'apple_renewal_task.manual_complete',
+        afterData: expect.objectContaining({
+          completionSource: 'manual_operator_confirmation',
+          completionPath: 'status_update',
+          confirmManualCompletion: true,
+          externalRequestSent: false,
+          status: 'completed'
+        }),
+        remark: `Manually confirmed renewal task ${completedTask.title} via status update`
+      })
+    );
+  });
+
+  it('rejects status updates to completed without manual confirmation', async () => {
+    const tx = {
+      renewalTask: {
+        findUnique: jest.fn().mockResolvedValue({ id: '00000000-0000-0000-0000-000000000501' }),
+        update: jest.fn()
+      }
+    };
+    const prisma = {
+      $transaction: jest.fn((callback: (txClient: typeof tx) => Promise<unknown>) => callback(tx))
+    } as unknown as PrismaService;
+    const auditLogsService = {
+      create: jest.fn().mockResolvedValue({})
+    } as unknown as AuditLogsService;
+    const serviceWithPrisma = new AppleRenewalTasksService(
+      prisma,
+      auditLogsService,
+      {} as NotificationsService
+    );
+
+    await expect(
+      serviceWithPrisma.update(
+        '00000000-0000-0000-0000-000000000501',
+        {
+          status: 'completed'
+        },
+        { id: 'operator-id' } as never
+      )
+    ).rejects.toThrow('confirmManualCompletion=true');
+    expect(tx.renewalTask.update).not.toHaveBeenCalled();
+    expect(auditLogsService.create).not.toHaveBeenCalled();
+  });
+
+  it('records renewal task completion as a manual confirmation in audit logs', async () => {
+    const completedTask = {
+      id: '00000000-0000-0000-0000-000000000301',
+      activationId: '00000000-0000-0000-0000-000000000302',
+      taskType: 'confirm_payment',
+      title: '确认收款：测试客户',
+      resultNote: '已人工确认收款并完成续费处理'
+    };
+    const tx = {
+      renewalTask: {
+        findUnique: jest.fn().mockResolvedValue({
+          id: completedTask.id,
+          resultNote: null
+        }),
+        update: jest.fn().mockResolvedValue(completedTask)
+      }
+    };
+    const prisma = {
+      $transaction: jest.fn((callback: (txClient: typeof tx) => Promise<unknown>) => callback(tx))
+    } as unknown as PrismaService;
+    const auditLogsService = {
+      create: jest.fn().mockResolvedValue({})
+    } as unknown as AuditLogsService;
+    const serviceWithPrisma = new AppleRenewalTasksService(
+      prisma,
+      auditLogsService,
+      {} as NotificationsService
+    );
+    jest.spyOn(serviceWithPrisma, 'get').mockResolvedValue(completedTask as never);
+
+    await serviceWithPrisma.complete(
+      completedTask.id,
+      {
+        resultNote: completedTask.resultNote,
+        confirmManualCompletion: true
+      },
+      {
+        id: 'operator-id'
+      } as never
+    );
+
+    expect(auditLogsService.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: 'apple_renewal_task.manual_complete',
+        afterData: expect.objectContaining({
+          completionSource: 'manual_operator_confirmation',
+          confirmManualCompletion: true,
+          externalRequestSent: false,
+          taskType: 'confirm_payment',
+          resultNote: completedTask.resultNote
+        }),
+        remark: `Manually confirmed renewal task ${completedTask.title}`
+      })
+    );
+  });
+
+  it('rejects renewal task completion without manual confirmation', async () => {
+    const tx = {
+      renewalTask: {
+        findUnique: jest.fn(),
+        update: jest.fn()
+      }
+    };
+    const prisma = {
+      $transaction: jest.fn((callback: (txClient: typeof tx) => Promise<unknown>) => callback(tx))
+    } as unknown as PrismaService;
+    const auditLogsService = {
+      create: jest.fn().mockResolvedValue({})
+    } as unknown as AuditLogsService;
+    const serviceWithPrisma = new AppleRenewalTasksService(
+      prisma,
+      auditLogsService,
+      {} as NotificationsService
+    );
+
+    await expect(
+      serviceWithPrisma.complete(
+        '00000000-0000-0000-0000-000000000601',
+        {
+          resultNote: '已人工确认'
+        },
+        { id: 'operator-id' } as never
+      )
+    ).rejects.toThrow('confirmManualCompletion=true');
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+    expect(auditLogsService.create).not.toHaveBeenCalled();
+  });
 });

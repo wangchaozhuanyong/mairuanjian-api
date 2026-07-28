@@ -71,6 +71,22 @@ export interface SourcePlatform {
   updatedAt: string;
 }
 
+export type CodeDeliveryAdapterAuthMode = 'none' | 'bearer' | 'x_api_key';
+
+export interface SourcePlatformDeliveryAdapterConfig {
+  platformId: string;
+  platformName: string;
+  configured: boolean;
+  endpointUrl?: string | null;
+  authMode: CodeDeliveryAdapterAuthMode;
+  hasAccessToken: boolean;
+  accessTokenTail?: string | null;
+  retryMaxAttempts: number;
+  retryDelayMs: number;
+  rateLimitMaxPerMinute: number;
+  updatedAt?: string | null;
+}
+
 export type PaidCurrency = 'CNY' | 'MYR' | 'USD' | 'USDT';
 
 export interface OrderEntryP2pExchangeRateQuote {
@@ -484,6 +500,13 @@ export interface DataCleanupJob {
   finishedAt?: string | null;
 }
 
+export interface DataCleanupPreview {
+  jobId: string;
+  module: string;
+  cleanupScope: Record<string, unknown>;
+  estimatedAffectedCount: number;
+}
+
 export interface DuplicateMergeJob {
   id: string;
   module: string;
@@ -552,6 +575,340 @@ export interface OpsComponentStatus {
   message: string;
   checkedAt: string;
   metrics?: Record<string, unknown>;
+}
+
+export interface FullAutomationEnvFileReport {
+  path: string;
+  exists: boolean;
+  keyCount: number;
+  appliedCount: number;
+  preservedInheritedCount: number;
+}
+
+export interface FullAutomationReadinessRunResult {
+  ok: boolean;
+  status: OpsHealthStatus;
+  exitCode: number | null;
+  signal: string | null;
+  command: string;
+  args: string[];
+  stdoutTail: string;
+  stderrTail: string;
+  outputTail: string;
+  failedSections?: Array<{ title: string; nextAction: string }>;
+  repairSteps?: Array<{ status: string; title: string; action: string }>;
+  automationEvidenceChecks?: Array<{
+    key: string;
+    status: OpsHealthStatus;
+    message: string;
+    nextActions?: string[];
+  }>;
+  productionDatabaseChecks?: AppleWebRuntimeDiagnosticCheck[];
+  appleWebRuntimeChecks?: AppleWebRuntimeDiagnosticCheck[];
+  envPrecedence?: string | null;
+  envFiles?: FullAutomationEnvFileReport[];
+  smokeInputDefaultTargetDir?: string | null;
+  smokeInputFillPlan?: Array<{
+    key: string;
+    label: string;
+    status: string;
+    path?: string | null;
+    pathArg?: string | null;
+    envKey?: string | null;
+    smokeCommand?: string | null;
+    placeholderPaths?: string[];
+    missingRequiredPaths?: string[];
+    fullAutoWarnings?: string[];
+    guidance?: string;
+  }>;
+  smokeInputChecks?: Array<{
+    key: string;
+    label: string;
+    status: OpsHealthStatus;
+    path?: string | null;
+    message: string;
+    nextActions?: string[];
+  }>;
+  startedAt: string;
+  finishedAt: string;
+  latencyMs: number;
+  message: string;
+  nextActions?: string[];
+}
+
+export interface ReleaseBlockerReportItem {
+  title: string;
+  owner?: string | null;
+  status: string;
+  action: string;
+  verify: string;
+  evidence?: string | null;
+}
+
+export interface ReleaseBlockersRunResult {
+  ok: boolean;
+  status: OpsHealthStatus;
+  reportStatus: 'ready' | 'blocked' | 'unknown';
+  exitCode: number | null;
+  signal: string | null;
+  command: string;
+  args: string[];
+  stdoutTail: string;
+  stderrTail: string;
+  outputTail: string;
+  generatedAt?: string | null;
+  releaseMode: 'semi_auto' | 'full_auto';
+  telegramDeferred: boolean;
+  envPrecedence?: string | null;
+  envFiles?: FullAutomationEnvFileReport[];
+  counts: {
+    blockers: number;
+    deferred: number;
+    evidenceWarnings: number;
+  };
+  blockers: ReleaseBlockerReportItem[];
+  deferredItems: ReleaseBlockerReportItem[];
+  evidenceWarnings: ReleaseBlockerReportItem[];
+  nextActions: string[];
+  repairSteps: Array<{ status: string; title: string; action: string }>;
+  checks: Record<string, unknown>;
+  finalGate?: string | null;
+  startedAt: string;
+  finishedAt: string;
+  latencyMs: number;
+  message: string;
+}
+
+export interface FullAutomationSmokeInputsInitResult {
+  ok: boolean;
+  status: OpsHealthStatus;
+  exitCode: number | null;
+  signal: string | null;
+  command: string;
+  args: string[];
+  stdoutTail: string;
+  stderrTail: string;
+  outputTail: string;
+  dryRun: boolean;
+  overwrite: boolean;
+  defaultTargetDir?: string | null;
+  envPrecedence?: string | null;
+  envFiles?: FullAutomationEnvFileReport[];
+  validForSmoke: boolean;
+  results: Array<{
+    key: string;
+    label: string;
+    pathArg?: string | null;
+    envKey?: string | null;
+    sourcePath?: string | null;
+    targetPath?: string | null;
+    status: string;
+    message: string;
+    warnings: string[];
+  }>;
+  nextActions: string[];
+  startedAt: string;
+  finishedAt: string;
+  latencyMs: number;
+  message: string;
+}
+
+export interface FullAutomationSmokeInputsPlanResult {
+  ok: boolean;
+  status: OpsHealthStatus;
+  exitCode: number | null;
+  signal: string | null;
+  command: string;
+  args: string[];
+  stdoutTail: string;
+  stderrTail: string;
+  outputTail: string;
+  defaultTargetDir?: string | null;
+  envPrecedence?: string | null;
+  envFiles?: FullAutomationEnvFileReport[];
+  fillPlan: Array<{
+    key: string;
+    label: string;
+    status: string;
+    path?: string | null;
+    pathArg?: string | null;
+    envKey?: string | null;
+    smokeCommand?: string | null;
+    placeholderPaths: string[];
+    missingRequiredPaths: string[];
+    fullAutoWarnings: string[];
+    guidance: string;
+  }>;
+  nextActions: string[];
+  startedAt: string;
+  finishedAt: string;
+  latencyMs: number;
+  message: string;
+}
+
+export interface FullAutomationSmokeInputsCheckResult {
+  ok: boolean;
+  status: OpsHealthStatus;
+  exitCode: number | null;
+  signal: string | null;
+  command: string;
+  args: string[];
+  stdoutTail: string;
+  stderrTail: string;
+  outputTail: string;
+  defaultTargetDir?: string | null;
+  envPrecedence?: string | null;
+  envFiles?: FullAutomationEnvFileReport[];
+  checks: Array<{
+    key: string;
+    label: string;
+    status: OpsHealthStatus;
+    path?: string | null;
+    message: string;
+    nextActions?: string[];
+  }>;
+  nextActions: string[];
+  startedAt: string;
+  finishedAt: string;
+  latencyMs: number;
+  message: string;
+}
+
+export interface AppleWebRuntimeDiagnosticCheck {
+  key: string;
+  label: string;
+  status: OpsHealthStatus;
+  message: string;
+  nextActions?: string[];
+}
+
+export interface AppleWebProductionVerificationStatus {
+  verified: boolean;
+  taskId?: string | null;
+  resultStatus?: string | null;
+  checkedAt?: string | null;
+  finishedAt?: string | null;
+  evidenceSummary?: string | null;
+  evidenceRequiredAfter?: string | null;
+  workerConfigFingerprint?: string | null;
+  evidenceRequiredFingerprint?: string | null;
+}
+
+export interface AppleWebRuntimeDiagnostics extends OpsComponentStatus {
+  workerEnabled: boolean;
+  dedicatedWorkerEnabled: boolean;
+  processRole: string;
+  currentProcessConsumesTasks: boolean;
+  workerConsumerConfigured: boolean;
+  checks: AppleWebRuntimeDiagnosticCheck[];
+  config: {
+    releaseMode: 'semi_auto' | 'full_auto';
+    adapterVersion: string;
+    headless: boolean;
+    timeoutMs: number;
+    workerIntervalMs: number;
+    workerRunOnStartup: boolean;
+    workerMaxBatch: number;
+    workerConfigFingerprint?: string | null;
+    dedicatedWorkerEnabled: boolean;
+    processRole: string;
+    currentProcessConsumesTasks: boolean;
+    workerConsumerConfigured: boolean;
+    proxyConfigured: boolean;
+    proxyServerMasked?: string | null;
+    singBoxApiConfigured: boolean;
+    singBoxApiUrlMasked?: string | null;
+    singBoxApiSecretConfigured: boolean;
+    singBoxApiReachable?: boolean;
+    singBoxApiHttpStatus?: number | null;
+    singBoxApiProbeMessage?: string | null;
+    singBoxSelector: string;
+    singBoxConfigPath: string;
+    singBoxConfigExists: boolean;
+    sessionDir: string;
+    sessionDirExists: boolean;
+    sessionDirWritable: boolean;
+    ipCheckUrlHost?: string | null;
+    fallbackGatewayRegions: string[];
+    gatewaySubscriptionConfigured: boolean;
+    gatewayNodeCount: number;
+    gatewayAvailableNodeCount: number;
+    playwrightPackageAvailable: boolean;
+    playwrightChromiumExecutablePath?: string | null;
+    playwrightChromiumExecutableExists: boolean;
+    productionVerification: AppleWebProductionVerificationStatus;
+  };
+}
+
+export interface AppleActionProductionVerificationStatus {
+  verified: boolean;
+  taskId?: string | null;
+  taskType?: string | null;
+  finishedAt?: string | null;
+  evidenceSummary?: string | null;
+  workerConfigFingerprint?: string | null;
+  evidenceRequiredFingerprint?: string | null;
+  verifiedTaskCount: number;
+  requiredTaskCount: number;
+  missingTaskTypes: string[];
+}
+
+export interface AppleActionTaskProductionVerificationStatus {
+  taskType: string;
+  verified: boolean;
+  taskId?: string | null;
+  finishedAt?: string | null;
+  evidenceSummary?: string | null;
+  workerConfigFingerprint?: string | null;
+  evidenceRequiredFingerprint?: string | null;
+}
+
+export interface AppleActionRuntimeDiagnostics extends OpsComponentStatus {
+  workerConfigured: boolean;
+  checks: AppleWebRuntimeDiagnosticCheck[];
+  config: {
+    commandConfigured: boolean;
+    disabledByEnv: boolean;
+    usingBuiltInDefault: boolean;
+    argsCount: number;
+    argsParseOk: boolean;
+    argsParseError?: string | null;
+    timeoutMs: number;
+    strict: boolean;
+    workerConfigFingerprint?: string | null;
+    supportedTaskTypes: string[];
+    productionVerification: AppleActionProductionVerificationStatus;
+    productionVerificationByTaskType: AppleActionTaskProductionVerificationStatus[];
+  };
+}
+
+export interface AppleBalanceProductionVerificationStatus {
+  verified: boolean;
+  taskId?: string | null;
+  finishedAt?: string | null;
+  balance?: string | null;
+  currency?: string | null;
+  evidenceSummary?: string | null;
+  workerConfigFingerprint?: string | null;
+  evidenceRequiredFingerprint?: string | null;
+}
+
+export interface AppleBalanceRuntimeDiagnostics extends OpsComponentStatus {
+  workerConfigured: boolean;
+  checks: AppleWebRuntimeDiagnosticCheck[];
+  config: {
+    commandConfigured: boolean;
+    disabledByEnv: boolean;
+    usingBuiltInDefault: boolean;
+    argsCount: number;
+    argsParseOk: boolean;
+    argsParseError?: string | null;
+    timeoutMs: number;
+    strict: boolean;
+    workerConfigFingerprint?: string | null;
+    supportedTaskTypes: string[];
+    productionVerification: AppleBalanceProductionVerificationStatus;
+  };
 }
 
 export interface OpsQueueCurrent {
@@ -645,12 +1002,77 @@ export interface PlatformInterfaceStatus {
 }
 
 export type PlatformAuthMode = 'oauth' | 'manual_token' | 'app_credentials';
+export type PlatformApiAuthMode = 'bearer' | 'x_api_key' | 'none';
+export type PlatformApiPingMethod = 'GET' | 'POST';
+export type PlatformBusinessApiMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
+export type PlatformApiSignatureMode = 'none' | 'hmac_sha256';
+export type PlatformApiSignatureDigestEncoding = 'hex' | 'base64';
+export type PlatformCallbackSignatureLocation = 'header' | 'query';
+
+export interface PlatformBusinessApiOperation {
+  code: string;
+  name?: string | null;
+  method: PlatformBusinessApiMethod;
+  url: string;
+  syncType: string;
+  idempotencyKeyTemplate?: string | null;
+  payloadTemplate?: unknown | null;
+  requestHeadersTemplate?: Record<string, string | number | boolean> | null;
+  responseSuccessPath?: string | null;
+  responseSuccessValues: string[];
+  responseFailureValues: string[];
+  responseCodePath?: string | null;
+  responseSuccessCodes: string[];
+  responseFailureCodes: string[];
+  responseMessagePath?: string | null;
+}
+
+export interface PlatformBusinessApiOperationEvidence {
+  operationCode: string;
+  operationName?: string | null;
+  operationSource: 'default' | 'operation';
+  syncType: string;
+  operationConfigFingerprint: string;
+  verified: boolean;
+  lastSuccessAt?: string | null;
+  logId?: string | null;
+  httpStatus?: number | null;
+  latencyMs?: number | null;
+  requestCount: number;
+  idempotencyKeyTail?: string | null;
+  message?: string | null;
+  responseSuccessEvidence?: {
+    mode: 'configured_success_path' | 'configured_code_path' | 'standard_field';
+    field: string;
+    value: string;
+  } | null;
+}
 
 export interface PlatformAuthorizationConfig {
   platform: string;
   displayName: string;
   configured: boolean;
   authMode: PlatformAuthMode;
+  apiAuthMode: PlatformApiAuthMode;
+  apiPingMethod: PlatformApiPingMethod;
+  apiPingUrl?: string | null;
+  businessApiMethod: PlatformBusinessApiMethod;
+  businessApiUrl?: string | null;
+  businessApiSyncType?: string | null;
+  businessApiOperations: PlatformBusinessApiOperation[];
+  businessApiOperationEvidence: PlatformBusinessApiOperationEvidence[];
+  businessApiRequiredOperations: string[];
+  businessApiMissingRequiredOperations: string[];
+  businessApiRequiredOperationCoveragePassed: boolean;
+  apiSignatureMode: PlatformApiSignatureMode;
+  apiSignatureHeader?: string | null;
+  apiTimestampHeader?: string | null;
+  apiSignaturePayloadTemplate?: string | null;
+  apiSignatureDigestEncoding: PlatformApiSignatureDigestEncoding;
+  callbackSignatureMode: PlatformApiSignatureMode;
+  callbackSignatureLocation: PlatformCallbackSignatureLocation;
+  callbackSignatureName?: string | null;
+  callbackTimestampName?: string | null;
   hasAppKey: boolean;
   appKeyTail?: string | null;
   hasAppSecret: boolean;
@@ -670,6 +1092,22 @@ export interface PlatformAuthorizationConfig {
 
 export interface SavePlatformAuthorizationPayload {
   authMode?: PlatformAuthMode;
+  apiAuthMode?: PlatformApiAuthMode;
+  apiPingMethod?: PlatformApiPingMethod;
+  apiPingUrl?: string | null;
+  businessApiMethod?: PlatformBusinessApiMethod;
+  businessApiUrl?: string | null;
+  businessApiSyncType?: string | null;
+  businessApiOperations?: PlatformBusinessApiOperation[];
+  apiSignatureMode?: PlatformApiSignatureMode;
+  apiSignatureHeader?: string | null;
+  apiTimestampHeader?: string | null;
+  apiSignaturePayloadTemplate?: string | null;
+  apiSignatureDigestEncoding?: PlatformApiSignatureDigestEncoding;
+  callbackSignatureMode?: PlatformApiSignatureMode;
+  callbackSignatureLocation?: PlatformCallbackSignatureLocation;
+  callbackSignatureName?: string | null;
+  callbackTimestampName?: string | null;
   appKey?: string | null;
   appSecret?: string | null;
   accessToken?: string | null;
@@ -682,6 +1120,25 @@ export interface SavePlatformAuthorizationPayload {
   redirectUri?: string | null;
   clientIdParam?: string | null;
   clearSecrets?: boolean;
+}
+
+export interface PlatformBusinessApiPayload {
+  operation?: string | null;
+  syncType?: string | null;
+  idempotencyKey?: string | null;
+  payload?: Record<string, unknown> | null;
+  metadata?: Record<string, unknown> | null;
+}
+
+export interface PlatformBusinessApiResult {
+  platform: string;
+  operation?: string | null;
+  syncType: string;
+  status: OpsHealthStatus;
+  message: string;
+  httpStatus?: number | null;
+  latencyMs?: number | null;
+  log: PlatformSyncLog;
 }
 
 export type AppleWebGatewayNodeStatus = 'available' | 'unavailable' | 'unknown';
@@ -711,6 +1168,8 @@ export interface AppleWebGatewayStatus {
   subscriptionUrlMasked?: string | null;
   updatedAt?: string | null;
   lastSyncedAt?: string | null;
+  lastSyncStatus?: 'success' | 'failed' | null;
+  lastSyncError?: string | null;
   nodeCount: number;
   availableNodeCount: number;
   countrySummary: AppleWebGatewayCountrySummary[];
@@ -730,6 +1189,7 @@ export interface SaveAppleWebGatewaySubscriptionPayload {
 
 export interface StartPlatformOAuthPayload {
   authorizationUrl?: string | null;
+  tokenUrl?: string | null;
   redirectUri?: string | null;
   scopes?: string[];
   clientIdParam?: string | null;
@@ -741,6 +1201,16 @@ export interface PlatformOAuthStartResult {
   authorizationUrl: string;
   redirectUri: string;
   stateExpiresAt: string;
+}
+
+export interface PlatformOAuthRefreshResult {
+  platform: string;
+  displayName: string;
+  status: 'refreshed' | 'failed';
+  tokenRefreshed: boolean;
+  authorization?: PlatformAuthorizationConfig | null;
+  log?: PlatformSyncLog | null;
+  message: string;
 }
 
 export interface ErrorLog {
@@ -824,6 +1294,13 @@ export interface FeatureFlag {
   createdAt: string;
   updatedAt: string;
   deletedAt?: string | null;
+}
+
+export interface EffectiveFeatureFlag {
+  key: string;
+  enabled: boolean;
+  config?: Record<string, unknown> | null;
+  updatedAt: string;
 }
 
 export interface AppVersion {
@@ -1870,11 +2347,17 @@ export interface AppleGiftCardBalanceCheckRow {
   balance: string;
   currency: string;
   message: string;
+  applePageEvidence?: {
+    pageUrl: string;
+    pageTitle: string;
+    pageSummary: string;
+    checkedAt: string;
+  } | null;
 }
 
 export interface AppleGiftCardBalanceCheckRun {
   id: string;
-  status: 'waiting_worker' | 'manual_required' | 'completed';
+  status: 'waiting_worker' | 'manual_required' | 'completed' | 'failed';
   accountCount: number;
   imageCount: number;
   rows: AppleGiftCardBalanceCheckRow[];

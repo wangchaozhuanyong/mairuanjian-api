@@ -773,7 +773,7 @@
                     :disabled="!canRetryLog(row.status)"
                     @click="retryLog(row)"
                   >
-                    重试
+                    {{ getRetryLogActionLabel(row) }}
                   </AppButton>
                 </div>
               </template>
@@ -829,7 +829,7 @@
                   :disabled="!canRetryLog(log.status)"
                   @click="retryLog(log)"
                 >
-                  重试
+                  {{ getRetryLogActionLabel(log) }}
                 </AppButton>
               </div>
             </article>
@@ -1382,7 +1382,8 @@ const activeTabMeta = computed(() => {
   if (activeTab.value === 'logs') {
     return {
       title: '通知日志',
-      description: '排查通知发送、跳过、失败和重试记录，失败项可在这里重新触发。',
+      description:
+        '排查通知发送、跳过、失败和重试记录；Telegram 会重新调用 API，站内通知只恢复站内记录。',
       badge: `${logTotal.value} 条日志`,
       tone: 'orange' as const
     };
@@ -2243,7 +2244,7 @@ async function saveRule() {
     } else {
       await notificationsApi.createRule(payload);
     }
-    ElMessage.success('通知规则已保存');
+    ElMessage.info('通知规则已保存；只更新后续事件触发配置，不会立即发送通知');
     ruleDialogVisible.value = false;
     invalidateSmartQueries('notification-rules');
     invalidateSmartQueries('notification-overview');
@@ -2259,10 +2260,10 @@ async function toggleRule(row: NotificationRule) {
   try {
     if (row.enabled) {
       await notificationsApi.disableRule(row.id);
-      ElMessage.success('通知规则已停用');
+      ElMessage.info('通知规则已停用；只影响后续事件，不会撤回已发送通知');
     } else {
       await notificationsApi.enableRule(row.id);
-      ElMessage.success('通知规则已启用');
+      ElMessage.info('通知规则已启用；只有后续匹配事件触发后才会发送通知');
     }
     invalidateSmartQueries('notification-rules');
     invalidateSmartQueries('notification-overview');
@@ -2326,7 +2327,7 @@ async function saveTemplate() {
     } else {
       await notificationsApi.createTemplate(payload);
     }
-    ElMessage.success('通知模板已保存');
+    ElMessage.info('通知模板已保存；只影响后续通知内容，不会立即发送消息');
     templateDialogVisible.value = false;
     invalidateSmartQueries('notification-templates');
     await loadTemplates();
@@ -2403,7 +2404,7 @@ async function saveTelegram() {
     } else {
       await notificationsApi.createTelegramConfig(payload);
     }
-    ElMessage.success('Telegram 配置已保存');
+    ElMessage.info('Telegram 配置已保存；只有测试发送成功后才证明 Bot 和 Chat ID 可达');
     telegramDialogVisible.value = false;
     invalidateSmartQueries('notification-telegram');
     invalidateSmartQueries('notification-overview');
@@ -2481,7 +2482,7 @@ async function markAllRead() {
 async function retryLog(row: NotificationLog) {
   try {
     await notificationsApi.retryLog(row.id);
-    ElMessage.success('通知已重试');
+    ElMessage.success(getRetryLogSuccessMessage(row));
     invalidateSmartQueries('notification-logs');
     invalidateSmartQueries('notification-overview');
     await Promise.all([loadLogs(), loadOverview()]);
@@ -2492,6 +2493,14 @@ async function retryLog(row: NotificationLog) {
 
 function canRetryLog(status: NotificationLog['status']) {
   return status === 'failed' || status === 'skipped' || status === 'pending';
+}
+
+function getRetryLogActionLabel(row: NotificationLog) {
+  return row.channel === 'telegram' ? '重新发送' : '恢复站内';
+}
+
+function getRetryLogSuccessMessage(row: NotificationLog) {
+  return row.channel === 'telegram' ? 'Telegram 通知已重新发送' : '站内通知已恢复；未触发外部发送';
 }
 
 function getTableSize(density: TableDensity) {

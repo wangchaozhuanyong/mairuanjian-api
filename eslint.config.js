@@ -10,9 +10,14 @@ export default [
     ignores: [
       'node_modules/**',
       'dist/**',
+      '**/dist-v2/**',
+      '**/dist-cloudflare/**',
       'coverage/**',
       'apps/*/dist/**',
       'packages/*/dist/**',
+      'apps/api/src/generated/prisma-cloudflare/**',
+      'design-prototypes/**',
+      'qa-artifacts/**',
       '.wrangler/**',
       '.deploy/**',
       '.secrets/**'

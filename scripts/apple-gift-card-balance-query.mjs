@@ -35,7 +35,31 @@ function getProxy() {
 }
 
 function getBalanceUrl() {
-  return process.env.APPLE_GIFT_CARD_BALANCE_QUERY_URL || DEFAULT_BALANCE_URL;
+  return process.env.APPLE_GIFT_CARD_BALANCE_QUERY_URL?.trim() || DEFAULT_BALANCE_URL;
+}
+
+function isAppleOfficialUrl(value) {
+  try {
+    const url = new URL(value);
+    const hostname = url.hostname.toLowerCase();
+    return (
+      url.protocol === 'https:' && (hostname === 'apple.com' || hostname.endsWith('.apple.com'))
+    );
+  } catch {
+    return false;
+  }
+}
+
+function getValidatedBalanceUrl() {
+  const balanceUrl = getBalanceUrl();
+  if (!isAppleOfficialUrl(balanceUrl)) {
+    return {
+      ok: false,
+      message: 'APPLE_GIFT_CARD_BALANCE_QUERY_URL 必须指向 Apple 官方 HTTPS 页面',
+      errorCode: 'apple_gift_card_balance_non_official_url'
+    };
+  }
+  return { ok: true, url: balanceUrl };
 }
 
 function getSessionRoot() {
@@ -167,14 +191,16 @@ function missingAccountResult(row) {
   };
 }
 
-function failedQueryResult(row, message = '礼品卡余额查询浏览器执行失败') {
-  return {
+function failedQueryResult(row, message = '礼品卡余额查询浏览器执行失败', errorCode = null) {
+  const result = {
     rowId: row.id,
     status: 'failed',
     balance: '-',
     currency: '-',
     message
   };
+  if (errorCode) result.errorCode = errorCode;
+  return result;
 }
 
 async function firstVisible(page, selectors) {
@@ -325,12 +351,21 @@ function parseBalance(text) {
   return null;
 }
 
-async function queryRowWithContext(context, account, row) {
+async function buildApplePageEvidence(page) {
+  return {
+    pageUrl: page.url(),
+    pageTitle: await page.title().catch(() => ''),
+    pageSummary: 'Apple gift card balance page returned a balance result',
+    checkedAt: new Date().toISOString()
+  };
+}
+
+async function queryRowWithContext(context, account, row, balanceUrl) {
   const page = await context.newPage();
   page.setDefaultTimeout(getTimeoutMs());
 
   try {
-    await page.goto(getBalanceUrl(), { waitUntil: 'domcontentloaded' });
+    await page.goto(balanceUrl, { waitUntil: 'domcontentloaded' });
     await page.waitForLoadState('networkidle').catch(() => undefined);
 
     const signIn = await trySignIn(page, account);
@@ -385,6 +420,7 @@ async function queryRowWithContext(context, account, row) {
       status: 'success',
       balance: balance.balance,
       currency: balance.currency,
+      applePageEvidence: await buildApplePageEvidence(page),
       message: '礼品卡余额查询成功'
     };
   } catch {
@@ -394,7 +430,7 @@ async function queryRowWithContext(context, account, row) {
   }
 }
 
-async function queryRowsForAccount(chromium, account, rows) {
+async function queryRowsForAccount(chromium, account, rows, balanceUrl) {
   let releaseLock = null;
   let context = null;
 
@@ -405,7 +441,7 @@ async function queryRowsForAccount(chromium, account, rows) {
 
     const results = [];
     for (const row of rows) {
-      results.push(await queryRowWithContext(context, account, row));
+      results.push(await queryRowWithContext(context, account, row, balanceUrl));
     }
     return results;
   } catch (error) {
@@ -431,6 +467,18 @@ async function main() {
     return;
   }
 
+  const balanceUrl = getValidatedBalanceUrl();
+  if (!balanceUrl.ok) {
+    process.stdout.write(
+      JSON.stringify({
+        rows: input.rows.map((row) =>
+          failedQueryResult(row, balanceUrl.message, balanceUrl.errorCode)
+        )
+      })
+    );
+    return;
+  }
+
   const { chromium } = await import('playwright');
   const { groups, missingAccountRows } = groupRowsByAccount(input);
   const resultByRowId = new Map();
@@ -440,7 +488,7 @@ async function main() {
   }
 
   for (const group of groups) {
-    const results = await queryRowsForAccount(chromium, group.account, group.rows);
+    const results = await queryRowsForAccount(chromium, group.account, group.rows, balanceUrl.url);
     for (const result of results) {
       resultByRowId.set(result.rowId, result);
     }

@@ -1,7 +1,7 @@
 <template>
   <PageScaffold
     title="发货异常"
-    group="兑换码自动发货"
+    group="兑换码半自动发货"
     phase="Phase 7"
     description="集中查看失败、转人工和待确认发货订单，辅助发货员进入订单页处理。"
   >

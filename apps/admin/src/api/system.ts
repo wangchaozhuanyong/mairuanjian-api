@@ -33,7 +33,10 @@ import type {
   AppleServiceRegionPrice,
   AppleBalancePriceRuleType,
   AppleServicePlatformMapping,
+  AppleActionRuntimeDiagnostics,
+  AppleBalanceRuntimeDiagnostics,
   AppleWebGatewayNodeStatus,
+  AppleWebRuntimeDiagnostics,
   AppleWebGatewayStatus,
   AppleOfficialPriceSource,
   AppleOfficialPriceSnapshot,
@@ -62,6 +65,7 @@ import type {
   Customer,
   DataCenterOverview,
   DataCleanupJob,
+  DataCleanupPreview,
   DataDictionary,
   DataDictionaryStatus,
   DataExportJob,
@@ -72,6 +76,10 @@ import type {
   CronJobLogStatus,
   ErrorLog,
   ErrorLogLevel,
+  FullAutomationReadinessRunResult,
+  FullAutomationSmokeInputsCheckResult,
+  FullAutomationSmokeInputsInitResult,
+  FullAutomationSmokeInputsPlanResult,
   GeneratedDeliveryContent,
   IpWhitelist,
   IpWhitelistScope,
@@ -100,6 +108,9 @@ import type {
   OpsQueueCurrent,
   OrderEntryExchangeRateQuote,
   PlatformAuthorizationConfig,
+  PlatformBusinessApiPayload,
+  PlatformBusinessApiResult,
+  PlatformOAuthRefreshResult,
   PlatformOAuthStartResult,
   PlatformCurrentStatus,
   PlatformInterfaceStatus,
@@ -113,6 +124,7 @@ import type {
   RedeemCodeImportResult,
   RedeemCodeInventoryItem,
   ReissueCodeAfterSaleResult,
+  ReleaseBlockersRunResult,
   RenewalTask,
   RestoreJob,
   RecycleBinRecord,
@@ -131,9 +143,11 @@ import type {
   SensitiveAccessApprovalStatus,
   SensitiveAccessLog,
   SourcePlatform,
+  SourcePlatformDeliveryAdapterConfig,
   SystemHealthSnapshot,
   SystemParameter,
   TelegramConfig,
+  EffectiveFeatureFlag,
   FeatureFlag,
   UserTableView
 } from '@/types/system';
@@ -1015,6 +1029,7 @@ export interface SaveCustomerPayload {
 
 export interface RevealCustomerPhonePayload {
   reason: string;
+  approvalId?: string | null;
 }
 
 export interface SaveSourcePlatformPayload {
@@ -1023,6 +1038,16 @@ export interface SaveSourcePlatformPayload {
   feeFixed?: string;
   status?: 'active' | 'disabled';
   remark?: string | null;
+}
+
+export interface SaveSourcePlatformDeliveryAdapterPayload {
+  endpointUrl?: string | null;
+  authMode?: SourcePlatformDeliveryAdapterConfig['authMode'];
+  accessToken?: string | null;
+  clearAccessToken?: boolean;
+  retryMaxAttempts?: number | string | null;
+  retryDelayMs?: number | string | null;
+  rateLimitMaxPerMinute?: number | string | null;
 }
 
 export interface SaveAppleAccountSourceChannelPayload {
@@ -1313,15 +1338,23 @@ export interface CreateAppleAccountStatusCheckPayload {
   balanceSnapshot?: string | null;
   remark?: string | null;
   evidenceAttachmentId?: string | null;
+  applePageEvidence?: {
+    pageUrl?: string | null;
+    pageTitle?: string | null;
+    pageSummary?: string | null;
+    checkedAt?: string | null;
+  } | null;
 }
 
 export interface RevealGiftCardCodePayload {
   reason: string;
+  approvalId?: string | null;
 }
 
 export interface RevealAppleAccountSecretPayload {
   field: AppleAccountSecretField;
   reason: string;
+  approvalId?: string | null;
 }
 
 export interface SaveAppleServicePayload {
@@ -1436,6 +1469,7 @@ export interface AppleOfficialPriceProviderCatalog {
 
 export interface CheckOfficialPriceProviderResult {
   failedCount: number;
+  manualRequiredCount: number;
   message: string;
   pendingReviewCount: number;
   provider: string;
@@ -1484,6 +1518,7 @@ export interface ImportRedeemCodesPayload {
 
 export interface RevealRedeemCodePayload {
   reason: string;
+  approvalId?: string | null;
 }
 
 export interface CreateManualCodeOrderPayload {
@@ -1512,10 +1547,16 @@ export interface ConfirmCodeDeliveryPayload {
   deliveryMethod?: CodeDeliveryLog['deliveryMethod'];
   deliveryContent: string;
   errorMessage?: string | null;
+  confirmManualDelivery: true;
+  deliveryEvidenceNote?: string | null;
 }
 
 export interface MarkCodeOrderManualPayload {
   reason: string;
+}
+
+export interface DeliverCodeOrderExternalPayload {
+  reason?: string | null;
 }
 
 export interface CreateCodeAfterSalePayload {
@@ -1529,6 +1570,15 @@ export interface ReissueCodeAfterSalePayload {
   deliveryMethod?: CodeDeliveryLog['deliveryMethod'];
   deliveryContent?: string | null;
   reason?: string | null;
+}
+
+export interface DeliverCodeAfterSaleExternalPayload {
+  reason?: string | null;
+}
+
+export interface CompleteCodeAfterSalePayload {
+  confirmManualDelivery: true;
+  deliveryEvidenceNote?: string | null;
 }
 
 export interface CreateAppleOrderPayload {
@@ -1600,6 +1650,7 @@ export interface CreateRenewalTaskPayload {
 export interface UpdateRenewalTaskPayload {
   title?: string;
   status?: RenewalTask['status'];
+  confirmManualCompletion?: boolean;
   priority?: RenewalTask['priority'];
   customerDecision?: RenewalTask['customerDecision'];
   requiredAction?: string | null;
@@ -1612,6 +1663,7 @@ export interface UpdateRenewalTaskPayload {
 }
 
 export interface CompleteRenewalTaskPayload {
+  confirmManualCompletion: true;
   resultNote?: string | null;
   customerDecision?: RenewalTask['customerDecision'];
   evidenceAttachmentId?: string | null;
@@ -1638,6 +1690,7 @@ export interface GenerateActionPlansPayload {
 }
 
 export interface CompleteActionPlanPayload {
+  confirmManualCompletion: true;
   mainNote?: string | null;
 }
 
@@ -1731,7 +1784,7 @@ export interface UpdateAppleGiftCardBalanceCheckRowPayload {
 }
 
 export interface WriteAppleAutomationTaskResultPayload {
-  status?: Extract<AutomationTaskStatus, 'success' | 'failed' | 'need_review'>;
+  status: Extract<AutomationTaskStatus, 'success' | 'failed' | 'need_review'>;
   resultPayload?: Record<string, unknown> | null;
   screenshotAttachmentId?: string | null;
   errorCode?: string | null;
@@ -1880,6 +1933,16 @@ export const sourcePlatformsApi = {
   },
   update(id: string, payload: SaveSourcePlatformPayload) {
     return request<SourcePlatform>(http.patch(`/source-platforms/${id}`, payload));
+  },
+  getDeliveryAdapter(id: string) {
+    return request<SourcePlatformDeliveryAdapterConfig>(
+      http.get(`/source-platforms/${id}/delivery-adapter`)
+    );
+  },
+  saveDeliveryAdapter(id: string, payload: SaveSourcePlatformDeliveryAdapterPayload) {
+    return request<SourcePlatformDeliveryAdapterConfig>(
+      http.patch(`/source-platforms/${id}/delivery-adapter`, payload)
+    );
   },
   remove(id: string) {
     return request<{ deleted: boolean }>(http.delete(`/source-platforms/${id}`));
@@ -2176,6 +2239,12 @@ export const dataCenterApi = {
   createCleanupJob(payload: CreateCleanupJobPayload) {
     return request<DataCleanupJob>(http.post('/data/cleanup-jobs', payload));
   },
+  previewCleanupJob(id: string) {
+    return request<DataCleanupPreview>(http.get(`/data/cleanup-jobs/${id}/preview`));
+  },
+  executeCleanupJob(id: string) {
+    return request<DataCleanupJob>(http.post(`/data/cleanup-jobs/${id}/execute`));
+  },
   updateCleanupJobStatus(id: string, payload: UpdateGenericDataJobStatusPayload) {
     return request<DataCleanupJob>(http.patch(`/data/cleanup-jobs/${id}/status`, payload));
   },
@@ -2186,6 +2255,9 @@ export const dataCenterApi = {
   },
   createDuplicateMergeJob(payload: CreateDuplicateMergeJobPayload) {
     return request<DuplicateMergeJob>(http.post('/data/duplicate-merge-jobs', payload));
+  },
+  executeDuplicateMergeJob(id: string) {
+    return request<DuplicateMergeJob>(http.post(`/data/duplicate-merge-jobs/${id}/execute`));
   },
   updateDuplicateMergeJobStatus(id: string, payload: UpdateGenericDataJobStatusPayload) {
     return request<DuplicateMergeJob>(
@@ -2245,6 +2317,38 @@ export const opsApi = {
   automationWorkers() {
     return request<OpsComponentStatus>(http.get('/ops/automation-workers'));
   },
+  appleWebRuntime() {
+    return request<AppleWebRuntimeDiagnostics>(http.get('/ops/apple-web-runtime'));
+  },
+  appleActionRuntime() {
+    return request<AppleActionRuntimeDiagnostics>(http.get('/ops/apple-action-runtime'));
+  },
+  appleBalanceRuntime() {
+    return request<AppleBalanceRuntimeDiagnostics>(http.get('/ops/apple-balance-runtime'));
+  },
+  runFullAutomationReadiness() {
+    return request<FullAutomationReadinessRunResult>(
+      http.post('/ops/automation/full-readiness/run')
+    );
+  },
+  runReleaseBlockers() {
+    return request<ReleaseBlockersRunResult>(http.post('/ops/release/blockers/run'));
+  },
+  initializeFullAutomationSmokeInputs() {
+    return request<FullAutomationSmokeInputsInitResult>(
+      http.post('/ops/automation/smoke-inputs/init')
+    );
+  },
+  runFullAutomationSmokeInputsPlan() {
+    return request<FullAutomationSmokeInputsPlanResult>(
+      http.post('/ops/automation/smoke-inputs/plan')
+    );
+  },
+  runFullAutomationSmokeInputsCheck() {
+    return request<FullAutomationSmokeInputsCheckResult>(
+      http.post('/ops/automation/smoke-inputs/check')
+    );
+  },
   fileStorageStatus() {
     return request<OpsComponentStatus>(http.get('/ops/file-storage-status'));
   },
@@ -2302,10 +2406,30 @@ export const opsApi = {
       http.post(`/ops/platforms/${platform}/authorization`, payload)
     );
   },
+  callPlatformBusinessApi(platform: string, payload: PlatformBusinessApiPayload = {}) {
+    return request<PlatformBusinessApiResult>(
+      http.post(`/ops/platforms/${platform}/business-api`, payload)
+    );
+  },
   startPlatformOAuth(platform: string, payload: StartPlatformOAuthPayload = {}) {
     return request<PlatformOAuthStartResult>(
       http.post(`/ops/platforms/${platform}/oauth/start`, payload)
     );
+  },
+  refreshPlatformOAuthToken(platform: string) {
+    return request<PlatformOAuthRefreshResult>(
+      http.post(`/ops/platforms/${platform}/oauth/refresh`)
+    );
+  },
+  refreshExpiringPlatformOAuthTokens() {
+    return request<{
+      scannedCount: number;
+      eligibleCount: number;
+      refreshedCount: number;
+      failedCount: number;
+      skippedCount: number;
+      items: PlatformOAuthRefreshResult[];
+    }>(http.post('/ops/platforms/oauth/refresh-expiring'));
   },
   reauthorizePlatform(platform: string, payload: ReauthorizePlatformPayload = {}) {
     return request<{
@@ -2324,6 +2448,9 @@ export const maintenanceApi = {
   },
   listAnnouncements(params: MaintenanceAnnouncementQuery) {
     return request<PageResult<AppAnnouncement>>(http.get('/maintenance/announcements', { params }));
+  },
+  listActiveAnnouncements() {
+    return request<AppAnnouncement[]>(http.get('/maintenance/announcements/active'));
   },
   createAnnouncement(payload: SaveMaintenanceAnnouncementPayload) {
     return request<AppAnnouncement>(http.post('/maintenance/announcements', payload));
@@ -2353,6 +2480,9 @@ export const maintenanceApi = {
   },
   listFeatureFlags(params: MaintenanceFeatureFlagQuery) {
     return request<PageResult<FeatureFlag>>(http.get('/maintenance/feature-flags', { params }));
+  },
+  listEffectiveFeatureFlags() {
+    return request<EffectiveFeatureFlag[]>(http.get('/maintenance/feature-flags/effective'));
   },
   createFeatureFlag(payload: SaveFeatureFlagPayload) {
     return request<FeatureFlag>(http.post('/maintenance/feature-flags', payload));
@@ -2785,6 +2915,9 @@ export const codeOrdersApi = {
   confirmDelivery(id: string, payload: ConfirmCodeDeliveryPayload) {
     return request<CodePlatformOrder>(http.post(`/codes/orders/${id}/deliver`, payload));
   },
+  deliverExternal(id: string, payload: DeliverCodeOrderExternalPayload = {}) {
+    return request<CodePlatformOrder>(http.post(`/codes/orders/${id}/deliver-external`, payload));
+  },
   markManual(id: string, payload: MarkCodeOrderManualPayload) {
     return request<CodePlatformOrder>(http.post(`/codes/orders/${id}/mark-manual`, payload));
   },
@@ -2814,8 +2947,11 @@ export const codeAfterSalesApi = {
       http.post(`/codes/after-sales/${id}/reissue`, payload)
     );
   },
-  complete(id: string) {
-    return request<CodeAfterSale>(http.post(`/codes/after-sales/${id}/complete`));
+  deliverExternal(id: string, payload: DeliverCodeAfterSaleExternalPayload = {}) {
+    return request<CodeAfterSale>(http.post(`/codes/after-sales/${id}/deliver-external`, payload));
+  },
+  complete(id: string, payload: CompleteCodeAfterSalePayload) {
+    return request<CodeAfterSale>(http.post(`/codes/after-sales/${id}/complete`, payload));
   }
 };
 

@@ -1,7 +1,7 @@
 <template>
   <PageScaffold
     title="兑换码报表"
-    group="兑换码自动发货"
+    group="兑换码半自动发货"
     phase="Phase 6"
     description="独立统计兑换码销售、成本、退款、售后损耗和净利润。"
   >

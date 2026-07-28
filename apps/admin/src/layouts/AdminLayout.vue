@@ -1,5 +1,5 @@
 <template>
-  <div class="app-shell">
+  <div class="app-shell" :class="appShellClasses" :style="appShellStyle">
     <a class="skip-link" href="#workspace-main">跳到主要内容</a>
 
     <div
@@ -15,7 +15,7 @@
         <span class="brand-mark">ID</span>
         <span class="brand-copy">
           <strong>代充业务控制台</strong>
-          <small>ID · 自动发货</small>
+          <small>ID · 半自动发货</small>
         </span>
       </div>
 
@@ -68,6 +68,13 @@
             >
               <span class="nav-mark">{{ item.mark }}</span>
               <span class="nav-title">{{ getMenuItemTitle(item) }}</span>
+              <span
+                v-if="isLegacyArchiveMenuItem(item)"
+                class="nav-badge nav-archive-badge is-neutral"
+                title="历史只读归档"
+              >
+                只读
+              </span>
               <span
                 v-if="getMenuItemBadge(item)"
                 class="nav-badge"
@@ -241,6 +248,41 @@
           </el-dropdown>
         </div>
       </header>
+
+      <section v-if="activeAnnouncements.length" class="global-announcements" aria-label="系统公告">
+        <article
+          v-for="announcement in activeAnnouncements"
+          :key="announcement.id"
+          class="global-announcement"
+          :class="`global-announcement--${announcement.level}`"
+        >
+          <div class="global-announcement__main">
+            <StatusChip :tone="getAnnouncementTone(announcement.level)" dot>
+              {{ getAnnouncementLevelLabel(announcement.level) }}
+            </StatusChip>
+            <div>
+              <strong>{{ announcement.title }}</strong>
+              <p>{{ announcement.content }}</p>
+            </div>
+          </div>
+          <span v-if="announcement.endAt" class="global-announcement__time">
+            截止 {{ formatAnnouncementTime(announcement.endAt) }}
+          </span>
+        </article>
+      </section>
+
+      <section v-if="isLegacyArchiveRoute" class="legacy-archive-banner" aria-live="polite">
+        <div class="legacy-archive-banner__content">
+          <el-icon>
+            <Lock />
+          </el-icon>
+          <div>
+            <strong>历史只读归档</strong>
+            <span>旧业务数据仍可查询，新增、修改、删除和自动任务已冻结。</span>
+          </div>
+        </div>
+        <AppButton size="small" variant="primary" @click="openV2Workspace">进入新版</AppButton>
+      </section>
 
       <div
         v-if="visibleWorkspaceTabs.length"
@@ -428,8 +470,10 @@ import {
   type MenuSectionIcon,
   getModuleDisplayGroup,
   getModuleDisplayTitle,
+  getModuleFeatureFlagKey,
   getModulePermission,
   getModuleSearchText,
+  isLegacyArchiveModuleKey,
   menuSections
 } from '@/config/modules';
 import {
@@ -439,8 +483,11 @@ import {
   prefetchRouteComponents
 } from '@/router';
 import { useAuthStore } from '@/stores/auth';
+import { useFeatureFlagStore } from '@/stores/featureFlags';
+import { useMaintenanceConfigStore } from '@/stores/maintenanceConfig';
 import {
   NAVIGATION_ITEM_BADGES_CHANGED_EVENT,
+  maintenanceApi,
   NAVIGATION_NOTIFICATION_BADGES_CHANGED_EVENT,
   notificationsApi
 } from '@/api/system';
@@ -449,9 +496,17 @@ import {
   getRealtimeSnapshot,
   type RealtimeConnectionStatusDetail
 } from '@/realtime/realtimeClient';
-import { notifyRealtimeScopesInvalidated } from '@/realtime/realtimeQueryEvents';
+import {
+  notifyRealtimeScopesInvalidated,
+  onRealtimeQueryInvalidated
+} from '@/realtime/realtimeQueryEvents';
 import { getRealtimeFallbackScopesForModule } from '@/realtime/realtimeRouteScopes';
-import type { NavigationItemBadge, NavigationNotificationBadge } from '@/types/system';
+import type {
+  AppAnnouncement,
+  AppAnnouncementLevel,
+  NavigationItemBadge,
+  NavigationNotificationBadge
+} from '@/types/system';
 import {
   clearSmartQueryCache,
   subscribeSmartQueryActivity,
@@ -467,6 +522,7 @@ import {
 const NAV_OPEN_STORAGE_KEY = 'apple_business_sidebar_open_keys';
 const WORKSPACE_TABS_STORAGE_KEY = 'apple_business_workspace_tabs';
 const NOTIFICATION_BADGE_REFRESH_MS = 45_000;
+const ACTIVE_ANNOUNCEMENT_REFRESH_MS = 120_000;
 const REALTIME_FALLBACK_POLL_MS = 24_000;
 const WORKSPACE_TABS_PER_ROW = 6;
 const WORKSPACE_TABS_ROWS = 2;
@@ -520,6 +576,8 @@ interface WorkspaceTab {
 const route = useRoute();
 const router = useRouter();
 const authStore = useAuthStore();
+const featureFlagStore = useFeatureFlagStore();
+const maintenanceConfigStore = useMaintenanceConfigStore();
 providePageActionsHost();
 const pageRefresh = providePageRefreshHost();
 const sidebarOpen = ref(false);
@@ -528,39 +586,58 @@ const globalKeyword = ref('');
 const notificationDrawerVisible = ref(false);
 const workspaceRef = ref<HTMLElement | null>(null);
 const activePath = computed(() => route.path);
+const isLegacyArchiveRoute = computed(() => Boolean(route.meta.legacyArchive));
 const isAdminUser = computed(() => Boolean(authStore.user?.roles.includes('admin')));
 const canUseManagementSections = computed(() => canAccessManagementSections(authStore.user));
-const canCreateAppleOrder = computed(() => canAccessPermission('apple.order.create'));
+const canCreateAppleOrder = computed(
+  () => !isLegacyArchiveRoute.value && canAccessPermission('apple.order.create')
+);
 const canViewNotifications = computed(() => canAccessPermission('notification.view'));
 const canOpenNotificationCenter = computed(() => isAdminUser.value && canViewNotifications.value);
 const canOpenSecurityCenter = computed(
   () => isAdminUser.value && canAccessPermission('security.overview.view')
 );
-const visibleSections = computed(() =>
-  menuSections
+const visibleSections = computed(() => {
+  const sections = menuSections
     .filter((section) => !section.adminOnly || canUseManagementSections.value)
+    .filter((section) => !maintenanceConfigStore.isMenuSectionHidden(section.key))
     .map((section) => ({
       ...section,
       items: section.items.filter(canAccessMenuItem)
     }))
-    .filter((section) => section.items.length)
-);
+    .map((section) => ({
+      ...section,
+      items: orderMenuItems(
+        section.items
+          .filter(canAccessFeatureFlag)
+          .filter((item) => !maintenanceConfigStore.isMenuModuleHidden(item.key))
+      )
+    }))
+    .filter((section) => section.items.length);
+
+  return orderMenuSections(sections);
+});
 const openMenuKeys = ref(readStoredOpenMenuKeys());
 const workspaceCacheVersion = ref(0);
 const navigationNotificationBadges = ref<Record<string, NavigationNotificationBadge>>({});
 const navigationItemBadges = ref<Record<string, NavigationItemBadge>>({});
+const activeAnnouncements = ref<AppAnnouncement[]>([]);
 const realtimeStatus = ref(getRealtimeSnapshot().status);
 const smartQueryActivity = ref<SmartQueryActivitySnapshot>({
   pendingCount: 0,
   activeKeys: []
 });
 let notificationBadgeTimer: number | undefined;
+let activeAnnouncementTimer: number | undefined;
 let startupBadgeRefreshTimer: number | undefined;
 let startupRoutePrefetchTimer: number | undefined;
 let routeAutoRefreshTimer: number | undefined;
 let realtimeFallbackTimer: number | undefined;
 let workspaceScrollRestoreTimer: number | undefined;
 let unsubscribeSmartQueryActivity: (() => void) | undefined;
+let unsubscribeAnnouncementInvalidation: (() => void) | undefined;
+let unsubscribeFeatureFlagInvalidation: (() => void) | undefined;
+let unsubscribeMaintenanceConfigInvalidation: (() => void) | undefined;
 const workspaceScrollPositions = new Map<string, number>();
 const sectionIconMap = {
   workspace: House,
@@ -573,7 +650,17 @@ const sectionIconMap = {
   system: Setting
 } satisfies Record<MenuSectionIcon, Component>;
 
+function isLegacyArchiveMenuItem(item: AppModuleItem) {
+  return isLegacyArchiveModuleKey(item.key);
+}
+
+function openV2Workspace() {
+  void router.push('/v2');
+}
+
 const routeTitle = computed(() => String(route.meta.title ?? '后台管理'));
+const appShellClasses = computed(() => maintenanceConfigStore.themeClassNames.filter(Boolean));
+const appShellStyle = computed(() => maintenanceConfigStore.themeStyle);
 const routeDescription = computed(() => String(route.meta.description ?? ''));
 const routeHelp = computed(() => {
   const metaHelp = route.meta.help as string | string[] | undefined;
@@ -786,6 +873,30 @@ onMounted(() => {
   unsubscribeSmartQueryActivity = subscribeSmartQueryActivity((snapshot) => {
     smartQueryActivity.value = snapshot;
   });
+  unsubscribeAnnouncementInvalidation = onRealtimeQueryInvalidated(
+    ['maintenance-announcements'],
+    () => {
+      if (authStore.isAuthenticated) {
+        void loadActiveAnnouncements({ silent: true });
+      }
+    }
+  );
+  unsubscribeFeatureFlagInvalidation = onRealtimeQueryInvalidated(
+    ['maintenance-feature-flags'],
+    () => {
+      if (authStore.isAuthenticated) {
+        void loadEffectiveFeatureFlags({ force: true });
+      }
+    }
+  );
+  unsubscribeMaintenanceConfigInvalidation = onRealtimeQueryInvalidated(
+    ['maintenance-menu-config', 'maintenance-theme-config'],
+    () => {
+      if (authStore.isAuthenticated) {
+        void loadRuntimeMaintenanceConfig({ force: true });
+      }
+    }
+  );
 
   startAuthenticatedLayoutTimers();
   window.addEventListener(
@@ -802,6 +913,9 @@ onBeforeUnmount(() => {
   stopAuthenticatedLayoutTimers();
   window.clearTimeout(workspaceScrollRestoreTimer);
   unsubscribeSmartQueryActivity?.();
+  unsubscribeAnnouncementInvalidation?.();
+  unsubscribeFeatureFlagInvalidation?.();
+  unsubscribeMaintenanceConfigInvalidation?.();
 
   window.removeEventListener(
     NAVIGATION_NOTIFICATION_BADGES_CHANGED_EVENT,
@@ -820,6 +934,9 @@ function startAuthenticatedLayoutTimers() {
     return;
   }
 
+  void loadEffectiveFeatureFlags();
+  void loadRuntimeMaintenanceConfig();
+
   if (!startupRoutePrefetchTimer) {
     startupRoutePrefetchTimer = window.setTimeout(() => {
       startupRoutePrefetchTimer = undefined;
@@ -834,6 +951,9 @@ function startAuthenticatedLayoutTimers() {
     startupBadgeRefreshTimer = window.setTimeout(() => {
       startupBadgeRefreshTimer = undefined;
       void refreshNavigationBadges();
+      void loadActiveAnnouncements();
+      void loadEffectiveFeatureFlags();
+      void loadRuntimeMaintenanceConfig();
     }, STARTUP_BADGE_REFRESH_DELAY_MS);
   }
 
@@ -841,6 +961,13 @@ function startAuthenticatedLayoutTimers() {
     notificationBadgeTimer = window.setInterval(
       () => void refreshNavigationBadges({ silent: true }),
       NOTIFICATION_BADGE_REFRESH_MS
+    );
+  }
+
+  if (!activeAnnouncementTimer) {
+    activeAnnouncementTimer = window.setInterval(
+      () => void loadActiveAnnouncements({ silent: true }),
+      ACTIVE_ANNOUNCEMENT_REFRESH_MS
     );
   }
 }
@@ -858,6 +985,11 @@ function stopAuthenticatedLayoutTimers() {
     notificationBadgeTimer = undefined;
   }
 
+  if (activeAnnouncementTimer) {
+    window.clearInterval(activeAnnouncementTimer);
+    activeAnnouncementTimer = undefined;
+  }
+
   stopRealtimeFallbackPolling();
 }
 
@@ -872,6 +1004,9 @@ function handleAuthSessionExpired() {
 function clearNavigationBadges() {
   navigationNotificationBadges.value = {};
   navigationItemBadges.value = {};
+  activeAnnouncements.value = [];
+  featureFlagStore.clear();
+  maintenanceConfigStore.clear();
 }
 
 function readStoredOpenMenuKeys() {
@@ -879,6 +1014,10 @@ function readStoredOpenMenuKeys() {
 
   if (activeSectionKey) {
     return new Set([activeSectionKey]);
+  }
+
+  if (maintenanceConfigStore.menuConfig.collapsedByDefault) {
+    return new Set<string>();
   }
 
   const defaultKey = menuSections.find((section) => section.defaultOpen)?.key;
@@ -1033,6 +1172,55 @@ function filterMenuItems(items: AppModuleItem[], keyword: string) {
   return items.filter((item) => getModuleSearchText(item).toLowerCase().includes(keyword));
 }
 
+function orderMenuSections(sections: MenuSection[]) {
+  const configuredOrder = maintenanceConfigStore.menuConfig.sectionOrder;
+  if (!configuredOrder.length) {
+    return sections;
+  }
+
+  return orderByConfiguredKeys(sections, configuredOrder, (section) => section.key);
+}
+
+function orderMenuItems(items: AppModuleItem[]) {
+  const { moduleOrder, pinnedModules } = maintenanceConfigStore.menuConfig;
+  const ordered = moduleOrder.length
+    ? orderByConfiguredKeys(items, moduleOrder, (item) => item.key)
+    : items;
+
+  if (!pinnedModules.length) {
+    return ordered;
+  }
+
+  return orderByConfiguredKeys(ordered, pinnedModules, (item) => item.key);
+}
+
+function orderByConfiguredKeys<T>(
+  items: T[],
+  configuredKeys: string[],
+  getKey: (item: T) => string
+) {
+  const configuredIndex = new Map(configuredKeys.map((key, index) => [key, index]));
+
+  return [...items].sort((left, right) => {
+    const leftIndex = configuredIndex.get(getKey(left));
+    const rightIndex = configuredIndex.get(getKey(right));
+
+    if (leftIndex === undefined && rightIndex === undefined) {
+      return 0;
+    }
+
+    if (leftIndex === undefined) {
+      return 1;
+    }
+
+    if (rightIndex === undefined) {
+      return -1;
+    }
+
+    return leftIndex - rightIndex;
+  });
+}
+
 function canAccessMenuItem(item: AppModuleItem) {
   const permission = getModulePermission(item);
   if (Array.isArray(permission)) {
@@ -1040,6 +1228,10 @@ function canAccessMenuItem(item: AppModuleItem) {
   }
 
   return canAccessPermission(permission);
+}
+
+function canAccessFeatureFlag(item: AppModuleItem) {
+  return featureFlagStore.isFeatureEnabled(getModuleFeatureFlagKey(item));
 }
 
 function canAccessPermission(permission: string | undefined) {
@@ -1068,6 +1260,20 @@ function canAccessWorkspaceTab(tab: WorkspaceTab) {
     return false;
   }
 
+  if (
+    typeof targetRoute.meta.featureFlagKey === 'string' &&
+    !featureFlagStore.isFeatureEnabled(targetRoute.meta.featureFlagKey)
+  ) {
+    return false;
+  }
+
+  if (
+    typeof targetRoute.meta.moduleKey === 'string' &&
+    maintenanceConfigStore.isMenuModuleHidden(targetRoute.meta.moduleKey)
+  ) {
+    return false;
+  }
+
   return canAccessRoutePermission(targetRoute.meta.permission);
 }
 
@@ -1076,6 +1282,10 @@ function getMenuItemTitle(item: AppModuleItem) {
 }
 
 function getMenuItemBadge(item: AppModuleItem) {
+  if (!maintenanceConfigStore.shouldShowNavigationBadges) {
+    return undefined;
+  }
+
   return navigationItemBadges.value[item.key];
 }
 
@@ -1193,6 +1403,10 @@ function getSectionItemCount(section: MenuSection) {
 }
 
 function getSectionNotificationBadge(section: MenuSection) {
+  if (!maintenanceConfigStore.shouldShowNavigationBadges) {
+    return undefined;
+  }
+
   return navigationNotificationBadges.value[section.key];
 }
 
@@ -1327,6 +1541,91 @@ async function refreshNavigationBadges(options: { silent?: boolean } = {}) {
   }
 
   await Promise.all([loadNavigationNotificationBadges(options), loadNavigationItemBadges(options)]);
+}
+
+async function loadActiveAnnouncements(options: { silent?: boolean } = {}) {
+  if (!authStore.isAuthenticated) {
+    activeAnnouncements.value = [];
+    return;
+  }
+
+  try {
+    activeAnnouncements.value = await maintenanceApi.listActiveAnnouncements();
+  } catch {
+    if (!options.silent) {
+      activeAnnouncements.value = [];
+    }
+  }
+}
+
+async function loadEffectiveFeatureFlags(options: { force?: boolean } = {}) {
+  await featureFlagStore.loadEffectiveFeatureFlags(options);
+  redirectIfCurrentRouteFeatureDisabled();
+}
+
+async function loadRuntimeMaintenanceConfig(options: { force?: boolean } = {}) {
+  await maintenanceConfigStore.loadRuntimeConfig(options);
+  redirectIfCurrentRouteHiddenByMenuConfig();
+}
+
+function redirectIfCurrentRouteFeatureDisabled() {
+  const featureFlagKey =
+    typeof route.meta.featureFlagKey === 'string' ? route.meta.featureFlagKey : '';
+
+  if (!featureFlagKey || featureFlagStore.isFeatureEnabled(featureFlagKey)) {
+    return;
+  }
+
+  void router.replace('/403');
+}
+
+function redirectIfCurrentRouteHiddenByMenuConfig() {
+  if (
+    typeof route.meta.moduleKey !== 'string' ||
+    !maintenanceConfigStore.isMenuModuleHidden(route.meta.moduleKey)
+  ) {
+    return;
+  }
+
+  const fallbackRoute = visibleSections.value[0]?.items[0]?.route ?? '/dashboard';
+  if (fallbackRoute !== route.path) {
+    void router.replace(fallbackRoute);
+  }
+}
+
+function getAnnouncementLevelLabel(level: AppAnnouncementLevel) {
+  if (level === 'error') {
+    return '错误';
+  }
+
+  if (level === 'warning') {
+    return '警告';
+  }
+
+  return '公告';
+}
+
+function getAnnouncementTone(
+  level: AppAnnouncementLevel
+): 'blue' | 'green' | 'orange' | 'red' | 'purple' | 'cyan' | 'neutral' {
+  if (level === 'error') {
+    return 'red';
+  }
+
+  if (level === 'warning') {
+    return 'orange';
+  }
+
+  return 'blue';
+}
+
+function formatAnnouncementTime(value: string) {
+  return new Date(value).toLocaleString('zh-CN', {
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit'
+  });
 }
 
 function handleNavigationNotificationBadgesChanged() {

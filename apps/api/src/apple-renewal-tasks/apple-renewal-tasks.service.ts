@@ -50,6 +50,7 @@ export interface CreateRenewalTaskDto {
 export interface UpdateRenewalTaskDto {
   title?: string;
   status?: string;
+  confirmManualCompletion?: boolean;
   priority?: string;
   customerDecision?: string;
   requiredAction?: string | null;
@@ -62,6 +63,7 @@ export interface UpdateRenewalTaskDto {
 }
 
 export interface CompleteRenewalTaskDto {
+  confirmManualCompletion?: boolean;
   resultNote?: string | null;
   customerDecision?: string;
   evidenceAttachmentId?: string | null;
@@ -414,18 +416,24 @@ export class AppleRenewalTasksService {
   }
 
   async update(id: string, dto: UpdateRenewalTaskDto, operator?: AuthenticatedUser) {
+    const requestedStatus = this.parseTaskStatus(dto.status, false);
+    let completedViaUpdate = false;
     const updated = await this.prisma.$transaction(async (tx) => {
       const current = await tx.renewalTask.findUnique({ where: { id } });
       if (!current) {
         throw new NotFoundException('Renewal task not found');
       }
 
-      const status = this.parseTaskStatus(dto.status, false);
+      completedViaUpdate = requestedStatus === 'completed' && current.status !== 'completed';
+      if (completedViaUpdate) {
+        this.assertManualCompletionConfirmed(dto.confirmManualCompletion, 'status update');
+      }
+
       const priority = this.parsePriority(dto.priority, false);
       const customerDecision = this.parseCustomerDecision(dto.customerDecision, false);
       const updateData: Prisma.RenewalTaskUpdateInput = {
         title: this.normalizeOptionalString(dto.title),
-        status: status ?? undefined,
+        status: requestedStatus ?? undefined,
         priority: priority ?? undefined,
         customerDecision: customerDecision ?? undefined,
         requiredAction: this.normalizeOptionalNullableString(dto.requiredAction),
@@ -435,9 +443,9 @@ export class AppleRenewalTasksService {
         dueAt: this.parseOptionalDate(dto.dueAt, 'dueAt'),
         remindAt: this.parseOptionalDate(dto.remindAt, 'remindAt'),
         evidenceAttachment: this.buildNullableAttachmentRelation(dto.evidenceAttachmentId),
-        completedAt: status === 'completed' ? new Date() : undefined,
+        completedAt: completedViaUpdate ? new Date() : undefined,
         completedBy:
-          status === 'completed' && operator?.id ? { connect: { id: operator.id } } : undefined
+          completedViaUpdate && operator?.id ? { connect: { id: operator.id } } : undefined
       };
 
       const task = await tx.renewalTask.update({
@@ -457,21 +465,34 @@ export class AppleRenewalTasksService {
     await this.auditLogsService.create({
       userId: operator?.id,
       module: 'apple_renewal_task',
-      action: 'apple_renewal_task.update',
+      action: completedViaUpdate
+        ? 'apple_renewal_task.manual_complete'
+        : 'apple_renewal_task.update',
       objectType: 'renewal_task',
       objectId: updated.id,
       afterData: this.toAuditJson({
+        ...(completedViaUpdate
+          ? {
+              completionSource: 'manual_operator_confirmation',
+              completionPath: 'status_update',
+              confirmManualCompletion: true,
+              externalRequestSent: false
+            }
+          : {}),
         status: updated.status,
         priority: updated.priority,
         customerDecision: updated.customerDecision
       }),
-      remark: `Updated renewal task ${updated.title}`
+      remark: completedViaUpdate
+        ? `Manually confirmed renewal task ${updated.title} via status update`
+        : `Updated renewal task ${updated.title}`
     });
 
     return this.get(updated.id);
   }
 
   async complete(id: string, dto: CompleteRenewalTaskDto, operator?: AuthenticatedUser) {
+    this.assertManualCompletionConfirmed(dto.confirmManualCompletion, 'complete endpoint');
     const completed = await this.prisma.$transaction(async (tx) => {
       const current = await tx.renewalTask.findUnique({ where: { id } });
       if (!current) {
@@ -514,17 +535,28 @@ export class AppleRenewalTasksService {
     await this.auditLogsService.create({
       userId: operator?.id,
       module: 'apple_renewal_task',
-      action: 'apple_renewal_task.complete',
+      action: 'apple_renewal_task.manual_complete',
       objectType: 'renewal_task',
       objectId: completed.id,
       afterData: this.toAuditJson({
+        completionSource: 'manual_operator_confirmation',
+        confirmManualCompletion: true,
+        externalRequestSent: false,
         taskType: completed.taskType,
         resultNote: completed.resultNote
       }),
-      remark: `Completed renewal task ${completed.title}`
+      remark: `Manually confirmed renewal task ${completed.title}`
     });
 
     return this.get(completed.id);
+  }
+
+  private assertManualCompletionConfirmed(value: unknown, path: string) {
+    if (value !== true) {
+      throw new BadRequestException(
+        `Manual renewal task completion requires confirmManualCompletion=true via ${path}; Apple official actions must use Apple automation workers or official-page evidence`
+      );
+    }
   }
 
   async cancel(id: string, dto: CancelRenewalTaskDto, operator?: AuthenticatedUser) {
@@ -859,14 +891,14 @@ export class AppleRenewalTasksService {
           taskType: 'topup_apple_balance',
           title: `待充值续费：${input.serviceName} 需补 ${suggestedTopupAmount.toString()} ${input.currency}`,
           status: 'pending',
-          requiredAction: 'Apple ID 余额不足，需先充值后再等待自动续费',
+          requiredAction: 'Apple ID 余额不足，需先充值后再等待 Apple 扣费',
           dueAt: topupDueAt
         });
       } else {
         plan.push({
           ...base,
           taskType: 'wait_auto_renewal',
-          title: `等待自动续费：${input.customerName} · ${input.serviceName}`,
+          title: `等待 Apple 扣费：${input.customerName} · ${input.serviceName}`,
           status: 'waiting_auto_renewal',
           requiredAction: '余额足够，等待 Apple 自动扣费并在扣费后检查结果',
           dueAt: input.expireTime ?? this.addDays(now, 1)
@@ -878,7 +910,7 @@ export class AppleRenewalTasksService {
         taskType: 'check_renewal_result',
         title: `检查续费结果：${input.customerName} · ${input.serviceName}`,
         status: 'pending',
-        requiredAction: '自动扣费后检查服务是否成功续期',
+        requiredAction: 'Apple 扣费后检查服务是否成功续期',
         dueAt: resultCheckDueAt
       });
 
@@ -912,9 +944,9 @@ export class AppleRenewalTasksService {
       plan.push({
         ...base,
         taskType: 'handle_abnormal',
-        title: `确认自动续费风险：${input.customerName} · ${input.serviceName}`,
+        title: `确认 Apple 扣费风险：${input.customerName} · ${input.serviceName}`,
         status: 'waiting_manual_verify',
-        requiredAction: '客户未确认前自动续费仍开启，需人工确认是否存在误扣费风险',
+        requiredAction: '客户未确认前 Apple 自动扣费仍可能发生，需人工确认是否存在误扣费风险',
         dueAt: input.expireTime ?? this.addDays(now, 1)
       });
     }

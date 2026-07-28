@@ -125,6 +125,7 @@ function getRealtimeSmartQueryScopes(event: RealtimeEvent) {
 
     if (event.entity === 'apple_web_gateway') {
       scopes.add('ops-apple-web-gateways');
+      scopes.add('ops-apple-web-runtime');
       scopes.add('ops-platform-sync');
     }
 

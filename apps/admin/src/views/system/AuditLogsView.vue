@@ -3127,12 +3127,12 @@ function getAutomationTaskTypeLabel(value?: string | null) {
   return (
     {
       check_status: '检测状态',
-      check_balance: '查询余额',
-      topup: '自动充值',
-      cancel_subscription: '取消订阅',
-      change_phone: '修改手机号',
-      change_security: '修改密保',
-      check_renewal: '检查续费'
+      check_balance: '余额核对',
+      topup: '充值处理任务',
+      cancel_subscription: '取消订阅任务',
+      change_phone: '修改手机号任务',
+      change_security: '修改密保任务',
+      check_renewal: '检查续费任务'
     }[value ?? ''] ?? '自动化任务'
   );
 }

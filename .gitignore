@@ -3,6 +3,10 @@ node_modules/
 
 # Build output
 dist/
+**/dist-v2/
+**/dist-cloudflare/
+apps/api/src/generated/prisma-cloudflare/
+.wrangler/
 coverage/
 
 # Local env files

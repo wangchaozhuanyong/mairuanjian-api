@@ -1,0 +1,11 @@
+{
+  "adminApiBaseUrl": "https://your-admin-api.example.com/api",
+  "adminBearerToken": "replace_with_admin_bearer_token",
+  "appleAccountId": "replace_with_existing_disposable_test_apple_account_id",
+  "expectedBalance": null,
+  "expectedCurrency": "USD",
+  "priority": "high",
+  "timeoutMs": 600000,
+  "pollIntervalMs": 5000,
+  "note": "Apple balance task smoke for disposable test account only"
+}

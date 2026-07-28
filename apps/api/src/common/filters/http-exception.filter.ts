@@ -32,6 +32,7 @@ export class HttpExceptionFilter implements ExceptionFilter {
   catch(exception: unknown, host: ArgumentsHost) {
     const context = host.switchToHttp();
     const response = context.getResponse<HttpResponse>();
+    this.logCloudflareError(exception);
 
     const status =
       exception instanceof HttpException ? exception.getStatus() : HttpStatus.INTERNAL_SERVER_ERROR;
@@ -51,5 +52,22 @@ export class HttpExceptionFilter implements ExceptionFilter {
     }
 
     response.status(status).json(body);
+  }
+
+  private logCloudflareError(exception: unknown) {
+    if (process.env.CLOUDFLARE_WORKER !== 'true' || !(exception instanceof Error)) return;
+
+    const errorCode =
+      'code' in exception && typeof exception.code === 'string' ? ` code=${exception.code}` : '';
+    const safeMessage = exception.message
+      .replace(/postgres(?:ql)?:\/\/[^\s)]+/gi, '[redacted-database-url]')
+      .replace(/(password|token|secret)=([^\s&,]+)/gi, '$1=[redacted]')
+      .slice(0, 500);
+    const stackFrames = exception.stack?.split('\n').slice(1, 6).join('\n') ?? '';
+    console.error(
+      `[Cloudflare Worker] ${exception.name}${errorCode}: ${safeMessage}${
+        stackFrames ? `\n${stackFrames}` : ''
+      }`
+    );
   }
 }

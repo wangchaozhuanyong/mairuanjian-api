@@ -47,6 +47,11 @@ export class MaintenanceController {
     });
   }
 
+  @Get('announcements/active')
+  listActiveAnnouncements() {
+    return this.maintenanceService.listActiveAnnouncements();
+  }
+
   @Post('announcements')
   @RequirePermissions('maintenance.announcement.manage')
   async createAnnouncement(
@@ -182,6 +187,11 @@ export class MaintenanceController {
     });
   }
 
+  @Get('feature-flags/effective')
+  listEffectiveFeatureFlags() {
+    return this.maintenanceService.listEffectiveFeatureFlags();
+  }
+
   @Post('feature-flags')
   @RequirePermissions('maintenance.feature_flag.manage')
   async createFeatureFlag(
@@ -211,7 +221,7 @@ export class MaintenanceController {
   }
 
   @Get('menu-config')
-  @RequirePermissions('maintenance.menu_config.manage')
+  @RequirePermissions()
   getMenuConfig() {
     return this.maintenanceService.getConfig('maintenance_menu_config');
   }
@@ -232,7 +242,7 @@ export class MaintenanceController {
   }
 
   @Get('theme-config')
-  @RequirePermissions('maintenance.theme_config.manage')
+  @RequirePermissions()
   getThemeConfig() {
     return this.maintenanceService.getConfig('maintenance_theme_config');
   }

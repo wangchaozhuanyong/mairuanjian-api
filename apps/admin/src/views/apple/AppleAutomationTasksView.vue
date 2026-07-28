@@ -6,6 +6,7 @@
     description="按要做的事开始操作：批量查状态、批量查余额、查礼品卡、巡检价格套餐；执行记录只保留为结果追踪和排查入口。"
   >
     <template #actions>
+      <AppButton variant="soft" @click="goCapabilityCurrentSettings">当前设置</AppButton>
       <StatusChip :tone="manualCount > 0 ? 'orange' : 'green'" dot>
         {{ manualCount > 0 ? `待人工 ${manualCount}` : '暂无人工待处理' }}
       </StatusChip>
@@ -15,7 +16,7 @@
       <div class="panel-title-row">
         <PanelTitleHelp
           title="要做什么"
-          help="先选一个要做的动作，再选 Apple ID 或国家地区，点开始后直接看结果表。"
+          help="先选动作和 Apple ID；点击后只创建任务，最终成功必须等真实 Worker 或人工官网证据回写。"
         />
         <div class="inline-actions">
           <StatusChip tone="blue" dot>任务 {{ displayTaskTotal }}</StatusChip>
@@ -37,6 +38,11 @@
             {{ getStatusCheckAbilityLabel() }}
           </StatusChip>
           <div class="automation-readiness-card__meta">
+            <span>当前订阅 {{ gatewaySubscriptionSummaryText }}</span>
+            <span>同步 {{ gatewaySubscriptionSyncText }}</span>
+            <span>保存 {{ formatDate(gatewaySubscriptionStatus?.updatedAt) }}</span>
+            <span>上次同步 {{ formatDate(gatewaySubscriptionStatus?.lastSyncedAt) }}</span>
+            <span>可用 / 总节点 {{ gatewaySubscriptionAvailabilityText }}</span>
             <span
               >节点
               {{ formatRegionList(workbenchStatus?.statusCheck.availableGatewayCountries) }}</span
@@ -116,7 +122,10 @@
           <div class="automation-feature-head">
             <div>
               <strong>ID 状态检测</strong>
-              <span>勾选 ID 后直接检测，结果回到本页表格。</span>
+              <span
+                >勾选 ID 后发起 Apple 官网 Worker
+                检测；缺出口或需验证时转人工，完成前不代表状态正常。</span
+              >
             </div>
             <div class="inline-actions">
               <AppButton variant="soft" @click="openGatewaySubscriptionDialog">
@@ -254,8 +263,11 @@
         <div v-else-if="activeWorkspace === 'balance'" class="automation-feature-page">
           <div class="automation-feature-head">
             <div>
-              <strong>ID 余额查询</strong>
-              <span>当前返回系统余额快照；官网实时余额查询未接入时，不能当作实时余额证明。</span>
+              <strong>ID 余额核对</strong>
+              <span
+                >配置 Apple 余额 Worker
+                后读取官网页面结果；未配置时只保留系统余额快照并转人工，不会标记实时余额成功。</span
+              >
             </div>
             <div class="inline-actions">
               <el-select v-model="balanceCheckForm.priority" class="automation-filter-select">
@@ -271,14 +283,14 @@
                 :loading="runningAction === 'balance'"
                 @click="startBalanceCheck()"
               >
-                查询选中 {{ selectedBalanceAccountIds.length || '' }}
+                创建选中核对 {{ selectedBalanceAccountIds.length || '' }}
               </AppButton>
               <AppButton
                 variant="primary"
                 :loading="runningAction === 'balance'"
                 @click="startBalanceCheck('filtered')"
               >
-                查询当前筛选全部 {{ automationAccountsTotal }}
+                创建当前筛选核对 {{ automationAccountsTotal }}
               </AppButton>
             </div>
           </div>
@@ -328,7 +340,7 @@
               </template>
             </el-table-column>
             <el-table-column label="系统余额" width="120" prop="currentBalance" />
-            <el-table-column label="查询余额" width="120">
+            <el-table-column label="快照余额" width="120">
               <template #default="{ row }">{{ getBalanceCheckedValue(row.id) }}</template>
             </el-table-column>
             <el-table-column label="差额" width="110">
@@ -357,7 +369,7 @@
           <div class="automation-feature-head">
             <div>
               <strong>礼品卡余额查询</strong>
-              <span>准备 5 个以内查询 ID，上传礼品卡图片后在本页看结果。</span>
+              <span>准备 5 个以内查询 ID，成功行必须带 Apple 官网余额页面证据。</span>
             </div>
             <div class="inline-actions">
               <StatusChip :tone="giftCardReadyAccountCount ? 'green' : 'orange'">
@@ -378,7 +390,7 @@
                 :loading="giftCardActionRunning"
                 @click="startGiftCardBalanceCheck"
               >
-                上传并开始查询
+                上传并创建查询批次
               </AppButton>
             </div>
           </div>
@@ -482,6 +494,9 @@
             </el-table-column>
             <el-table-column label="币种" width="90">
               <template #default="{ row }">{{ row.currency }}</template>
+            </el-table-column>
+            <el-table-column label="官网证据" min-width="240" show-overflow-tooltip>
+              <template #default="{ row }">{{ getGiftCardEvidenceSummary(row) }}</template>
             </el-table-column>
             <el-table-column label="说明" min-width="260" show-overflow-tooltip>
               <template #default="{ row }">{{ row.message }}</template>
@@ -648,8 +663,11 @@
         <div v-else-if="activeWorkspace === 'topup-renewal'" class="automation-feature-page">
           <div class="automation-feature-head">
             <div>
-              <strong>自动充值 / 续费</strong>
-              <span>选中 ID 后在本页开始充值或续费检查，结果直接回到表格。</span>
+              <strong>充值 / 续费处理任务</strong>
+              <span
+                >配置 Apple 动作 Worker
+                后会真实调用官网动作；未配置、执行失败或缺官网证据时转人工，不会伪装完成。</span
+              >
             </div>
             <div class="inline-actions">
               <AppButton
@@ -657,7 +675,7 @@
                 :loading="actionLoadingId === 'topup-selected'"
                 @click="createTopupTasks()"
               >
-                执行选中充值 {{ selectedTopupAccountIds.length || '' }}
+                创建充值任务 {{ selectedTopupAccountIds.length || '' }}
               </AppButton>
               <AppButton
                 variant="soft"
@@ -679,7 +697,7 @@
                 :loading="actionLoadingId === 'topup-filtered'"
                 @click="createTopupTasks('filtered')"
               >
-                当前筛选全部充值 {{ automationAccountsTotal }}
+                筛选全部创建充值任务 {{ automationAccountsTotal }}
               </AppButton>
             </div>
           </div>
@@ -778,8 +796,11 @@
         <div v-else-if="activeWorkspace === 'cancel-subscription'" class="automation-feature-page">
           <div class="automation-feature-head">
             <div>
-              <strong>取消订阅</strong>
-              <span>选中需要处理的 ID 后开始取消订阅，遇到验证会在本页提示人工输入。</span>
+              <strong>取消订阅处理任务</strong>
+              <span
+                >配置 Apple 动作 Worker
+                后会真实调用官网取消流程；未配置、执行失败或缺官网证据时转人工。</span
+              >
             </div>
             <div class="inline-actions">
               <AppButton
@@ -787,14 +808,14 @@
                 :loading="actionLoadingId === 'cancel_subscription-selected'"
                 @click="createCancelSubscriptionTasks()"
               >
-                执行取消订阅 {{ selectedCancelAccountIds.length || '' }}
+                创建取消订阅任务 {{ selectedCancelAccountIds.length || '' }}
               </AppButton>
               <AppButton
                 variant="primary"
                 :loading="actionLoadingId === 'cancel_subscription-filtered'"
                 @click="createCancelSubscriptionTasks('filtered')"
               >
-                当前筛选全部取消 {{ automationAccountsTotal }}
+                筛选全部创建取消任务 {{ automationAccountsTotal }}
               </AppButton>
             </div>
           </div>
@@ -862,7 +883,11 @@
                 </StatusChip>
               </template>
             </el-table-column>
-            <el-table-column label="订阅状态" min-width="150">待接入订阅读取</el-table-column>
+            <el-table-column label="订阅读取" min-width="170">
+              <template #default>
+                <StatusChip tone="blue">由官网任务回写</StatusChip>
+              </template>
+            </el-table-column>
             <el-table-column label="取消结果" min-width="150">
               <template #default="{ row }">
                 <StatusChip
@@ -891,7 +916,10 @@
           <div class="automation-feature-head">
             <div>
               <strong>账号资料维护</strong>
-              <span>修改手机号或密保属于高风险动作，遇到验证会在本页提示人工确认。</span>
+              <span
+                >修改手机号或密保属于高风险动作；配置 Apple 动作 Worker
+                后才会真实调用官网资料维护流程，缺官网证据不会写成功。</span
+              >
             </div>
             <div class="inline-actions">
               <el-radio-group v-model="maintenanceMode">
@@ -903,14 +931,14 @@
                 :loading="actionLoadingId === `${maintenanceMode}-selected`"
                 @click="createMaintenanceTasks()"
               >
-                执行维护动作 {{ selectedMaintenanceAccountIds.length || '' }}
+                创建维护任务 {{ selectedMaintenanceAccountIds.length || '' }}
               </AppButton>
               <AppButton
                 variant="primary"
                 :loading="actionLoadingId === `${maintenanceMode}-filtered`"
                 @click="createMaintenanceTasks('filtered')"
               >
-                当前筛选全部维护 {{ automationAccountsTotal }}
+                筛选全部创建维护任务 {{ automationAccountsTotal }}
               </AppButton>
             </div>
           </div>
@@ -1178,7 +1206,7 @@
                       :loading="actionLoadingId === row.id"
                       @click="runManualReview(row)"
                     >
-                      执行
+                      尝试执行
                     </AppButton>
                     <AppButton
                       size="small"
@@ -1294,8 +1322,11 @@
             <section class="automation-action-card">
               <div class="automation-action-card__head">
                 <div>
-                  <strong>批量查 ID 余额</strong>
-                  <span>当前按系统已保存余额生成结果；支持官方读取后会显示来源。</span>
+                  <strong>批量创建官网余额核对</strong>
+                  <span
+                    >配置 Apple 余额 Worker
+                    后读取官网余额；未配置时只保留系统余额快照参考并转人工。</span
+                  >
                 </div>
                 <StatusChip tone="green">余额</StatusChip>
               </div>
@@ -1308,7 +1339,7 @@
                     collapse-tags-tooltip
                     filterable
                     multiple
-                    placeholder="选择要查询余额的 Apple ID"
+                    placeholder="选择要核对余额的 Apple ID"
                     remote
                     remote-show-suffix
                     :loading="accountOptionsLoading"
@@ -1348,7 +1379,7 @@
                 :loading="runningAction === 'balance'"
                 @click="startBalanceCheck"
               >
-                开始查询余额
+                创建余额核对任务
               </AppButton>
             </section>
 
@@ -1403,11 +1434,11 @@
 
           <div class="automation-secondary-actions">
             <div>
-              <strong>其他自动化动作</strong>
-              <span>这些动作会在对应页面开始处理；无法自动执行时会转人工，不会伪装完成。</span>
+              <strong>其他处理任务</strong>
+              <span>配置 Apple 动作 Worker 后会真实执行；未配置、失败或缺官网证据时转人工。</span>
             </div>
             <div class="inline-actions">
-              <AppButton variant="soft" @click="openAdvancedTask('topup')">自动充值</AppButton>
+              <AppButton variant="soft" @click="openAdvancedTask('topup')">创建充值任务</AppButton>
               <AppButton variant="soft" @click="openAdvancedTask('cancel_subscription')">
                 取消订阅
               </AppButton>
@@ -1427,7 +1458,7 @@
               <div>
                 <strong>{{ getBatchTitle(taskBatchResults.batch.batchType) }}</strong>
                 <span>
-                  共 {{ taskBatchResults.batch.totalCount }} 个，成功
+                  共 {{ taskBatchResults.batch.totalCount }} 个，证据成功
                   {{ taskBatchResults.batch.successCount }}，需人工
                   {{ taskBatchResults.batch.manualRequiredCount }}，失败
                   {{ taskBatchResults.batch.failedCount }}
@@ -1465,7 +1496,7 @@
               <el-table-column label="系统余额" width="120">
                 <template #default="{ row }">{{ row.systemBalance ?? '-' }}</template>
               </el-table-column>
-              <el-table-column label="查询余额" width="120">
+              <el-table-column label="快照余额" width="120">
                 <template #default="{ row }">{{ row.checkedBalance ?? '-' }}</template>
               </el-table-column>
               <el-table-column label="来源" width="130">
@@ -1769,7 +1800,7 @@
                     :loading="actionLoadingId === row.id"
                     @click="runManualReview(row)"
                   >
-                    执行
+                    尝试执行
                   </AppButton>
                   <AppButton
                     size="small"
@@ -1845,7 +1876,7 @@
             :loading="Boolean(selectedTask && actionLoadingId === selectedTask.id)"
             @click="selectedTask && runManualReview(selectedTask)"
           >
-            执行任务
+            尝试执行任务
           </AppButton>
           <AppButton
             :disabled="!selectedTask || !canRetry(selectedTask)"
@@ -1854,7 +1885,9 @@
           >
             重新入队
           </AppButton>
-          <AppButton :disabled="!selectedTask" @click="writeSuccessResult">回写成功</AppButton>
+          <AppButton :disabled="!selectedTask" @click="writeSuccessResult">
+            {{ selectedTask ? getWriteSuccessButtonLabel(selectedTask) : '回写成功' }}
+          </AppButton>
           <AppButton variant="danger" :disabled="!selectedTask" @click="writeFailedResult">
             回写失败
           </AppButton>
@@ -1939,6 +1972,29 @@
       title="Apple 出口节点订阅"
       width="min(600px, calc(100vw - 24px))"
     >
+      <div v-loading="gatewaySubscriptionStatusLoading" class="gateway-subscription-current">
+        <div>
+          <span>当前订阅</span>
+          <strong>{{ gatewaySubscriptionStatus?.subscriptionUrlMasked ?? '未保存订阅' }}</strong>
+        </div>
+        <div>
+          <span>订阅主机</span>
+          <strong>{{ gatewaySubscriptionStatus?.subscriptionHost ?? '-' }}</strong>
+        </div>
+        <div>
+          <span>节点数量</span>
+          <strong>{{
+            gatewaySubscriptionStatus ? `${gatewaySubscriptionStatus.nodeCount} 个` : '-'
+          }}</strong>
+        </div>
+        <div>
+          <span>上次同步</span>
+          <strong>{{ formatDate(gatewaySubscriptionStatus?.lastSyncedAt) }}</strong>
+        </div>
+        <StatusChip :tone="gatewaySubscriptionStatus?.configured ? 'green' : 'orange'" dot>
+          {{ gatewaySubscriptionStatus?.configured ? '已配置' : '未配置' }}
+        </StatusChip>
+      </div>
       <el-form label-position="top">
         <el-form-item required label="订阅 URL">
           <el-input
@@ -2018,6 +2074,7 @@
 <script setup lang="ts">
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue';
+import { useRouter } from 'vue-router';
 import { getApiErrorMessage } from '@/api/client';
 import {
   attachmentsApi,
@@ -2048,6 +2105,8 @@ import type {
   AppleAutomationTaskBatchResults,
   AppleAutomationWorkbenchCapability,
   AppleAutomationWorkbenchStatus,
+  AppleWebGatewayStatus,
+  AppleGiftCardBalanceCheckRun,
   AppleGiftCardBalanceCheckRow,
   AppleGiftCardQueryAccount,
   AppleOfficialPriceCheckBatchResultRow,
@@ -2067,6 +2126,12 @@ import {
   invalidateSmartQueries,
   refreshSmartQuery
 } from '@/utils/smartQuery';
+
+const router = useRouter();
+
+function goCapabilityCurrentSettings() {
+  void router.push('/system/capabilities#current-settings');
+}
 
 const ACCOUNT_OPTIONS_PAGE_SIZE = 20;
 const AUTOMATION_ACCOUNTS_PAGE_SIZE = 20;
@@ -2111,6 +2176,7 @@ interface GiftCardResultRow {
   balance: string;
   currency: string;
   message: string;
+  applePageEvidence?: AppleGiftCardBalanceCheckRow['applePageEvidence'];
 }
 const fallbackOfficialRegionOptions: AppleOfficialPriceProviderCatalogProvider['regions'] = [
   { label: '美国 USD', value: 'US:USD', region: 'US', currency: 'USD', sourceUrl: '' },
@@ -2187,6 +2253,8 @@ const advancedDialogVisible = ref(false);
 const savingAdvanced = ref(false);
 const gatewaySubscriptionDialogVisible = ref(false);
 const gatewaySubscriptionSaving = ref(false);
+const gatewaySubscriptionStatus = ref<AppleWebGatewayStatus | null>(null);
+const gatewaySubscriptionStatusLoading = ref(false);
 const sortConfig = ref<{ prop?: string; order?: 'ascending' | 'descending' | null }>({});
 const activeTasksQueryKey = ref('');
 const historyTableRef = ref<{ clearSelection: () => void } | null>(null);
@@ -2296,8 +2364,8 @@ const workspaceNavItems: Array<{
   },
   {
     key: 'balance',
-    title: 'ID 余额查询',
-    description: '对比系统余额和本次查询结果',
+    title: 'ID 余额核对',
+    description: 'Worker 读取官网余额；缺 Worker 时快照仅作参考',
     badge: '余额'
   },
   {
@@ -2314,33 +2382,41 @@ const workspaceNavItems: Array<{
   },
   {
     key: 'topup-renewal',
-    title: '自动充值 / 续费',
-    description: '按余额和到期风险开始处理',
+    title: '充值 / 续费处理',
+    description: '配置 Worker 后真执行，缺证据转人工',
     badge: '充值'
   },
   {
     key: 'cancel-subscription',
     title: '取消订阅',
-    description: '集中处理待取消订阅的 ID',
+    description: '创建取消任务，等 Worker 证据或转人工',
     badge: '订阅'
   },
   {
     key: 'account-maintenance',
     title: '账号资料维护',
-    description: '修改手机号、密保等高风险资料',
+    description: '创建资料维护任务，缺官网证据不写成功',
     badge: '资料'
   }
 ];
 
 const taskTypeOptions: Array<{ label: string; value: AutomationTaskType }> = [
   { label: '检测状态', value: 'check_status' },
-  { label: '查询余额', value: 'check_balance' },
-  { label: '自动充值', value: 'topup' },
-  { label: '取消订阅', value: 'cancel_subscription' },
-  { label: '修改手机号', value: 'change_phone' },
-  { label: '修改密保', value: 'change_security' },
-  { label: '检查续费', value: 'check_renewal' },
+  { label: 'ID 余额核对', value: 'check_balance' },
+  { label: '充值处理任务', value: 'topup' },
+  { label: '取消订阅任务', value: 'cancel_subscription' },
+  { label: '修改手机号任务', value: 'change_phone' },
+  { label: '修改密保任务', value: 'change_security' },
+  { label: '检查续费任务', value: 'check_renewal' },
   { label: '官方价格巡检', value: 'official_price_check' }
+];
+
+const appleActionTaskTypes: AutomationTaskType[] = [
+  'topup',
+  'cancel_subscription',
+  'change_phone',
+  'change_security',
+  'check_renewal'
 ];
 
 const statusOptions: Array<{ label: string; value: AutomationTaskStatus }> = [
@@ -2348,7 +2424,7 @@ const statusOptions: Array<{ label: string; value: AutomationTaskStatus }> = [
   { label: '待执行', value: 'queued' },
   { label: '运行中', value: 'running' },
   { label: '等待人工验证', value: 'waiting_manual_verify' },
-  { label: '成功', value: 'success' },
+  { label: '证据成功', value: 'success' },
   { label: '失败', value: 'failed' },
   { label: '已跳过', value: 'skipped' },
   { label: '已取消', value: 'cancelled' },
@@ -2410,6 +2486,12 @@ const statusBatchResults = computed(() =>
 );
 const balanceBatchResults = computed(() =>
   taskBatchResults.value?.batch.batchType === 'balance_check' ? taskBatchResults.value : null
+);
+const isBalanceWorkerReady = computed(
+  () =>
+    workbenchStatus.value?.balanceCheck.mode === 'apple_balance_worker' &&
+    workbenchStatus.value.balanceCheck.enabled &&
+    workbenchStatus.value.balanceCheck.ready
 );
 
 const listQueuedCount = computed(
@@ -2500,6 +2582,32 @@ const needsGatewaySubscription = computed(() => {
   const capability = workbenchStatus.value?.statusCheck;
   return Boolean(capability && !capability.gatewayConfigured);
 });
+const gatewaySubscriptionSummaryText = computed(() => {
+  const status = gatewaySubscriptionStatus.value;
+  if (!status) return '加载中';
+  if (!status.configured) return '未保存';
+  return status.subscriptionUrlMasked ?? status.subscriptionHost ?? '已保存';
+});
+const gatewaySubscriptionSyncText = computed(() => {
+  const status = gatewaySubscriptionStatus.value;
+  if (!status) return '等待加载';
+  if (!status.configured) return '未保存订阅';
+  if (status.lastSyncStatus === 'failed') {
+    return status.lastSyncError ? `上次同步失败：${status.lastSyncError}` : '上次同步失败';
+  }
+  if (status.nodeCount === 0) return '订阅已保存，尚未同步出节点';
+  if (status.availableNodeCount === 0) return '已同步节点，但暂无可用节点';
+  const countryText = status.countrySummary
+    .filter((item) => item.available > 0)
+    .map((item) => `${formatAppleRegionLabel(item.countryCode)} ${item.available}/${item.total}`)
+    .join(' · ');
+  return countryText || `已同步 ${status.availableNodeCount} 个可用节点`;
+});
+const gatewaySubscriptionAvailabilityText = computed(() => {
+  const status = gatewaySubscriptionStatus.value;
+  if (!status) return '-';
+  return `${status.availableNodeCount} / ${status.nodeCount}`;
+});
 const isAutomationAccountWorkspace = computed(() =>
   ['status', 'balance', 'topup-renewal', 'cancel-subscription', 'account-maintenance'].includes(
     activeWorkspace.value
@@ -2507,7 +2615,12 @@ const isAutomationAccountWorkspace = computed(() =>
 );
 useAuthenticatedPageLoader(async () => {
   void loadOfficialProviders({ background: true });
-  await Promise.all([loadWorkbenchStatus(), loadAutomationAccounts(), loadGiftCardQueryAccounts()]);
+  await Promise.all([
+    loadWorkbenchStatus(),
+    loadGatewaySubscriptionStatus({ background: true }),
+    loadAutomationAccounts(),
+    loadGiftCardQueryAccounts()
+  ]);
 });
 
 usePageRefresh(
@@ -2522,6 +2635,7 @@ usePageRefresh(
         force: options.force ?? true
       }),
       loadWorkbenchStatus({ background: true }),
+      loadGatewaySubscriptionStatus({ background: true }),
       loadOfficialProviders({ background: true }),
       loadGiftCardQueryAccounts({ background: options.background })
     ]);
@@ -2949,7 +3063,9 @@ async function startStatusCheck(scope: 'selected' | 'filtered' | MouseEvent = 's
     startTaskBatchPolling(taskBatchResults.value.batch.id);
     void loadTasks({ background: true, force: true });
     void loadWorkbenchStatus({ background: true });
-    ElMessage.success('批量状态查询已创建，结果表会自动刷新');
+    ElMessage.info(
+      '批量官网状态检测任务已创建，等待 Apple 官网 Worker 或人工确认；完成前不代表状态正常'
+    );
   } catch (error) {
     ElMessage.error(error instanceof Error ? error.message : '批量状态查询失败');
   } finally {
@@ -2969,7 +3085,9 @@ async function startBalanceCheck(scope: 'selected' | 'filtered' | MouseEvent = '
         : selectedBalanceAccountIds.value;
     if (!appleAccountIds.length) {
       ElMessage.warning(
-        executionScope === 'filtered' ? '当前筛选下没有 Apple ID' : '请先勾选要查询余额的 Apple ID'
+        executionScope === 'filtered'
+          ? '当前筛选下没有 Apple ID'
+          : '请先勾选要创建余额核对任务的 Apple ID'
       );
       return;
     }
@@ -2984,9 +3102,15 @@ async function startBalanceCheck(scope: 'selected' | 'filtered' | MouseEvent = '
     void loadTasks({ background: true, force: true });
     void loadWorkbenchStatus({ background: true });
     void maybePromptManualInputForBatchResults(taskBatchResults.value);
-    ElMessage.success('批量余额查询已完成');
+    if (isBalanceWorkerReady.value) {
+      ElMessage.info(
+        '批量官网余额核对任务已创建，等待 Apple 余额 Worker 回写官网页面证据；完成前不代表余额查询成功'
+      );
+    } else {
+      ElMessage.warning('余额核对任务已转人工；系统余额快照仅作参考');
+    }
   } catch (error) {
-    ElMessage.error(error instanceof Error ? error.message : '批量余额查询失败');
+    ElMessage.error(error instanceof Error ? error.message : '创建余额核对任务失败');
   } finally {
     runningAction.value = '';
   }
@@ -3008,7 +3132,7 @@ async function startOfficialPriceCheck() {
         : await appleOfficialPricesApi.startProviderCheckBatch(officialCheckForm.provider, payload);
     activeWorkspace.value = 'official-price';
     await pollOfficialBatchResults(batch.id);
-    ElMessage.success(batch.message || '官方价格巡检已开始');
+    ElMessage.info(batch.message || '官方价格巡检批次已创建，等待执行结果；完成前不代表已采集成功');
   } catch (error) {
     ElMessage.error(error instanceof Error ? error.message : '官方价格巡检失败');
     runningAction.value = '';
@@ -3018,6 +3142,24 @@ async function startOfficialPriceCheck() {
 function openGatewaySubscriptionDialog() {
   gatewaySubscriptionForm.url = '';
   gatewaySubscriptionDialogVisible.value = true;
+  void loadGatewaySubscriptionStatus();
+}
+
+async function loadGatewaySubscriptionStatus(options: { background?: boolean } = {}) {
+  if (!options.background) {
+    gatewaySubscriptionStatusLoading.value = true;
+  }
+  try {
+    gatewaySubscriptionStatus.value = await opsApi.appleWebGateways();
+  } catch (error) {
+    if (!options.background) {
+      ElMessage.error(getApiErrorMessage(error));
+    }
+  } finally {
+    if (!options.background) {
+      gatewaySubscriptionStatusLoading.value = false;
+    }
+  }
 }
 
 async function saveGatewaySubscription() {
@@ -3029,23 +3171,35 @@ async function saveGatewaySubscription() {
 
   gatewaySubscriptionSaving.value = true;
   try {
-    await opsApi.saveAppleWebGatewaySubscription({ subscriptionUrl });
+    gatewaySubscriptionStatus.value = await opsApi.saveAppleWebGatewaySubscription({
+      subscriptionUrl
+    });
     invalidateSmartQueries('ops-apple-web-gateways');
-
-    const gatewayStatus = await opsApi.syncAppleWebGateways();
-    invalidateSmartQueries('ops-apple-web-gateways');
-    invalidateSmartQueries('ops-platform-sync');
-    await loadWorkbenchStatus({ background: true });
-
-    const usNodeCount = gatewayStatus.nodes.filter(
-      (node) => node.countryCode === 'US' && node.status !== 'unavailable'
-    ).length;
 
     gatewaySubscriptionDialogVisible.value = false;
     gatewaySubscriptionForm.url = '';
 
+    let syncedGatewayStatus: AppleWebGatewayStatus | null = null;
+    try {
+      syncedGatewayStatus = await opsApi.syncAppleWebGateways();
+      gatewaySubscriptionStatus.value = syncedGatewayStatus;
+      invalidateSmartQueries('ops-apple-web-gateways');
+      invalidateSmartQueries('ops-platform-sync');
+      await loadWorkbenchStatus({ background: true });
+    } catch (error) {
+      ElMessage.warning(`节点订阅已保存，但同步节点失败：${getApiErrorMessage(error)}`);
+      await loadWorkbenchStatus({ background: true });
+      return;
+    }
+
+    const usNodeCount = syncedGatewayStatus.nodes.filter(
+      (node) => node.countryCode === 'US' && node.status !== 'unavailable'
+    ).length;
+
     if (usNodeCount > 0) {
-      ElMessage.success(`节点订阅已同步，识别到 ${usNodeCount} 个 US 节点`);
+      ElMessage.info(
+        `节点订阅已同步，识别到 ${usNodeCount} 个 US 节点；仍需 Apple Worker、出口门禁和生产官网成功证据`
+      );
       return;
     }
 
@@ -3152,7 +3306,7 @@ async function promptManualInputForBatchRow(
         value: value.trim(),
         note: row.errorMessage || row.suggestedAction || null
       });
-      ElMessage.success('已提交人工输入，任务会重新执行');
+      ElMessage.info('已提交人工输入，任务重新入队等待 Worker 续跑；完成前不代表官网动作成功');
       void loadWorkbenchStatus({ background: true });
     });
   } catch (error) {
@@ -3202,7 +3356,7 @@ async function promptManualInputForTask(task: AppleAutomationTask) {
       if (selectedTask.value?.id === task.id) {
         selectedTask.value = updated;
       }
-      ElMessage.success('已提交人工输入，任务会重新执行');
+      ElMessage.info('已提交人工输入，任务重新入队等待 Worker 续跑；完成前不代表官网动作成功');
       await loadTasks({ force: true });
       void loadWorkbenchStatus({ background: true });
     });
@@ -3319,6 +3473,37 @@ function openAdvancedTask(taskType: AutomationTaskType) {
   advancedDialogVisible.value = true;
 }
 
+function notifyAutomationTaskCreationResults(createdTasks: AppleAutomationTask[]) {
+  const manualTasks = createdTasks.filter(
+    (task) => task.manualRequired || task.status === 'waiting_manual_verify'
+  );
+  const waitingWorkerTasks = createdTasks.filter((task) =>
+    ['pending', 'queued', 'running'].includes(task.status)
+  );
+  const total = createdTasks.length;
+
+  if (manualTasks.length && waitingWorkerTasks.length) {
+    ElMessage.warning(
+      `${total} 个任务已创建：${waitingWorkerTasks.length} 个等待真实 Worker，${manualTasks.length} 个已转人工；完成前不代表官网动作成功`
+    );
+    return;
+  }
+
+  if (manualTasks.length) {
+    ElMessage.warning(
+      manualTasks[0]?.errorMessage || `${manualTasks.length} 个任务已创建并转人工，未执行官网动作`
+    );
+    return;
+  }
+
+  if (waitingWorkerTasks.length) {
+    ElMessage.info(`${total} 个任务已创建，等待真实 Worker 执行；完成前不代表官网动作成功`);
+    return;
+  }
+
+  ElMessage.info(`${total} 个任务已创建，请打开详情查看最终状态和执行证据`);
+}
+
 async function createAdvancedTask() {
   if (!advancedForm.appleAccountId) {
     ElMessage.warning('请先选择 Apple ID');
@@ -3341,9 +3526,9 @@ async function createAdvancedTask() {
     opsTab.value = 'manual';
     await loadTasks({ force: true });
     void loadWorkbenchStatus({ background: true });
-    ElMessage.success('处理已开始，结果会回到本页表格或人工处理区');
+    notifyAutomationTaskCreationResults([created]);
   } catch (error) {
-    ElMessage.error(error instanceof Error ? error.message : '开始处理失败');
+    ElMessage.error(error instanceof Error ? error.message : '创建处理任务失败');
   } finally {
     savingAdvanced.value = false;
   }
@@ -3363,25 +3548,28 @@ async function createAutomationTasksForAccounts(
 
   actionLoadingId.value = `${taskType}-${scope}`;
   try {
+    const createdTasks: AppleAutomationTask[] = [];
     for (const appleAccountId of ids) {
-      await appleAutomationTasksApi.create({
-        taskType,
-        appleAccountId,
-        priority: taskType === 'topup' ? 'high' : 'medium',
-        inputPayload: {
-          source: 'automation_feature_page',
-          requiresRealWorkerOrManualFallback: true
-        }
-      });
+      createdTasks.push(
+        await appleAutomationTasksApi.create({
+          taskType,
+          appleAccountId,
+          priority: taskType === 'topup' ? 'high' : 'medium',
+          inputPayload: {
+            source: 'automation_feature_page',
+            requiresRealWorkerOrManualFallback: true
+          }
+        })
+      );
     }
     query.taskType = taskType;
     query.page = 1;
     opsTab.value = 'manual';
     await loadTasks({ force: true });
     void loadWorkbenchStatus({ background: true });
-    ElMessage.success(`${ids.length} 个 ${getTaskTypeLabel(taskType)}已开始，结果会回到本页表格`);
+    notifyAutomationTaskCreationResults(createdTasks);
   } catch (error) {
-    ElMessage.error(error instanceof Error ? error.message : '开始处理失败');
+    ElMessage.error(error instanceof Error ? error.message : '创建处理任务失败');
   } finally {
     actionLoadingId.value = '';
   }
@@ -3559,8 +3747,10 @@ async function startGiftCardBalanceCheck() {
     const run = await appleAutomationTasksApi.createGiftCardBalanceCheck({ attachmentIds });
     currentGiftCardRunId.value = run.id;
     giftCardRows.value = run.rows.map(mapGiftCardBalanceCheckRow);
-    if (run.status === 'completed') {
-      ElMessage.success('图片已上传，礼品卡余额查询已完成');
+    if (isGiftCardRunFullyVerified(run)) {
+      ElMessage.success('图片已上传，礼品卡余额查询全部成功，已记录 Apple 官网证据');
+    } else if (run.status === 'failed') {
+      ElMessage.error('图片已上传，但礼品卡余额查询失败，请查看失败行');
     } else if (run.rows.some((row) => row.status === 'pending_ocr')) {
       ElMessage.warning('图片已上传；部分图片等待 OCR 识别或手动补录代码');
     } else {
@@ -3588,8 +3778,12 @@ async function runCurrentGiftCardBalanceCheck() {
     const run = await appleAutomationTasksApi.runGiftCardBalanceCheck(currentGiftCardRunId.value);
     currentGiftCardRunId.value = run.id;
     giftCardRows.value = run.rows.map(mapGiftCardBalanceCheckRow);
-    if (run.status === 'completed') {
-      ElMessage.success('当前礼品卡批次已执行完成');
+    if (isGiftCardRunFullyVerified(run)) {
+      ElMessage.success('当前礼品卡批次全部成功，已记录 Apple 官网证据');
+      return;
+    }
+    if (run.status === 'failed') {
+      ElMessage.error('当前礼品卡批次查询失败，请查看失败行');
       return;
     }
     ElMessage.warning('当前礼品卡批次仍有项目需要人工处理');
@@ -3714,8 +3908,12 @@ async function retryGiftCardBalanceCheckRow(row: GiftCardResultRow) {
     const run = await appleAutomationTasksApi.runGiftCardBalanceCheck(currentGiftCardRunId.value);
     currentGiftCardRunId.value = run.id;
     giftCardRows.value = run.rows.map(mapGiftCardBalanceCheckRow);
-    if (run.status === 'completed') {
-      ElMessage.success('礼品卡余额查询已完成');
+    if (isGiftCardRunFullyVerified(run)) {
+      ElMessage.success('礼品卡余额查询全部成功，已记录 Apple 官网证据');
+      return;
+    }
+    if (run.status === 'failed') {
+      ElMessage.error('礼品卡余额查询失败，请查看失败行');
       return;
     }
     ElMessage.warning('仍有礼品卡需要人工处理');
@@ -3736,15 +3934,24 @@ function mapGiftCardBalanceCheckRow(row: AppleGiftCardBalanceCheckRow): GiftCard
     status: row.status,
     balance: row.balance,
     currency: row.currency,
-    message: row.message
+    message: row.message,
+    applePageEvidence: row.applePageEvidence
   };
+}
+
+function isGiftCardRunFullyVerified(run: AppleGiftCardBalanceCheckRun) {
+  return (
+    run.status === 'completed' &&
+    run.rows.length > 0 &&
+    run.rows.every((row) => row.status === 'success' && hasGiftCardApplePageEvidence(row))
+  );
 }
 
 async function approveOfficialResult(row: AppleOfficialPriceCheckBatchResultRow) {
   if (!row.reviewId) return;
   try {
     const confirmed = await ElMessageBox.confirm(
-      '确认后会同步 Apple ID 业务设置里的官方价格和 Apple 余额价，确认继续吗？',
+      '确认后只会同步本系统 Apple ID 业务设置里的官方价格和 Apple 余额价，不会同步 Apple 官网，确认继续吗？',
       '确认同步价格',
       {
         type: 'warning',
@@ -3755,7 +3962,7 @@ async function approveOfficialResult(row: AppleOfficialPriceCheckBatchResultRow)
     if (!confirmed) return;
     officialReviewActionId.value = row.reviewId;
     await appleOfficialPricesApi.approveReview(row.reviewId);
-    ElMessage.success('已同步到业务设置');
+    ElMessage.success('已同步到系统 Apple ID 业务设置；不会同步 Apple 官网');
     await refreshCurrentOfficialResults();
   } catch (error) {
     if (error !== 'cancel') {
@@ -3813,17 +4020,63 @@ async function refreshDetail() {
   }
 }
 
+function notifyAutomationTaskExecutionResult(task: AppleAutomationTask) {
+  if (task.manualRequired || task.status === 'waiting_manual_verify') {
+    ElMessage.warning(task.errorMessage || '任务已转人工验证或等待真实 Worker，不代表官网动作成功');
+    return;
+  }
+
+  if (task.status === 'success') {
+    ElMessage.success('任务已通过证据门禁完成；请在详情查看结果证据');
+    return;
+  }
+
+  if (task.status === 'failed') {
+    ElMessage.error(task.errorMessage || '任务执行失败，未写成功');
+    return;
+  }
+
+  if (task.status === 'need_review') {
+    ElMessage.warning(task.errorMessage || '任务需要复核，未确认官网动作成功');
+    return;
+  }
+
+  if (task.status === 'queued') {
+    ElMessage.info('任务已重新入队，等待真实 Worker 执行，不代表官网动作成功');
+    return;
+  }
+
+  if (task.status === 'running') {
+    ElMessage.info('任务处理中，等待真实 Worker 回写结果，不代表官网动作成功');
+    return;
+  }
+
+  if (task.status === 'pending') {
+    ElMessage.info('任务仍在等待调度，未执行完成');
+    return;
+  }
+
+  if (task.status === 'skipped') {
+    ElMessage.warning('任务已跳过，未执行官网动作');
+    return;
+  }
+
+  if (task.status === 'cancelled') {
+    ElMessage.warning('任务已取消，未执行官网动作');
+  }
+}
+
 async function runManualReview(task: AppleAutomationTask) {
   await runTaskAction(task.id, async () => {
     selectedTask.value = await appleAutomationTasksApi.runManualReview(task.id);
-    ElMessage.success('任务已执行');
+    notifyAutomationTaskExecutionResult(selectedTask.value);
   });
 }
 
 async function retryTask(task: AppleAutomationTask) {
   await runTaskAction(task.id, async () => {
     selectedTask.value = await appleAutomationTasksApi.retry(task.id);
-    ElMessage.success('任务已重新入队');
+    notifyAutomationTaskExecutionResult(selectedTask.value);
   });
 }
 
@@ -3836,7 +4089,7 @@ async function cancelTask(task: AppleAutomationTask) {
     });
     await runTaskAction(task.id, async () => {
       selectedTask.value = await appleAutomationTasksApi.cancel(task.id);
-      ElMessage.success('任务已取消');
+      ElMessage.info('任务已取消；不会继续执行官网动作');
     });
   } catch (error) {
     if (error !== 'cancel') {
@@ -3856,7 +4109,7 @@ async function markManual(task: AppleAutomationTask) {
       selectedTask.value = await appleAutomationTasksApi.markManual(task.id, {
         reason: value || '人工验证'
       });
-      ElMessage.success('任务已转人工验证');
+      ElMessage.warning('任务已转人工验证；未执行或确认官网动作成功');
     });
   } catch (error) {
     if (error !== 'cancel') {
@@ -3868,12 +4121,16 @@ async function markManual(task: AppleAutomationTask) {
 async function writeSuccessResult() {
   if (!selectedTask.value) return;
   try {
-    const { value } = await ElMessageBox.prompt('请输入结果内容', '回写成功结果', {
-      inputType: 'textarea',
-      inputValue: '{ "resultStatus": "normal" }',
-      confirmButtonText: '回写成功',
-      cancelButtonText: '取消'
-    });
+    const { value } = await ElMessageBox.prompt(
+      getWriteSuccessPromptMessage(selectedTask.value),
+      getWriteSuccessDialogTitle(selectedTask.value),
+      {
+        inputType: 'textarea',
+        inputValue: getWriteSuccessResultTemplate(selectedTask.value),
+        confirmButtonText: '回写成功',
+        cancelButtonText: '取消'
+      }
+    );
     const resultPayload = parseJsonPayload(value);
     if (resultPayload === false) return;
     await runTaskAction(selectedTask.value.id, async () => {
@@ -3881,13 +4138,103 @@ async function writeSuccessResult() {
         status: 'success',
         resultPayload
       });
-      ElMessage.success('结果已回写');
+      notifyManualSuccessWriteback(selectedTask.value);
     });
   } catch (error) {
     if (error !== 'cancel') {
       ElMessage.error(error instanceof Error ? error.message : '回写结果失败');
     }
   }
+}
+
+function notifyManualSuccessWriteback(task: AppleAutomationTask) {
+  if (requiresOfficialEvidenceForSuccess(task)) {
+    ElMessage.success('成功结果已回写，并已通过 Apple 官网证据校验');
+    return;
+  }
+
+  ElMessage.info('结果已回写为成功；请在详情核对来源证据，非 Apple 官网动作不代表官网执行');
+}
+
+function isAppleActionTaskType(taskType?: AutomationTaskType | null) {
+  return Boolean(taskType && appleActionTaskTypes.includes(taskType));
+}
+
+function requiresOfficialEvidenceForSuccess(task: AppleAutomationTask) {
+  return (
+    task.taskType === 'check_status' ||
+    task.taskType === 'check_balance' ||
+    isAppleActionTaskType(task.taskType)
+  );
+}
+
+function getWriteSuccessButtonLabel(task: AppleAutomationTask) {
+  return requiresOfficialEvidenceForSuccess(task) ? '回写成功（需官网证据）' : '回写成功';
+}
+
+function getWriteSuccessPromptMessage(task: AppleAutomationTask) {
+  if (!requiresOfficialEvidenceForSuccess(task)) return '请输入结果内容';
+  return '请输入包含 applePageEvidence 的官网证据 JSON；缺少 Apple 官方页面 URL、时间和摘要会被后端拒绝。';
+}
+
+function getWriteSuccessDialogTitle(task: AppleAutomationTask) {
+  return requiresOfficialEvidenceForSuccess(task) ? '回写成功结果（需官网证据）' : '回写成功结果';
+}
+
+function getWriteSuccessResultTemplate(task: AppleAutomationTask) {
+  if (task.taskType === 'check_status') {
+    return JSON.stringify(
+      {
+        resultStatus: 'normal',
+        source: 'manual_apple_official_site',
+        message: '',
+        checkedAt: new Date().toISOString(),
+        applePageEvidence: {
+          pageUrl: '',
+          pageTitle: '',
+          pageSummary: ''
+        }
+      },
+      null,
+      2
+    );
+  }
+
+  if (task.taskType === 'check_balance') {
+    return JSON.stringify(
+      {
+        balance: '',
+        currency: task.appleAccount?.currency ?? '',
+        source: 'manual_apple_official_site',
+        message: '',
+        checkedAt: new Date().toISOString(),
+        applePageEvidence: {
+          pageUrl: '',
+          pageTitle: '',
+          pageSummary: ''
+        }
+      },
+      null,
+      2
+    );
+  }
+
+  if (!isAppleActionTaskType(task.taskType)) return '{ "resultStatus": "normal" }';
+
+  return JSON.stringify(
+    {
+      applePageEvidence: {
+        actionType: task.taskType,
+        pageUrl: '',
+        pageTitle: '',
+        completedAt: '',
+        evidenceSummary: '',
+        resultState: 'completed'
+      }
+    },
+    null,
+    2
+  );
 }
 
 async function writeFailedResult() {
@@ -3904,7 +4251,7 @@ async function writeFailedResult() {
         errorCode: 'manual_writeback_failed',
         errorMessage: value || '人工回写失败'
       });
-      ElMessage.success('失败结果已回写');
+      ElMessage.warning('失败结果已回写；任务保持失败，未写成功');
     });
   } catch (error) {
     if (error !== 'cancel') {
@@ -4057,7 +4404,7 @@ function getGiftCardResultStatusLabel(value: GiftCardResultStatus) {
       pending_ocr: '待识别',
       waiting_worker: '待查询',
       manual_required: '需人工',
-      success: '成功',
+      success: '官网证据成功',
       failed: '失败'
     }[value] ?? value
   );
@@ -4068,6 +4415,21 @@ function getGiftCardResultTone(value: GiftCardResultStatus) {
   if (value === 'failed') return 'red';
   if (value === 'manual_required' || value === 'waiting_worker') return 'orange';
   return 'blue';
+}
+
+function hasGiftCardApplePageEvidence(row: Pick<GiftCardResultRow, 'applePageEvidence'>) {
+  const evidence = row.applePageEvidence;
+  return Boolean(
+    evidence?.pageUrl && evidence.checkedAt && (evidence.pageSummary || evidence.pageTitle)
+  );
+}
+
+function getGiftCardEvidenceSummary(row: GiftCardResultRow) {
+  if (row.status !== 'success') return '-';
+  if (!hasGiftCardApplePageEvidence(row)) return '缺少 Apple 官网证据';
+  const evidence = row.applePageEvidence;
+  const title = evidence?.pageTitle || evidence?.pageSummary || 'Apple 官网余额页';
+  return `${title} / ${formatDate(evidence?.checkedAt)}`;
 }
 
 function getCapabilityTone(capability?: AppleAutomationWorkbenchCapability | null) {
@@ -4081,13 +4443,14 @@ function getCapabilityTone(capability?: AppleAutomationWorkbenchCapability | nul
 function getStatusCheckAbilityLabel() {
   const capability = workbenchStatus.value?.statusCheck;
   if (!capability) return '读取中';
-  if (!capability.enabled) return '自动执行未开启';
+  if (!capability.enabled) return '真实执行未开启';
   if (!capability.gatewayConfigured) return '缺少节点';
   return '可真查';
 }
 
 function getCapabilityModeLabel(value?: string) {
-  if (value === 'apple_web_worker') return '官方读取任务';
+  if (value === 'apple_web_worker') return '官网 Worker';
+  if (value === 'apple_balance_worker') return '余额 Worker';
   if (value === 'system_snapshot') return '系统快照';
   if (value === 'official_price_sources') return '来源巡检';
   return '读取中';
@@ -4115,6 +4478,7 @@ function getLogTone(value: string) {
 function getResultSourceLabel(value: string) {
   if (value === 'system_snapshot') return '系统快照';
   if (value === 'official_web' || value === 'apple_web_worker') return '官网查询';
+  if (value === 'apple_balance_worker') return '官网余额 Worker';
   if (value === 'manual_writeback') return '人工回写';
   return '任务结果';
 }
@@ -4146,11 +4510,13 @@ function getStatusResultMessage(accountId: string) {
 
 function getBalanceCheckedValue(accountId: string) {
   const result = getBatchResultForAccount(balanceBatchResults.value, accountId);
+  if (result?.manualRequired && result.resultSource === 'system_snapshot') return '-';
   return result?.checkedBalance ?? '-';
 }
 
 function getBalanceDiff(account: AppleAccount) {
   const result = getBatchResultForAccount(balanceBatchResults.value, account.id);
+  if (result?.manualRequired && result.resultSource === 'system_snapshot') return '-';
   if (!result?.checkedBalance) return '-';
   const checked = Number(result.checkedBalance);
   const system = Number(account.currentBalance);
@@ -4167,6 +4533,7 @@ function getBalanceSourceLabel(accountId: string) {
 function getBalanceResultLabel(accountId: string) {
   const result = getBatchResultForAccount(balanceBatchResults.value, accountId);
   if (!result) return '待查询';
+  if (result.manualRequired) return '待人工确认';
   if (result.errorMessage) return '异常';
   return getStatusLabel(result.status);
 }
@@ -4204,10 +4571,11 @@ function getFeatureActionMessage(accountId: string, taskTypes: AutomationTaskTyp
   if (task.errorMessage) return task.errorMessage;
   if (task.manualRequired) return '需要人工验证，请在本页下方人工处理区输入验证码或回写结果';
   if (task.resultPayload) return '已有处理结果，可打开详情查看';
-  return `${getTaskTypeLabel(task.taskType)}已开始，等待执行反馈`;
+  return `${getTaskTypeLabel(task.taskType)}已创建，等待真实 Worker 或人工反馈`;
 }
 
 function getBatchRowResultLabel(row: AppleAutomationTaskBatchResults['items'][number]) {
+  if (row.manualRequired) return '待人工确认';
   if (row.errorMessage) return '异常';
   if (row.taskType === 'check_status') {
     return getAccountStatusLabel(row.resultStatus) || getStatusLabel(row.status);
@@ -4378,6 +4746,39 @@ onBeforeUnmount(() => {
   color: var(--el-color-primary);
   font-size: 12px;
   font-weight: 600;
+}
+
+.gateway-subscription-current {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-bottom: 16px;
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 8px;
+  padding: 12px;
+  background: var(--el-fill-color-extra-light);
+}
+
+.gateway-subscription-current > div {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.gateway-subscription-current span {
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
+}
+
+.gateway-subscription-current strong {
+  overflow-wrap: anywhere;
+  color: var(--el-text-color-primary);
+  font-size: 13px;
+}
+
+.gateway-subscription-current .status-chip {
+  align-self: flex-start;
 }
 
 .automation-feature-nav__item strong {

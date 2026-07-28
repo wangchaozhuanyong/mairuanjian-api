@@ -1,0 +1,46 @@
+{
+  "adminApiBaseUrl": "https://your-admin-api.example.com/api",
+  "expectedHost": "your-admin-api.example.com",
+  "adminBearerToken": "replace_with_short_lived_admin_bearer_token",
+  "expectedWorkerConfigFingerprint": "sha256:replace_with_current_worker_fingerprint",
+  "allowDestructiveActions": false,
+  "requireFullCoverage": false,
+  "timeoutMs": 1200000,
+  "pollIntervalMs": 5000,
+  "actions": {
+    "topup": {
+      "execute": false,
+      "activationId": "replace_with_disposable_topup_activation_id",
+      "payload": {
+        "code": "replace_with_real_test_gift_card_code",
+        "faceValue": "replace_with_approved_face_value",
+        "exchangeRate": "replace_with_card_exchange_rate",
+        "supplierOptionId": "replace_with_enabled_gift_card_supplier_id",
+        "idempotencyKey": "replace_with_unique_topup_idempotency_key",
+        "remark": "V2803 authorized disposable-account topup verification"
+      }
+    },
+    "open": {
+      "execute": false,
+      "activationId": "replace_with_disposable_open_activation_id",
+      "payload": {
+        "settlementPlatformOptionId": null,
+        "platformOrderNo": null,
+        "receivedAmount": "0",
+        "balanceAmount": "replace_with_approved_balance_amount",
+        "openedAt": "replace_with_iso_opened_at",
+        "dueAt": "replace_with_iso_due_at",
+        "idempotencyKey": "replace_with_unique_open_idempotency_key",
+        "remark": "V2803 authorized disposable-account open verification"
+      }
+    },
+    "cancel": {
+      "execute": false,
+      "activationId": "replace_with_disposable_cancel_activation_id",
+      "payload": {
+        "reason": "V2803 authorized disposable-account cancellation verification",
+        "idempotencyKey": "replace_with_unique_cancel_idempotency_key"
+      }
+    }
+  }
+}

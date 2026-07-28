@@ -1,7 +1,7 @@
 <template>
   <PageScaffold
     title="兑换码业务设置"
-    group="兑换码自动发货"
+    group="兑换码半自动发货"
     phase="Phase 6"
     description="配置兑换码面值、默认成本、售价、发货方式和组合规则。该业务设置只服务兑换码系统，不和 Apple ID 业务混用。"
   >
@@ -15,7 +15,7 @@
           <StatusChip tone="blue" dot>共 {{ total }} 个业务</StatusChip>
           <StatusChip tone="green">启用 {{ enabledCount }}</StatusChip>
           <StatusChip :tone="semiAutoCount > 0 ? 'orange' : 'green'" dot>
-            {{ semiAutoCount > 0 ? `半自动 ${semiAutoCount}` : '自动规则稳定' }}
+            {{ semiAutoCount > 0 ? `半自动 ${semiAutoCount}` : '等待半自动配置' }}
           </StatusChip>
           <StatusChip tone="purple">允许组合 {{ combinationCount }}</StatusChip>
         </div>
@@ -314,15 +314,16 @@
             <template #label>
               <FieldHelpLabel
                 label="发货方式"
-                purpose="决定订单匹配到兑换码后，系统是自动发货、半自动确认还是完全手工处理。"
-                example="平台可自动处理时选自动；需要人工复制内容选半自动；特殊商品选手工。"
+                purpose="决定订单匹配到兑换码后，是立即调用来源平台真实外部发货接口，还是由人工确认发货内容；自动外部发货必须先有平台映射、真实 Adapter 配置和真实 HTTP 2xx 成功回执日志。"
+                example="新业务先选半自动；配置来源平台发货接口并用测试订单成功联调后，再切换为自动外部发货。"
               />
             </template>
             <el-select v-model="form.deliveryMode" class="full-input">
               <el-option
                 v-for="mode in deliveryModeOptions"
                 :key="mode.value"
-                :label="mode.label"
+                :disabled="isDeliveryModeOptionDisabled(mode.value)"
+                :label="getDeliveryModeOptionLabel(mode)"
                 :value="mode.value"
               />
             </el-select>
@@ -600,7 +601,7 @@
             <FieldHelpLabel
               label="发货模板"
               purpose="生成发货内容时使用的消息模板，决定发给买家的文字格式。"
-              example="自动发货选含兑换码变量的模板；手工发货也可以选常用回复模板。"
+              example="半自动发货选择含兑换码变量的模板；手工发货也可以选常用回复模板。"
             />
           </template>
           <el-select v-model="mappingForm.deliveryTemplateId" class="full-input" clearable>
@@ -793,7 +794,23 @@ function getDeliveryModeLabel(mode: CodeService['deliveryMode']) {
 }
 
 function getDefaultDeliveryMode(): CodeService['deliveryMode'] {
-  return deliveryModeOptions.value[0]?.value ?? 'semi_auto';
+  return (
+    deliveryModeOptions.value.find((mode) => mode.value === 'semi_auto')?.value ??
+    deliveryModeOptions.value.find((mode) => mode.value === 'manual')?.value ??
+    deliveryModeOptions.value.find((mode) => mode.value !== 'auto')?.value ??
+    'semi_auto'
+  );
+}
+
+function isDeliveryModeOptionDisabled(mode: CodeService['deliveryMode']) {
+  return !editingService.value && mode === 'auto';
+}
+
+function getDeliveryModeOptionLabel(mode: { value: CodeService['deliveryMode']; label: string }) {
+  if (isDeliveryModeOptionDisabled(mode.value)) {
+    return `${mode.label}（需先创建业务并配置映射）`;
+  }
+  return mode.label;
 }
 
 function getStatusLabel(status: CodeService['status']) {
@@ -1284,10 +1301,10 @@ async function saveService() {
 
     if (editingService.value) {
       await codeServicesApi.update(editingService.value.id, payload);
-      ElMessage.success('兑换码业务已更新');
+      showServiceSaveSuccessMessage('已更新');
     } else {
       await codeServicesApi.create(payload);
-      ElMessage.success('兑换码业务已创建');
+      showServiceSaveSuccessMessage('已创建');
     }
 
     dialogVisible.value = false;
@@ -1297,6 +1314,22 @@ async function saveService() {
   } finally {
     saving.value = false;
   }
+}
+
+function showServiceSaveSuccessMessage(actionLabel: '已创建' | '已更新') {
+  if (form.deliveryMode === 'auto') {
+    ElMessage.success(
+      `兑换码业务${actionLabel}；自动外部发货已通过当前证据门禁保存，后续订单仍只在平台明确成功回执后确认发货`
+    );
+    return;
+  }
+
+  if (form.deliveryMode === 'semi_auto') {
+    ElMessage.info(`兑换码业务${actionLabel}；当前为半自动发货，需人工确认后才会写已发货`);
+    return;
+  }
+
+  ElMessage.info(`兑换码业务${actionLabel}；当前为手工发货，不会调用外部平台`);
 }
 
 async function removeService(service: CodeService) {
@@ -1359,7 +1392,7 @@ async function saveMapping() {
       await codeServicesApi.createPlatformMapping(payload);
     }
 
-    ElMessage.success('平台映射已保存');
+    ElMessage.info('平台映射已保存；它只用于订单识别和匹配，不代表外部发货 API 已接通');
     mappingDialogVisible.value = false;
     await loadMappings({ force: true });
   } catch (error) {

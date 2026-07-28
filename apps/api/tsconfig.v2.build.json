@@ -1,0 +1,11 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "outDir": "./dist-v2",
+    "rootDir": "./src",
+    "incremental": false,
+    "tsBuildInfoFile": "./dist-v2/tsconfig.tsbuildinfo"
+  },
+  "include": ["src/main-v2.ts"],
+  "exclude": ["node_modules", "dist", "dist-v2", "test", "**/*.spec.ts"]
+}

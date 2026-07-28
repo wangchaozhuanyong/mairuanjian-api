@@ -47,5 +47,6 @@ FIRST_RELEASE_MODE=full_auto
 - 平台 Webhook 或轮询任务接入真实 Adapter。
 - Apple ID 真实自动化 Worker。
 - 平台授权过期、接口失败、发货失败、自动化验证失败的告警和重试验证。
+- `npm run automation:evidence-status:strict` 必须能从数据库中核到当前配置指纹下的 Apple 官网状态、Apple 动作、Apple 余额、平台 OAuth refresh 和平台业务 API 真实成功证据，并确认历史 `normal` Apple ID 都能追溯到 Apple 官网页面证据；该脚本只读，不会登录 Apple、请求外部平台或修改账号状态。
 
 在 `full_auto` 模式下，Phase 17 的 T1702、T1703、T1705、T1706 必须完成后才能进入正式上线。

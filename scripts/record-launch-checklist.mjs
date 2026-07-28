@@ -82,12 +82,13 @@ const defaultChecklistItems = [
   {
     id: 'code_e2e',
     category: '兑换码',
-    title: '兑换码半自动发货端到端验收',
+    title: '兑换码半自动与外部发货验收',
     priority: 'P0',
     status: 'pending',
     owner: '业务',
     evidence: '',
-    remark: '需验收导入、去重、锁码、发货、防重复和售后'
+    remark:
+      '需验收导入、去重、锁码、人工确认、防重复；如启用外部发货，必须验收真实 HTTP 成功回执和售后补发证据'
   },
   {
     id: 'sensitive_audit',
@@ -140,6 +141,8 @@ const defaultChecklistItems = [
     remark: '未获明确要求前不 commit、不 push'
   }
 ];
+const inheritedEnvKeys = new Set(Object.keys(process.env));
+const envLoadReports = [];
 
 function readText(path) {
   return readFileSync(path, 'utf8');
@@ -168,12 +171,42 @@ function parseEnvFile(path) {
   return values;
 }
 
-function loadLocalEnv() {
-  const env = parseEnvFile('.env');
+function loadEnvFile(path, { overrideLoaded = false } = {}) {
+  const env = parseEnvFile(path);
+  let appliedCount = 0;
+  let preservedInheritedCount = 0;
   for (const [key, value] of env.entries()) {
-    if (process.env[key] === undefined) {
+    if (process.env[key] === undefined || (overrideLoaded && !inheritedEnvKeys.has(key))) {
       process.env[key] = value;
+      appliedCount += 1;
+    } else if (overrideLoaded && inheritedEnvKeys.has(key)) {
+      preservedInheritedCount += 1;
     }
+  }
+  envLoadReports.push({
+    path,
+    exists: existsSync(path),
+    keyCount: env.size,
+    appliedCount,
+    preservedInheritedCount
+  });
+}
+
+function loadReleaseEnv() {
+  loadEnvFile('.env');
+  loadEnvFile('.env.production', { overrideLoaded: true });
+}
+
+function printEnvLoadSummary() {
+  console.log('Env precedence: inherited process env > .env.production > .env.');
+  for (const report of envLoadReports) {
+    console.log(
+      `Loaded ${report.path}: ${report.exists ? `${report.appliedCount}/${report.keyCount} keys applied` : 'missing'}${
+        report.preservedInheritedCount
+          ? `, ${report.preservedInheritedCount} inherited keys preserved`
+          : ''
+      }`
+    );
   }
 }
 
@@ -244,7 +277,7 @@ function printUsage() {
   npm run launch:checklist -- --list --allow-unavailable
   npm run launch:checklist -- --list --effective --allow-unavailable
   npm run launch:checklist -- --id=git_baseline --status=passed --evidence="npm run git:readiness passed; user approved initial commit plan"
-  npm run launch:checklist -- --id=prod_env --status=passed --evidence="npm run prod:env:check passed; APP_PUBLIC_URL=https://your-domain.com" --dry-run
+  npm run launch:checklist -- --id=prod_env --status=passed --evidence="npm run prod:env:check passed; APP_PUBLIC_URL=https://admin.company.com" --dry-run
 
 Allowed manual gate ids:
   ${Array.from(manualGateIds).join(', ')}
@@ -305,7 +338,7 @@ function formatUnavailableDetail(error) {
 
 function getReleaseMode() {
   const productionEnv = parseEnvFile('.env.production');
-  return (productionEnv.get('FIRST_RELEASE_MODE') || process.env.FIRST_RELEASE_MODE || '').trim();
+  return (process.env.FIRST_RELEASE_MODE || productionEnv.get('FIRST_RELEASE_MODE') || '').trim();
 }
 
 function validateArgs(args) {
@@ -461,9 +494,12 @@ function printUnavailableList(reason) {
 }
 
 async function main() {
-  loadLocalEnv();
+  loadReleaseEnv();
   const args = parseArgs(process.argv.slice(2));
   validateArgs(args);
+  if (args.list || args.dryRun) {
+    printEnvLoadSummary();
+  }
 
   if (!process.env.DATABASE_URL) {
     if (args.list && args.allowUnavailable) {

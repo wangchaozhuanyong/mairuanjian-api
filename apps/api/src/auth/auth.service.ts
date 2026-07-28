@@ -1,5 +1,6 @@
 import { Injectable, UnauthorizedException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
+import { randomUUID } from 'node:crypto';
 import { AuditLogsService } from '../audit-logs/audit-logs.service';
 import { PrismaService } from '../common/prisma/prisma.service';
 import { SecurityService } from '../security/security.service';
@@ -72,8 +73,23 @@ export class AuthService {
     }
 
     const authenticatedUser = await this.usersService.getAuthenticatedUser(user.id);
-    const mfaRequired = await this.securityService.isMfaRequiredForUser(authenticatedUser);
-    if (mfaRequired) {
+    const mfaRequirement =
+      await this.securityService.getMfaLoginRequirementForUser(authenticatedUser);
+    if (mfaRequirement.required) {
+      if (!mfaRequirement.bound) {
+        await this.securityService.recordLoginAttempt({
+          username: dto.username,
+          userId: user.id,
+          status: 'blocked',
+          failureReason: 'mfa_not_bound',
+          ip: requestMeta?.ip,
+          userAgent: requestMeta?.userAgent
+        });
+        throw new UnauthorizedException(
+          '管理员账号必须先绑定 MFA 后才能登录，请联系已登录管理员处理。'
+        );
+      }
+
       const mfaCode = dto.mfaCode?.trim();
       if (!mfaCode) {
         await this.securityService.recordLoginAttempt({
@@ -112,7 +128,7 @@ export class AuthService {
       userAgent: requestMeta?.userAgent
     });
 
-    void Promise.all([
+    await Promise.all([
       this.prisma.user.update({
         where: {
           id: user.id
@@ -167,7 +183,8 @@ export class AuthService {
   private createAuthResponse(user: AuthenticatedUser) {
     const payload: JwtPayload = {
       sub: user.id,
-      username: user.username
+      username: user.username,
+      jti: randomUUID()
     };
 
     return {

@@ -1,0 +1,6 @@
+{
+  "adminApiBaseUrl": "https://mrx-api-bfccd96d.damatong.net/api",
+  "expectedHost": "mrx-api-bfccd96d.damatong.net",
+  "adminBearerToken": "replace_with_short_lived_production_admin_token",
+  "expectedFrozenAt": "replace_with_utc_iso_freeze_timestamp"
+}

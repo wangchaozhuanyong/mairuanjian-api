@@ -19,6 +19,7 @@ import { TimedMemoryCache } from '../common/cache/timed-memory-cache';
 import { FieldEncryptionService } from '../common/crypto/field-encryption.service';
 import { getPagination, type PaginationQuery } from '../common/pagination';
 import { PrismaService } from '../common/prisma/prisma.service';
+import { verifySensitiveAccessApproval } from '../common/sensitive-access-approval';
 import type { CreateAppleAccountDto } from './dto/create-apple-account.dto';
 import type {
   ImportAppleAccountItemDto,
@@ -329,7 +330,7 @@ export class AppleAccountsService {
         purchaseCost,
         salePrice,
         sourceChannelId,
-        status: this.parseStatus(dto.status, true) ?? 'normal',
+        status: this.parseInitialStatus(dto.status) ?? 'unknown',
         isManuallyLocked,
         manualLockReason: this.normalizeNullableString(dto.manualLockReason),
         lockedAt: isManuallyLocked ? new Date() : null,
@@ -538,7 +539,9 @@ export class AppleAccountsService {
     }
 
     if (dto.status !== undefined) {
-      data.status = this.parseStatus(dto.status, true);
+      const nextStatus = this.parseStatus(dto.status, true);
+      this.assertDirectNormalStatusUpdateAllowed(existingAccount.status, nextStatus);
+      data.status = nextStatus;
     }
 
     if (dto.isManuallyLocked !== undefined) {
@@ -677,6 +680,15 @@ export class AppleAccountsService {
       throw new NotFoundException('Apple account secret not found');
     }
 
+    const approved = await verifySensitiveAccessApproval(this.prisma, {
+      approvalId: dto.approvalId,
+      requesterId: operator?.id,
+      module: 'apple_account',
+      fieldName: field,
+      objectType: 'apple_account',
+      objectId: account.id
+    });
+
     await this.prisma.sensitiveAccessLog.create({
       data: {
         userId: operator?.id,
@@ -685,7 +697,7 @@ export class AppleAccountsService {
         objectType: 'apple_account',
         objectId: account.id,
         accessReason: reason,
-        approved: true,
+        approved,
         ip: requestMeta?.ip ?? undefined,
         userAgent: requestMeta?.userAgent ?? undefined
       }
@@ -701,7 +713,9 @@ export class AppleAccountsService {
         field,
         label: config.label,
         appleIdTail: account.appleId.slice(-6),
-        reason
+        reason,
+        approved,
+        approvalId: dto.approvalId?.trim() || null
       }),
       ip: requestMeta?.ip ?? undefined,
       userAgent: requestMeta?.userAgent ?? undefined,
@@ -908,7 +922,7 @@ export class AppleAccountsService {
           purchaseCost: '0',
           salePrice: '0',
           sourceChannelId,
-          status: this.parseStatus(item.data.status, true) ?? 'normal',
+          status: this.parseInitialStatus(item.data.status) ?? 'unknown',
           isManuallyLocked: this.parseImportBoolean(item.data.isManuallyLocked),
           manualLockReason: this.normalizeNullableString(item.data.manualLockReason),
           passwordEncrypted: this.fieldEncryptionService.encrypt(item.data.password),
@@ -1044,6 +1058,30 @@ export class AppleAccountsService {
     }
 
     return undefined;
+  }
+
+  private parseInitialStatus(value: unknown) {
+    const status = this.parseStatus(value, true);
+    if (status === 'normal') {
+      throw new BadRequestException(
+        'New Apple ID cannot be marked normal without Apple official page evidence; create it as unknown, then run status check or Apple Web Worker'
+      );
+    }
+
+    return status;
+  }
+
+  private assertDirectNormalStatusUpdateAllowed(
+    currentStatus: AppleAccountStatus,
+    nextStatus: AppleAccountStatus | undefined
+  ) {
+    if (nextStatus !== 'normal' || currentStatus === 'normal') {
+      return;
+    }
+
+    throw new BadRequestException(
+      'Apple ID 状态从异常恢复正常必须通过状态检测或 Apple 官网 Worker 写入，并提交 Apple 官网页面证据'
+    );
   }
 
   private parseOwnershipType(value: unknown, strict: true): AppleAccountOwnershipType;

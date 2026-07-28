@@ -1,0 +1,146 @@
+import { Body, Controller, Get, Param, Patch, Post, Query } from '@nestjs/common';
+import { CurrentUser, RequirePermissions } from '../../auth/auth.decorators';
+import type { AuthenticatedUser } from '../../auth/auth.types';
+import type { CreateIdBusinessV2ExchangeRateEntryDto } from './dto/create-id-business-v2-exchange-rate-entry.dto';
+import type { UpdateIdBusinessV2ExchangeRateSettingsDto } from './dto/update-id-business-v2-exchange-rate-settings.dto';
+import { IdBusinessV2ExchangeRateQueryService } from './id-business-v2-exchange-rate-query.service';
+import { IdBusinessV2ExchangeRateSettingsService } from './id-business-v2-exchange-rate-settings.service';
+import { IdBusinessV2ExchangeRateWorker } from './id-business-v2-exchange-rate.worker';
+import { IdBusinessV2ExchangeRatesService } from './id-business-v2-exchange-rates.service';
+
+@Controller('id-business-v2/exchange-rates')
+@RequirePermissions('apple.exchange_rate.view')
+export class IdBusinessV2ExchangeRatesController {
+  constructor(
+    private readonly exchangeRatesService: IdBusinessV2ExchangeRatesService,
+    private readonly queryService: IdBusinessV2ExchangeRateQueryService,
+    private readonly settingsService: IdBusinessV2ExchangeRateSettingsService,
+    private readonly worker: IdBusinessV2ExchangeRateWorker
+  ) {}
+
+  @Get()
+  list(
+    @Query('page') page?: string,
+    @Query('pageSize') pageSize?: string,
+    @Query('keyword') keyword?: string,
+    @Query('recordedFrom') recordedFrom?: string,
+    @Query('recordedTo') recordedTo?: string,
+    @Query('sortBy') sortBy?: string,
+    @Query('sortOrder') sortOrder?: string
+  ) {
+    return this.exchangeRatesService.list({
+      page,
+      pageSize,
+      keyword,
+      recordedFrom,
+      recordedTo,
+      sortBy,
+      sortOrder
+    });
+  }
+
+  @Get('overview')
+  getOverview() {
+    return this.queryService.getOverview();
+  }
+
+  @Get('runtime')
+  getRuntime() {
+    return this.worker.getRuntime();
+  }
+
+  @Get('effective')
+  getEffective() {
+    return this.queryService.getEffective();
+  }
+
+  @Get('settings')
+  getSettings() {
+    return this.settingsService.get();
+  }
+
+  @Patch('settings')
+  @RequirePermissions('apple.exchange_rate.view', 'apple.exchange_rate.manage')
+  updateSettings(
+    @Body() dto: UpdateIdBusinessV2ExchangeRateSettingsDto,
+    @CurrentUser() operator?: AuthenticatedUser
+  ) {
+    return this.settingsService.update(dto, operator);
+  }
+
+  @Post('collect')
+  @RequirePermissions('apple.exchange_rate.view', 'apple.exchange_rate.collect')
+  collect(@CurrentUser() operator?: AuthenticatedUser) {
+    return this.worker.collectManual(operator);
+  }
+
+  @Get('runs')
+  listRuns(
+    @Query('page') page?: string,
+    @Query('pageSize') pageSize?: string,
+    @Query('keyword') keyword?: string,
+    @Query('status') status?: string,
+    @Query('triggerType') triggerType?: string,
+    @Query('provider') provider?: string,
+    @Query('collectedFrom') collectedFrom?: string,
+    @Query('collectedTo') collectedTo?: string,
+    @Query('sortOrder') sortOrder?: string
+  ) {
+    return this.queryService.listRuns({
+      page,
+      pageSize,
+      keyword,
+      status,
+      triggerType,
+      provider,
+      collectedFrom,
+      collectedTo,
+      sortOrder
+    });
+  }
+
+  @Get('runs/:id')
+  getRun(@Param('id') id: string) {
+    return this.queryService.getRun(id);
+  }
+
+  @Get('manual-entries')
+  listManualEntries(
+    @Query('page') page?: string,
+    @Query('pageSize') pageSize?: string,
+    @Query('keyword') keyword?: string,
+    @Query('recordedFrom') recordedFrom?: string,
+    @Query('recordedTo') recordedTo?: string,
+    @Query('sortBy') sortBy?: string,
+    @Query('sortOrder') sortOrder?: string
+  ) {
+    return this.exchangeRatesService.list({
+      page,
+      pageSize,
+      keyword,
+      recordedFrom,
+      recordedTo,
+      sortBy,
+      sortOrder
+    });
+  }
+
+  @Post('manual-entries')
+  @RequirePermissions('apple.exchange_rate.view', 'apple.exchange_rate.create')
+  create(
+    @Body() dto: CreateIdBusinessV2ExchangeRateEntryDto,
+    @CurrentUser() operator?: AuthenticatedUser
+  ) {
+    return this.exchangeRatesService.create(dto, operator);
+  }
+
+  @Get('manual-entries/:id')
+  getManualEntry(@Param('id') id: string) {
+    return this.exchangeRatesService.get(id);
+  }
+
+  @Get(':id')
+  get(@Param('id') id: string) {
+    return this.exchangeRatesService.get(id);
+  }
+}

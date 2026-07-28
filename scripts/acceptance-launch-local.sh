@@ -10,6 +10,12 @@ run() {
   "$@"
 }
 
+RELEASE_READY_STATUS="not-required-local"
+if [[ "${REQUIRE_PROD_ENV:-0}" == "1" || "${REQUIRE_MANUAL_GATES:-0}" == "1" ]]; then
+  run npm run release:ready
+  RELEASE_READY_STATUS="passed"
+fi
+
 run npm run check
 run npm run prod:config:example
 run npm run acceptance:business
@@ -85,8 +91,9 @@ Local launch acceptance passed.
 External/manual gates still required before production:
 - Confirm initial Git commit and push.
 - In semi_auto mode, Telegram can stay empty for first deployment; fill Bot Token and Chat ID later in /system/notifications, then send a real test message.
-- Fill .env.production with real domain and production secrets, then run REQUIRE_PROD_ENV=1 npm run acceptance:launch.
+- Fill .env.production with real domain and production secrets, then run REQUIRE_PROD_ENV=1 REQUIRE_MANUAL_GATES=1 npm run acceptance:launch.
 
 Production env gate status: ${PROD_ENV_GATE}.
+Release readiness gate status: ${RELEASE_READY_STATUS}.
 Manual gates status: ${MANUAL_GATES_STATUS}.
 EOF

@@ -3,6 +3,7 @@ import { CurrentUser, RequirePermissions } from '../auth/auth.decorators';
 import type { AuthenticatedUser } from '../auth/auth.types';
 import { RealtimeService } from '../realtime/realtime.service';
 import type { CreateSourcePlatformDto } from './dto/create-source-platform.dto';
+import type { SaveDeliveryAdapterDto } from './dto/save-delivery-adapter.dto';
 import type { UpdateSourcePlatformDto } from './dto/update-source-platform.dto';
 import { SourcePlatformsService } from './source-platforms.service';
 
@@ -39,6 +40,12 @@ export class SourcePlatformsController {
     return this.sourcePlatformsService.get(id);
   }
 
+  @Get(':id/delivery-adapter')
+  @RequirePermissions('source_platform.view')
+  getDeliveryAdapter(@Param('id') id: string) {
+    return this.sourcePlatformsService.getDeliveryAdapter(id);
+  }
+
   @Post()
   @RequirePermissions('source_platform.manage')
   async create(@Body() dto: CreateSourcePlatformDto, @CurrentUser() operator?: AuthenticatedUser) {
@@ -57,6 +64,18 @@ export class SourcePlatformsController {
     const platform = await this.sourcePlatformsService.update(id, dto, operator);
     this.publishSourcePlatformEvent('common.source_platform.updated', 'updated', platform.id);
     return platform;
+  }
+
+  @Patch(':id/delivery-adapter')
+  @RequirePermissions('source_platform.manage')
+  async saveDeliveryAdapter(
+    @Param('id') id: string,
+    @Body() dto: SaveDeliveryAdapterDto,
+    @CurrentUser() operator?: AuthenticatedUser
+  ) {
+    const config = await this.sourcePlatformsService.saveDeliveryAdapter(id, dto, operator);
+    this.publishSourcePlatformEvent('common.source_platform.delivery_adapter_saved', 'updated', id);
+    return config;
   }
 
   @Delete(':id')

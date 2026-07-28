@@ -24,6 +24,7 @@ const ACTIVE_SESSION_TOUCH_INTERVAL_MS = 60_000;
 const ACTIVE_TOKEN_CACHE_TTL_MS = 15_000;
 const IP_WHITELIST_CACHE_TTL_MS = 30_000;
 const SECURITY_OVERVIEW_CACHE_TTL_MS = 120_000;
+const ENFORCED_IP_WHITELIST_SCOPES = new Set<IpWhitelistScope>(['admin', 'api']);
 
 interface RequestMeta {
   ip?: string | null;
@@ -111,6 +112,12 @@ export interface VerifyMfaInput {
 
 export interface DisableMfaInput extends VerifyMfaInput {
   reason?: string | null;
+}
+
+export interface MfaLoginRequirement {
+  required: boolean;
+  bound: boolean;
+  reason: 'bound_user' | 'admin_required' | null;
 }
 
 const LOGIN_LOG_SORT_FIELDS: Record<string, keyof Prisma.LoginLogOrderByWithRelationInput> = {
@@ -772,9 +779,41 @@ export class SecurityService {
     return this.toMfaStatusResponse(updated);
   }
 
+  async getMfaLoginRequirementForUser(user: AuthenticatedUser): Promise<MfaLoginRequirement> {
+    const [settings, state] = await Promise.all([
+      this.getMfaSettings(),
+      this.getUserMfaState(user.id)
+    ]);
+    const userMfaBound = Boolean(state.enabled && state.secretEncrypted);
+    if (userMfaBound) {
+      return {
+        required: true,
+        bound: true,
+        reason: 'bound_user'
+      };
+    }
+
+    const settingsValue = settings.value as Record<string, unknown>;
+    const globalMfaEnabled = this.getSettingBoolean(settingsValue.enabled, false);
+    const adminMfaRequired = this.getSettingBoolean(settingsValue.requiredForAdmins, false);
+    if (globalMfaEnabled && adminMfaRequired && this.isAdminUser(user)) {
+      return {
+        required: true,
+        bound: false,
+        reason: 'admin_required'
+      };
+    }
+
+    return {
+      required: false,
+      bound: false,
+      reason: null
+    };
+  }
+
   async isMfaRequiredForUser(user: AuthenticatedUser) {
-    const state = await this.getUserMfaState(user.id);
-    return Boolean(state.enabled && state.secretEncrypted);
+    const requirement = await this.getMfaLoginRequirementForUser(user);
+    return requirement.required;
   }
 
   async verifyUserMfaCode(userId: string, code: string | null | undefined) {
@@ -836,6 +875,7 @@ export class SecurityService {
   async createIpWhitelist(dto: SaveIpWhitelistInput, operator?: AuthenticatedUser) {
     const ipOrCidr = this.normalizeIpOrCidr(dto.ipOrCidr);
     const scope = this.parseIpScope(dto.scope ?? 'admin', true);
+    this.assertIpScopeIsEnforced(scope);
     const record = await this.prisma.ipWhitelist.create({
       data: {
         ipOrCidr,
@@ -880,7 +920,11 @@ export class SecurityService {
     const data: Prisma.IpWhitelistUpdateInput = {};
 
     if (dto.ipOrCidr !== undefined) data.ipOrCidr = this.normalizeIpOrCidr(dto.ipOrCidr);
-    if (dto.scope !== undefined) data.scope = this.parseIpScope(dto.scope, true);
+    if (dto.scope !== undefined) {
+      const scope = this.parseIpScope(dto.scope, true);
+      this.assertIpScopeIsEnforced(scope);
+      data.scope = scope;
+    }
     if (dto.enabled !== undefined) data.enabled = Boolean(dto.enabled);
     if (dto.remark !== undefined) data.remark = this.normalizeNullableString(dto.remark);
 
@@ -1422,6 +1466,11 @@ export class SecurityService {
     username: string,
     ip: string | null
   ): Promise<LoginRiskContext> {
+    const policy = await this.getPasswordPolicy();
+    const threshold = this.getPositiveIntegerSetting(
+      (policy.value as Record<string, unknown>).maxFailedAttempts,
+      LOGIN_FAILURE_THRESHOLD
+    );
     const windowStart = new Date(Date.now() - LOGIN_FAILURE_WINDOW_MINUTES * 60 * 1000);
     const baseWhere: Prisma.LoginLogWhereInput = {
       status: { in: LOGIN_FAILURE_STATUSES },
@@ -1451,9 +1500,9 @@ export class SecurityService {
     const failureCount = Math.max(usernameFailureCount, ipFailureCount) + 1;
 
     return {
-      continuousFailure: failureCount >= LOGIN_FAILURE_THRESHOLD,
+      continuousFailure: failureCount >= threshold,
       failureCount,
-      threshold: LOGIN_FAILURE_THRESHOLD,
+      threshold,
       windowMinutes: LOGIN_FAILURE_WINDOW_MINUTES
     };
   }
@@ -1552,6 +1601,12 @@ export class SecurityService {
     throw new BadRequestException('scope is invalid');
   }
 
+  private assertIpScopeIsEnforced(scope: IpWhitelistScope) {
+    if (!ENFORCED_IP_WHITELIST_SCOPES.has(scope)) {
+      throw new BadRequestException('automation IP whitelist scope is not enforced yet');
+    }
+  }
+
   private parseApprovalStatus(value: unknown, strict: true): SensitiveAccessApprovalStatus;
   private parseApprovalStatus(
     value: unknown,
@@ -1590,6 +1645,19 @@ export class SecurityService {
     if (value === true || value === 'true') return true;
     if (value === false || value === 'false') return false;
     return undefined;
+  }
+
+  private getSettingBoolean(value: unknown, fallback: boolean) {
+    return typeof value === 'boolean' ? value : fallback;
+  }
+
+  private getPositiveIntegerSetting(value: unknown, fallback: number) {
+    const numberValue = typeof value === 'number' ? value : Number(value);
+    return Number.isInteger(numberValue) && numberValue > 0 ? numberValue : fallback;
+  }
+
+  private isAdminUser(user: AuthenticatedUser) {
+    return user.roles.includes('admin');
   }
 
   private parseNullableDate(value: string | null | undefined, field: string) {

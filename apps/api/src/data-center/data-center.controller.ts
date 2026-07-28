@@ -370,6 +370,20 @@ export class DataCenterController {
     return job;
   }
 
+  @Get('cleanup-jobs/:id/preview')
+  @RequirePermissions('data.cleanup.manage')
+  previewCleanupJob(@Param('id') id: string) {
+    return this.dataCenterService.previewCleanupJob(id);
+  }
+
+  @Post('cleanup-jobs/:id/execute')
+  @RequirePermissions('data.cleanup.manage')
+  async executeCleanupJob(@Param('id') id: string, @CurrentUser() operator?: AuthenticatedUser) {
+    const job = await this.dataCenterService.executeCleanupJob(id, operator);
+    this.publishDataEvent('data.cleanup_job.updated', 'cleanup_job', 'updated', id);
+    return job;
+  }
+
   @Patch('cleanup-jobs/:id/status')
   @RequirePermissions('data.cleanup.manage')
   async updateCleanupJobStatus(
@@ -417,6 +431,17 @@ export class DataCenterController {
       'created',
       job.id
     );
+    return job;
+  }
+
+  @Post('duplicate-merge-jobs/:id/execute')
+  @RequirePermissions('data.duplicate_merge.manage')
+  async executeDuplicateMergeJob(
+    @Param('id') id: string,
+    @CurrentUser() operator?: AuthenticatedUser
+  ) {
+    const job = await this.dataCenterService.executeDuplicateMergeJob(id, operator);
+    this.publishDataEvent('data.duplicate_merge_job.updated', 'duplicate_merge_job', 'updated', id);
     return job;
   }
 

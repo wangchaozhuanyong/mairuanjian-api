@@ -19,6 +19,7 @@ import { TimedMemoryCache } from '../common/cache/timed-memory-cache';
 import { FieldEncryptionService } from '../common/crypto/field-encryption.service';
 import { getPagination, type PaginationQuery } from '../common/pagination';
 import { PrismaService } from '../common/prisma/prisma.service';
+import { verifySensitiveAccessApproval } from '../common/sensitive-access-approval';
 import { NotificationsService } from '../notifications/notifications.service';
 import type { ImportRedeemCodesDto } from './dto/import-redeem-codes.dto';
 import type { RevealRedeemCodeDto } from './dto/reveal-redeem-code.dto';
@@ -441,6 +442,15 @@ export class RedeemCodesService {
       throw new NotFoundException('Redeem code not found');
     }
 
+    const approved = await verifySensitiveAccessApproval(this.prisma, {
+      approvalId: dto.approvalId,
+      requesterId: operator?.id,
+      module: 'redeem_code',
+      fieldName: 'redeemCode',
+      objectType: 'redeem_code',
+      objectId: code.id
+    });
+
     await this.prisma.sensitiveAccessLog.create({
       data: {
         userId: operator?.id,
@@ -449,7 +459,7 @@ export class RedeemCodesService {
         objectType: 'redeem_code',
         objectId: code.id,
         accessReason: reason,
-        approved: true,
+        approved,
         ip: requestMeta?.ip,
         userAgent: requestMeta?.userAgent
       }
@@ -467,7 +477,9 @@ export class RedeemCodesService {
         field: 'redeemCode',
         codeTail: code.codeTail,
         status: code.status,
-        reason
+        reason,
+        approved,
+        approvalId: dto.approvalId?.trim() || null
       }),
       ip: requestMeta?.ip,
       userAgent: requestMeta?.userAgent,

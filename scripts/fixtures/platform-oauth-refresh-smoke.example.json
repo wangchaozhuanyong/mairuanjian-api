@@ -1,0 +1,8 @@
+{
+  "adminApiBaseUrl": "https://your-admin-api.example.com/api",
+  "adminBearerToken": "replace_with_admin_bearer_token",
+  "platform": "replace_with_source_platform_code",
+  "requireRefreshToken": false,
+  "requireFutureExpiry": true,
+  "timeoutMs": 60000
+}

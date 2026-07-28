@@ -82,14 +82,14 @@ npm run prod:env:set-mode -- \
 ```bash
 npm run prod:env:set-domain -- \
   --dry-run \
-  --app-url=https://your-domain.com
+  --app-url=https://admin.company.com
 ```
 
 确认无误后写入：
 
 ```bash
 npm run prod:env:set-domain -- \
-  --app-url=https://your-domain.com
+  --app-url=https://admin.company.com
 ```
 
 校验生产环境变量：
@@ -105,14 +105,14 @@ npm run prod:env:check
 npm run launch:checklist -- \
   --id=prod_env \
   --status=passed \
-  --evidence="npm run prod:env:check passed; APP_PUBLIC_URL=https://your-domain.com"
+  --evidence="npm run prod:env:check passed; APP_PUBLIC_URL=https://admin.company.com"
 ```
 
 要求：
 
 - `APP_PUBLIC_URL` 必须是正式 HTTPS 域名。
 - `CORS_ORIGIN` 必须匹配正式后台访问域名。
-- 不允许出现 `localhost`、`127.0.0.1`、`example.com`、`replace_with`、`change_me`。
+- 不允许出现 `localhost`、`127.0.0.1`、`0.0.0.0`、`::1`、`example.com`、`example.net`、`example.org`、`.test`、`.invalid`、`your-domain`、`placeholder`、`replace_with`、`change_me`。
 
 ### Step 3：预留 Telegram，后续真实测试
 
@@ -157,6 +157,8 @@ REQUIRE_PROD_ENV=1 REQUIRE_MANUAL_GATES=1 npm run acceptance:launch
 要求：
 
 - `release:ready` 通过。
+- 如果 `release:ready` 的 `Review summary` 里出现自动化证据 `Warnings`，只能按 `semi_auto` 首版发布，不允许宣称 Apple / 平台 full automation 已生产可用。
+- 要宣称 full automation，必须在生产或生产等效环境运行 `npm run automation:full-ready` 并通过；底层证据门禁会执行 `npm run automation:evidence-status:strict`，且 Apple 官网状态、Apple 动作、Apple 余额、平台 OAuth refresh 和平台业务 API 都有当前配置指纹下的真实成功证据，同时历史 `normal` Apple ID 都能追溯到 Apple 官网页面证据。
 - `npm run check` 通过。
 - 业务闭环验收通过。
 - 敏感字段安全回归通过。
@@ -211,8 +213,8 @@ npm run launch:gates
 
 首版 `semi_auto` 上线后，优先处理：
 
-- Apple ID 真实自动化 Worker。
-- 平台授权状态页的真实重新授权流程。
+- Apple ID 官网状态、动作和余额 Worker 的真实线上联调证据。
+- 平台订单同步、发货回传、退款查询业务 API 的逐平台真实联调证据。
 - 低/中级依赖风险评估和升级计划。
 
-这些属于上线后增强，不改变首版上线前必须完成的生产 env 和 Git 基线门禁。
+这些属于上线后增强，不改变首版上线前必须完成的生产 env 和 Git 基线门禁；但未完成前不能对外声称系统已经 full automation production-ready。

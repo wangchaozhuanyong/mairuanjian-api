@@ -158,6 +158,7 @@ const defaultRolePermissionCodes = {
   finance: [
     'customer.view',
     'source_platform.view',
+    'apple.exchange_rate.view',
     'apple.account.view',
     'apple.balance.view',
     'apple.cost.view',
@@ -175,12 +176,16 @@ const defaultRolePermissionCodes = {
     'source_platform.view',
     'source_platform.manage',
     'data.dictionary.manage',
+    'apple.exchange_rate.view',
+    'apple.exchange_rate.create',
+    'apple.exchange_rate.collect',
     'apple.service.manage',
     'apple.official_price.manage',
     'code.service.manage',
     'code.delivery_template.manage'
   ],
   technician: [
+    'apple.exchange_rate.view',
     'ops.overview.view',
     'ops.api_status.view',
     'ops.database_status.view',
@@ -277,6 +282,10 @@ const permissionDefinitions = [
   ['处理 Apple ID 操作计划', 'apple.action_plan.update', 'apple.action_plan', 'update'],
   ['管理 Apple ID 自动化任务', 'apple.automation_task.manage', 'apple.automation_task', 'manage'],
   ['查看 Apple ID 报表', 'apple.report.view', 'apple.report', 'view'],
+  ['查看 V2 汇率记录', 'apple.exchange_rate.view', 'apple.exchange_rate', 'view'],
+  ['录入 V2 手工汇率', 'apple.exchange_rate.create', 'apple.exchange_rate', 'create'],
+  ['执行 V2 汇率采集', 'apple.exchange_rate.collect', 'apple.exchange_rate', 'collect'],
+  ['管理 V2 汇率采集设置', 'apple.exchange_rate.manage', 'apple.exchange_rate', 'manage'],
   ['管理兑换码业务', 'code.service.manage', 'code.service', 'manage'],
   ['导入兑换码批次', 'code.batch.import', 'code.batch', 'import'],
   ['查看兑换码库存', 'code.inventory.view', 'code.inventory', 'view'],
@@ -389,7 +398,7 @@ const notificationEventDefinitions = [
   ['Apple ID 被手动锁定', 'apple.account.manually_locked', 'apple', 'warning'],
   ['兑换码低库存', 'code.inventory.low', 'code', 'warning'],
   ['某面值缺货', 'code.inventory.out_of_stock', 'code', 'error'],
-  ['自动发货失败', 'code.delivery.failed', 'code', 'error'],
+  ['自动外部发货失败', 'code.delivery.failed', 'code', 'error'],
   ['发货后订单退款', 'code.order.refunded_after_delivery', 'code', 'warning'],
   ['兑换码重复导入', 'code.import.duplicate', 'code', 'warning'],
   ['批量导入失败', 'code.import.failed', 'code', 'error'],
@@ -782,7 +791,7 @@ async function seedMaintenanceDefaults() {
       'apple_automation_worker',
       'Apple ID 自动化 Worker',
       false,
-      '真实自动化 Worker 接入前保持关闭'
+      '功能开关仅控制后台任务入口；Apple 官网状态检测 Worker 由环境变量控制，缺运行时会等待或转人工'
     ],
     ['sensitive_export', '敏感数据导出', false, '默认关闭包含敏感字段的批量导出']
   ] as const;

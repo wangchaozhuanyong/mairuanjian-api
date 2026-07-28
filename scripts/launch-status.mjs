@@ -9,6 +9,8 @@ process.chdir(rootDir);
 
 const checklistIds = ['telegram_test', 'prod_env', 'git_baseline'];
 const passedChecklistStatuses = new Set(['passed']);
+const inheritedEnvKeys = new Set(Object.keys(process.env));
+const envLoadReports = [];
 
 function readText(path) {
   return readFileSync(path, 'utf8');
@@ -54,12 +56,42 @@ function parseEnvFile(path) {
   return values;
 }
 
-function loadLocalEnv() {
-  const env = parseEnvFile('.env');
+function loadEnvFile(path, { overrideLoaded = false } = {}) {
+  const env = parseEnvFile(path);
+  let appliedCount = 0;
+  let preservedInheritedCount = 0;
   for (const [key, value] of env.entries()) {
-    if (process.env[key] === undefined) {
+    if (process.env[key] === undefined || (overrideLoaded && !inheritedEnvKeys.has(key))) {
       process.env[key] = value;
+      appliedCount += 1;
+    } else if (overrideLoaded && inheritedEnvKeys.has(key)) {
+      preservedInheritedCount += 1;
     }
+  }
+  envLoadReports.push({
+    path,
+    exists: existsSync(path),
+    keyCount: env.size,
+    appliedCount,
+    preservedInheritedCount
+  });
+}
+
+function loadReleaseEnv() {
+  loadEnvFile('.env');
+  loadEnvFile('.env.production', { overrideLoaded: true });
+}
+
+function printEnvLoadSummary() {
+  console.log('Env precedence: inherited process env > .env.production > .env.');
+  for (const report of envLoadReports) {
+    console.log(
+      `Loaded ${report.path}: ${report.exists ? `${report.appliedCount}/${report.keyCount} keys applied` : 'missing'}${
+        report.preservedInheritedCount
+          ? `, ${report.preservedInheritedCount} inherited keys preserved`
+          : ''
+      }`
+    );
   }
 }
 
@@ -250,16 +282,29 @@ function checklistPassed(manualGates, id) {
 }
 
 function getLaunchStrategy() {
+  const processMode = process.env.FIRST_RELEASE_MODE?.trim() || null;
+  const productionMode = readEnvValue('.env.production', 'FIRST_RELEASE_MODE');
+  const localMode = readEnvValue('.env', 'FIRST_RELEASE_MODE');
+  const exampleMode = readEnvValue('.env.example', 'FIRST_RELEASE_MODE');
   const candidates = [
-    { source: '.env.production', mode: readEnvValue('.env.production', 'FIRST_RELEASE_MODE') },
-    { source: '.env', mode: readEnvValue('.env', 'FIRST_RELEASE_MODE') },
-    { source: '.env.example', mode: readEnvValue('.env.example', 'FIRST_RELEASE_MODE') }
+    {
+      source: inheritedEnvKeys.has('FIRST_RELEASE_MODE')
+        ? 'process env'
+        : productionMode
+          ? '.env.production'
+          : localMode
+            ? '.env'
+            : exampleMode
+              ? '.env.example'
+              : 'default',
+      mode: processMode || productionMode || localMode || exampleMode
+    }
   ];
   const selected = candidates.find((candidate) => candidate.mode);
   const mode = selected?.mode ?? 'semi_auto';
   const normalizedMode = mode === 'full_auto' ? 'full_auto' : 'semi_auto';
   const productionEnvExists = existsSync('.env.production');
-  const productionConfigured = Boolean(candidates[0].mode);
+  const productionConfigured = Boolean(productionMode);
   const sourceNote = productionConfigured
     ? ''
     : productionEnvExists
@@ -366,6 +411,18 @@ function getFirstReleaseGateSummary(
       title: '确认 Git 基线、提交和推送策略',
       source: 'Launch checklist'
     });
+    blockerCodes.add('GIT_BASELINE');
+  }
+
+  if (!checklistPassed(manualGates, 'git_baseline') && !blockerCodes.has('GIT_BASELINE')) {
+    blockers.push({
+      code: 'GIT_BASELINE',
+      title: manualGates.sourceAvailable
+        ? '记录 Git 基线、提交和推送策略确认凭证'
+        : '读取 Git 基线上线清单证据',
+      source: manualGates.sourceAvailable ? 'Launch checklist' : 'Launch checklist unavailable'
+    });
+    blockerCodes.add('GIT_BASELINE');
   }
 
   if (launchStrategy.mode === 'full_auto') {
@@ -453,7 +510,7 @@ function printRecommendedNextStep(phase16, phase17, productionEnv, launchStrateg
     );
   } else if (!manualGates.ok) {
     console.log(
-      '- Manual checklist database was not reachable from this shell; release status used runtime production-env and Git checks instead.'
+      '- Manual checklist database was not reachable from this shell; run npm run prod:db:diagnose to distinguish DNS/TCP/Prisma issues, then rerun strict gates from a network that can reach production.'
     );
   }
 
@@ -470,13 +527,14 @@ function printRecommendedNextStep(phase16, phase17, productionEnv, launchStrateg
   }
 
   console.log(
-    '- After manual gates are resolved, run npm run acceptance:launch and npm run git:readiness.'
+    '- After manual gates are resolved, run npm run release:ready and REQUIRE_PROD_ENV=1 REQUIRE_MANUAL_GATES=1 npm run acceptance:launch.'
   );
+  console.log('- Use npm run git:readiness:verbose before any approved commit/push.');
   console.log('- Commit/push only after explicit approval.');
 }
 
 async function main() {
-  loadLocalEnv();
+  loadReleaseEnv();
   const tasksMarkdown = readText('docs/TASKS.md');
   const rawPhase16 = summarizeTasks(
     'Phase 16 launch preparation',
@@ -511,6 +569,7 @@ async function main() {
 
   console.log('Launch status');
   console.log('=============');
+  printEnvLoadSummary();
   console.log();
   printTaskSummary(phase16);
   console.log();

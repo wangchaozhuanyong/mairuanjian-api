@@ -1,0 +1,80 @@
+{
+  "adminApiBaseUrl": "https://your-admin-api.example.com/api",
+  "adminBearerToken": "replace_with_admin_bearer_token",
+  "platform": "replace_with_source_platform_code",
+  "discoverOperations": false,
+  "requireFullCoverage": false,
+  "allowRequiredOperationOverride": false,
+  "requiredOperations": ["order_sync", "delivery_push", "refund_query"],
+  "metadata": {
+    "shopName": "replace_with_shop_name",
+    "testBatch": "platform-smoke-batch-001"
+  },
+  "operationPayloads": {
+    "order_sync": {
+      "orderId": "replace_with_test_order_id",
+      "externalOrderNo": "replace_with_external_order_no",
+      "sku": "replace_with_test_sku",
+      "quantity": 1
+    },
+    "delivery_push": {
+      "orderId": "replace_with_test_order_id",
+      "externalOrderNo": "replace_with_external_order_no",
+      "sku": "replace_with_test_sku",
+      "deliveryContent": "replace_with_test_delivery_content"
+    },
+    "refund_query": {
+      "orderId": "replace_with_test_order_id",
+      "externalOrderNo": "replace_with_external_order_no",
+      "refundId": "replace_with_test_refund_id"
+    }
+  },
+  "idempotencyKeys": {
+    "order_sync": "platform-smoke-order-test-001",
+    "delivery_push": "platform-smoke-delivery-test-001",
+    "refund_query": "platform-smoke-refund-test-001"
+  },
+  "operations": [
+    {
+      "operation": "order_sync",
+      "syncType": "platform_order_sync",
+      "idempotencyKey": "platform-smoke-order-test-001",
+      "payload": {
+        "orderId": "replace_with_test_order_id",
+        "externalOrderNo": "replace_with_external_order_no",
+        "sku": "replace_with_test_sku",
+        "quantity": 1
+      },
+      "metadata": {
+        "requestId": "platform-smoke-order-request-001"
+      }
+    },
+    {
+      "operation": "delivery_push",
+      "syncType": "code_order_delivery",
+      "idempotencyKey": "platform-smoke-delivery-test-001",
+      "payload": {
+        "orderId": "replace_with_test_order_id",
+        "externalOrderNo": "replace_with_external_order_no",
+        "sku": "replace_with_test_sku",
+        "deliveryContent": "replace_with_test_delivery_content"
+      },
+      "metadata": {
+        "requestId": "platform-smoke-delivery-request-001"
+      }
+    },
+    {
+      "operation": "refund_query",
+      "syncType": "platform_refund_query",
+      "idempotencyKey": "platform-smoke-refund-test-001",
+      "payload": {
+        "orderId": "replace_with_test_order_id",
+        "externalOrderNo": "replace_with_external_order_no",
+        "refundId": "replace_with_test_refund_id"
+      },
+      "metadata": {
+        "requestId": "platform-smoke-refund-request-001"
+      }
+    }
+  ]
+}

@@ -1,0 +1,22 @@
+{
+  "checks": ["balance", "check_renewal"],
+  "appleAccount": {
+    "id": "smoke-us-1",
+    "appleId": "replace_with_real_test_apple_id@example.com",
+    "password": "replace_with_real_test_password",
+    "region": "US",
+    "currency": "USD",
+    "currentBalance": "0",
+    "status": "unknown"
+  },
+  "inputPayload": {
+    "verificationCode": "",
+    "expectedRenewalText": ""
+  },
+  "balance": {
+    "balanceUrl": ""
+  },
+  "check_renewal": {
+    "expectedRenewalText": ""
+  }
+}

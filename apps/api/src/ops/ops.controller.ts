@@ -1,8 +1,9 @@
-import { Body, Controller, Get, Param, Post, Query } from '@nestjs/common';
+import { Body, Controller, Get, Headers, Param, Post, Query } from '@nestjs/common';
 import { CurrentUser, Public, RequirePermissions } from '../auth/auth.decorators';
 import type { AuthenticatedUser } from '../auth/auth.types';
 import type {
   CreateErrorLogInput,
+  PlatformBusinessApiInput,
   ReauthorizePlatformInput,
   SaveAppleWebGatewaySubscriptionInput,
   SavePlatformAuthorizationInput,
@@ -82,6 +83,54 @@ export class OpsController {
     return this.opsService.automationWorkers();
   }
 
+  @Get('apple-web-runtime')
+  @RequirePermissions('ops.worker_status.view')
+  appleWebRuntimeDiagnostics() {
+    return this.opsService.appleWebRuntimeDiagnostics();
+  }
+
+  @Get('apple-action-runtime')
+  @RequirePermissions('ops.worker_status.view')
+  appleActionRuntimeDiagnostics() {
+    return this.opsService.appleActionRuntimeDiagnostics();
+  }
+
+  @Get('apple-balance-runtime')
+  @RequirePermissions('ops.worker_status.view')
+  appleBalanceRuntimeDiagnostics() {
+    return this.opsService.appleBalanceRuntimeDiagnostics();
+  }
+
+  @Post('automation/full-readiness/run')
+  @RequirePermissions('ops.worker_status.view')
+  runFullAutomationReadiness() {
+    return this.opsService.runFullAutomationReadiness();
+  }
+
+  @Post('release/blockers/run')
+  @RequirePermissions('ops.overview.view')
+  runReleaseBlockers() {
+    return this.opsService.runReleaseBlockers();
+  }
+
+  @Post('automation/smoke-inputs/init')
+  @RequirePermissions('ops.worker_status.view')
+  initializeFullAutomationSmokeInputs(@CurrentUser() operator?: AuthenticatedUser) {
+    return this.opsService.initializeFullAutomationSmokeInputs(operator);
+  }
+
+  @Post('automation/smoke-inputs/plan')
+  @RequirePermissions('ops.worker_status.view')
+  runFullAutomationSmokeInputsPlan(@CurrentUser() operator?: AuthenticatedUser) {
+    return this.opsService.runFullAutomationSmokeInputsPlan(operator);
+  }
+
+  @Post('automation/smoke-inputs/check')
+  @RequirePermissions('ops.worker_status.view')
+  runFullAutomationSmokeInputsCheck(@CurrentUser() operator?: AuthenticatedUser) {
+    return this.opsService.runFullAutomationSmokeInputsCheck(operator);
+  }
+
   @Get('file-storage-status')
   @RequirePermissions('ops.storage_status.view')
   fileStorageStatus() {
@@ -144,6 +193,20 @@ export class OpsController {
   ) {
     const result = await this.opsService.testPlatformConnection(platform, dto, operator);
     this.publishOpsEvent('platform.connection.tested', 'platform_sync', 'tested', null, {
+      platform
+    });
+    return result;
+  }
+
+  @Post('platforms/:platform/business-api')
+  @RequirePermissions('ops.platform.test_connection')
+  async callPlatformBusinessApi(
+    @Param('platform') platform: string,
+    @Body() dto: PlatformBusinessApiInput,
+    @CurrentUser() operator?: AuthenticatedUser
+  ) {
+    const result = await this.opsService.callPlatformBusinessApi(platform, dto, operator);
+    this.publishOpsEvent('platform.business_api.called', 'platform_sync', 'called', null, {
       platform
     });
     return result;
@@ -226,20 +289,55 @@ export class OpsController {
     return this.opsService.startPlatformOAuth(platform, dto, operator);
   }
 
+  @Post('platforms/:platform/oauth/refresh')
+  @RequirePermissions('ops.platform.reauthorize')
+  async refreshPlatformOAuthToken(
+    @Param('platform') platform: string,
+    @CurrentUser() operator?: AuthenticatedUser
+  ) {
+    const result = await this.opsService.refreshPlatformOAuthToken(platform, operator);
+    this.publishOpsEvent(
+      'platform.authorization.updated',
+      'platform_authorization',
+      'updated',
+      null,
+      {
+        platform
+      }
+    );
+    return result;
+  }
+
+  @Post('platforms/oauth/refresh-expiring')
+  @RequirePermissions('ops.platform.reauthorize')
+  async refreshExpiringPlatformOAuthTokens(@CurrentUser() operator?: AuthenticatedUser) {
+    const result = await this.opsService.refreshExpiringPlatformOAuthTokens(operator);
+    this.publishOpsEvent(
+      'platform.authorization.updated',
+      'platform_authorization',
+      'updated',
+      null,
+      {
+        platform: 'expiring'
+      }
+    );
+    return result;
+  }
+
   @Get('platforms/:platform/oauth/callback')
   @Public()
   handlePlatformOAuthCallback(
     @Param('platform') platform: string,
-    @Query('code') code?: string,
-    @Query('state') state?: string,
-    @Query('error') error?: string,
-    @Query('error_description') errorDescription?: string
+    @Query() query: Record<string, string | string[] | undefined>,
+    @Headers() headers: Record<string, string | string[] | undefined>
   ) {
     return this.opsService.handlePlatformOAuthCallback(platform, {
-      code,
-      state,
-      error,
-      errorDescription
+      code: this.getFirstQueryValue(query.code),
+      state: this.getFirstQueryValue(query.state),
+      error: this.getFirstQueryValue(query.error),
+      errorDescription: this.getFirstQueryValue(query.error_description),
+      query,
+      headers
     });
   }
 
@@ -279,5 +377,9 @@ export class OpsController {
       resourceId: resourceId ?? null,
       scope
     });
+  }
+
+  private getFirstQueryValue(value: string | string[] | undefined) {
+    return Array.isArray(value) ? value[0] : value;
   }
 }

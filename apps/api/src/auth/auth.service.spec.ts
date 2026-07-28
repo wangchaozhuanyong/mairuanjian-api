@@ -19,7 +19,7 @@ describe('AuthService', () => {
     permissions: []
   };
 
-  async function createService(options?: { mfaRequired?: boolean }) {
+  async function createService(options?: { mfaRequired?: boolean; mfaBound?: boolean }) {
     const passwordHash = await hashPassword(fixturePassword);
     const user = {
       id: userId,
@@ -50,6 +50,11 @@ describe('AuthService', () => {
     const securityService = {
       isRequestIpAllowed: jest.fn().mockResolvedValue(true),
       isMfaRequiredForUser: jest.fn().mockResolvedValue(Boolean(options?.mfaRequired)),
+      getMfaLoginRequirementForUser: jest.fn().mockResolvedValue({
+        required: Boolean(options?.mfaRequired),
+        bound: options?.mfaBound ?? Boolean(options?.mfaRequired),
+        reason: options?.mfaRequired ? 'bound_user' : null
+      }),
       verifyUserMfaCode: jest.fn().mockResolvedValue({ method: 'totp' }),
       recordLoginAttempt: jest.fn().mockResolvedValue({}),
       createActiveSession: jest.fn().mockResolvedValue({}),
@@ -85,6 +90,38 @@ describe('AuthService', () => {
         userId,
         status: 'blocked',
         failureReason: 'mfa_required'
+      })
+    );
+    expect(securityService.verifyUserMfaCode).not.toHaveBeenCalled();
+    expect(jwtService.sign).not.toHaveBeenCalled();
+    expect(prisma.user.update).not.toHaveBeenCalled();
+  });
+
+  it('blocks administrator login when MFA is mandatory but not bound', async () => {
+    const { service, prisma, jwtService, securityService } = await createService({
+      mfaRequired: true,
+      mfaBound: false
+    });
+
+    await expect(
+      service.login(
+        {
+          username: 'admin',
+          password: fixturePassword,
+          mfaCode: '123456'
+        },
+        { ip: '127.0.0.1', userAgent: 'unit-test' }
+      )
+    ).rejects.toThrow(
+      new UnauthorizedException('管理员账号必须先绑定 MFA 后才能登录，请联系已登录管理员处理。')
+    );
+
+    expect(securityService.recordLoginAttempt).toHaveBeenCalledWith(
+      expect.objectContaining({
+        username: 'admin',
+        userId,
+        status: 'blocked',
+        failureReason: 'mfa_not_bound'
       })
     );
     expect(securityService.verifyUserMfaCode).not.toHaveBeenCalled();
@@ -160,7 +197,11 @@ describe('AuthService', () => {
     );
 
     expect(securityService.verifyUserMfaCode).toHaveBeenCalledWith(userId, '123456');
-    expect(jwtService.sign).toHaveBeenCalledWith({ sub: userId, username: 'admin' });
+    expect(jwtService.sign).toHaveBeenCalledWith({
+      sub: userId,
+      username: 'admin',
+      jti: expect.any(String)
+    });
     expect(securityService.recordLoginAttempt).toHaveBeenCalledWith(
       expect.objectContaining({
         username: 'admin',

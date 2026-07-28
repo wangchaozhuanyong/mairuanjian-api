@@ -148,6 +148,10 @@ const components: Array<[string, ComponentLoader]> = [
       )
   ],
   [
+    'ElLink',
+    () => import('element-plus/es/components/link/index.mjs').then((module) => module.ElLink)
+  ],
+  [
     'ElOption',
     () => import('element-plus/es/components/select/index.mjs').then((module) => module.ElOption)
   ],
@@ -166,6 +170,10 @@ const components: Array<[string, ComponentLoader]> = [
     'ElProgress',
     () =>
       import('element-plus/es/components/progress/index.mjs').then((module) => module.ElProgress)
+  ],
+  [
+    'ElRadio',
+    () => import('element-plus/es/components/radio/index.mjs').then((module) => module.ElRadio)
   ],
   [
     'ElRadioButton',

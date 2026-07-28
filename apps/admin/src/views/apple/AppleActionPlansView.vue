@@ -3,7 +3,7 @@
     title="到期客户处理台"
     group="工作台"
     phase="Phase 5"
-    description="按订单开通记录筛选临近到期客户，集中处理 Apple ID 充值、续费和停止续费。"
+    description="按订单开通记录筛选临近到期客户，集中处理 Apple ID 手工入账、续费和停止续费。"
   >
     <div class="action-plan-overview">
       <div class="action-plan-notice" :class="{ 'action-plan-notice--safe': urgentCount === 0 }">
@@ -30,7 +30,7 @@
       <div class="panel-title-row">
         <PanelTitleHelp
           title="到期客户"
-          help="这里按订单开通记录显示临近到期客户，充值只更新 Apple ID 余额，提交后会写入续费工作台。"
+          help="这里按订单开通记录显示临近到期客户，手工入账只更新 Apple ID 系统余额和成本，不会自动登录 Apple 官网兑换；提交后会写入续费工作台。"
         />
         <div class="inline-actions">
           <StatusChip tone="blue" dot>默认 3 天内含已到期</StatusChip>
@@ -246,7 +246,7 @@
                 :disabled="!row.appleAccount"
                 @click="openTopupDialog(row)"
               >
-                充值
+                手工入账
               </AppButton>
               <AppButton
                 v-if="canUpdateActionPlans"
@@ -300,7 +300,7 @@
               :disabled="!row.appleAccount"
               @click="openTopupDialog(row)"
             >
-              充值
+              手工入账
             </AppButton>
             <AppButton
               v-if="canUpdateActionPlans"
@@ -341,12 +341,24 @@
       />
     </section>
 
-    <el-dialog v-model="topupDialogVisible" title="Apple ID 充值" width="520px" destroy-on-close>
+    <el-dialog
+      v-model="topupDialogVisible"
+      title="Apple ID 手工充值入账"
+      width="520px"
+      destroy-on-close
+    >
       <el-form ref="topupFormRef" :model="topupForm" :rules="topupRules" label-position="top">
+        <div class="apple-core-alert apple-core-alert--orange">
+          <StatusChip tone="orange">手工入账</StatusChip>
+          <div>
+            <strong>这里只保存账务余额和成本，不会自动登录 Apple 官网兑换。</strong>
+            <p>请确认线下充值或官网兑换已完成后，再录入面值、成本和凭证。</p>
+          </div>
+        </div>
         <el-form-item label="Apple ID">
           <el-input :model-value="selectedRow?.appleAccount?.appleIdMasked || '-'" disabled />
         </el-form-item>
-        <el-form-item label="充值面值" prop="faceValue">
+        <el-form-item label="入账面值" prop="faceValue">
           <el-input v-model="topupForm.faceValue" placeholder="例如 20" />
         </el-form-item>
         <el-form-item label="人民币成本单价" prop="unitCost">
@@ -377,7 +389,7 @@
           :loading="savingTopup"
           @click="saveTopup"
         >
-          保存充值
+          保存入账记录
         </AppButton>
       </template>
     </el-dialog>
@@ -1060,11 +1072,11 @@ async function saveTopup() {
       giftCardCode: topupForm.giftCardCode || null,
       remark: topupForm.remark || null
     });
-    ElMessage.success('充值已保存');
+    ElMessage.info('手工充值入账已保存；未自动登录 Apple 官网兑换');
     topupDialogVisible.value = false;
     await loadCustomers({ force: true });
   } catch (error) {
-    ElMessage.error(error instanceof Error ? error.message : '保存充值失败');
+    ElMessage.error(error instanceof Error ? error.message : '保存手工入账失败');
   } finally {
     savingTopup.value = false;
   }
@@ -1156,7 +1168,11 @@ async function submitToRenewalWorkbench() {
         submitForm.decision === 'renew' ? submitForm.targetServicePriceId : null,
       note: submitForm.note || null
     });
-    ElMessage.success(submitForm.decision === 'renew' ? '续费任务已提交' : '停止续费任务已提交');
+    ElMessage.info(
+      submitForm.decision === 'renew'
+        ? '续费工作台任务已创建；等待人工处理或 Apple 扣费核实，未自动登录 Apple 官网续费'
+        : '停止续费工作台任务已创建；等待人工处理，未自动登录 Apple 官网取消订阅'
+    );
     submitDialogVisible.value = false;
     await loadCustomers({ force: true });
   } catch (error) {

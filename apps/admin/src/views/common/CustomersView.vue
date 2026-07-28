@@ -386,6 +386,16 @@
             placeholder="例如 售后联系 / 订单核对 / 客户回访"
           />
         </el-form-item>
+        <el-form-item>
+          <template #label>
+            <FieldHelpLabel
+              label="审批单 ID（可选）"
+              purpose="如安全中心已批准同一模块、字段和对象的审批单，可填写审批单 ID，后端会校验后记录为已审批访问。"
+              example="未填写时仍会记录敏感查看，但不会标记为已审批。"
+            />
+          </template>
+          <el-input v-model.trim="phoneForm.approvalId" placeholder="可选" />
+        </el-form-item>
         <el-form-item v-if="phoneForm.phone">
           <template #label>
             <FieldHelpLabel
@@ -509,6 +519,7 @@ const form = reactive<CustomerProfileFormModel>(createCustomerProfileFormModel()
 
 const phoneForm = reactive({
   reason: '',
+  approvalId: '',
   phone: ''
 });
 
@@ -917,6 +928,7 @@ function openPhoneDialog(customer: Customer) {
 
   selectedCustomer.value = customer;
   phoneForm.reason = '';
+  phoneForm.approvalId = '';
   phoneForm.phone = '';
   phoneDialogVisible.value = true;
 }
@@ -1033,10 +1045,15 @@ async function revealPhone() {
   revealingPhone.value = true;
   try {
     const data = await customersApi.revealPhone(selectedCustomer.value.id, {
-      reason: phoneForm.reason
+      reason: phoneForm.reason,
+      approvalId: phoneForm.approvalId || null
     });
     phoneForm.phone = data.phone;
-    ElMessage.success('完整手机号已显示，查看记录已保存');
+    if (phoneForm.approvalId) {
+      ElMessage.success('完整手机号已显示，并已校验审批单');
+    } else {
+      ElMessage.info('完整手机号已显示；未填写审批单，本次记录为未审批直接访问');
+    }
   } catch (error) {
     ElMessage.error(error instanceof Error ? error.message : '查看完整手机号失败');
   } finally {

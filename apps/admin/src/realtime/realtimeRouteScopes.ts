@@ -77,7 +77,14 @@ const fallbackScopesByModuleKey: Record<string, string[]> = {
     'ops-queue-status',
     'ops-error-logs',
     'ops-apple-web-gateways',
+    'ops-apple-web-runtime',
     'data-dictionaries'
+  ],
+  'capability-matrix': [
+    'ops-overview',
+    'ops-platform-status',
+    'ops-apple-web-gateways',
+    'ops-apple-web-runtime'
   ],
   maintenance: [
     'maintenance-overview',

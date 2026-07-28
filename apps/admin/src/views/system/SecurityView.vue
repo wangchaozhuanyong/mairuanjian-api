@@ -581,8 +581,8 @@
                   <template #label>
                     <FieldHelpLabel
                       label="失败次数"
-                      purpose="连续登录失败达到这个次数后，系统会按安全策略处理。"
-                      example="填 5 表示连续失败 5 次后触发限制或异常提醒。"
+                      purpose="连续登录失败达到这个次数后，系统会标记异常并触发安全通知。"
+                      example="填 5 表示 15 分钟内连续失败 5 次后进入异常登录统计。"
                     />
                   </template>
                   <el-input-number v-model="passwordPolicy.maxFailedAttempts" :min="1" :max="20" />
@@ -597,8 +597,8 @@
                   <template #label>
                     <FieldHelpLabel
                       label="启用 MFA"
-                      purpose="开启后台多因素验证，员工登录时需要额外验证码。"
-                      example="正式上线后建议开启，降低账号被盗风险。"
+                      purpose="开启全局 MFA 策略；已绑定账号登录会校验验证码。"
+                      example="正式上线后建议开启，并先让管理员完成 MFA 绑定。"
                     />
                   </template>
                   <el-switch v-model="mfaSettings.enabled" />
@@ -607,8 +607,8 @@
                   <template #label>
                     <FieldHelpLabel
                       label="管理员强制"
-                      purpose="要求管理员角色必须绑定 MFA 才能安全使用后台。"
-                      example="管理员、财务等高权限账号建议强制开启。"
+                      purpose="全局 MFA 开启后，未绑定 MFA 的管理员登录会被阻止。"
+                      example="启用前请确认至少一个管理员已经完成 MFA 绑定。"
                     />
                   </template>
                   <el-switch v-model="mfaSettings.requiredForAdmins" />
@@ -912,7 +912,7 @@
           />
         </el-tab-pane>
 
-        <el-tab-pane label="敏感审批" name="approvals">
+        <el-tab-pane label="敏感审批台账" name="approvals">
           <TableToolbar
             v-model:keyword="approvalQuery.keyword"
             v-model:status="approvalQuery.status"
@@ -968,8 +968,10 @@
                 @retry="() => loadApprovals({ force: true })"
               />
               <div v-else class="apple-core-empty-state">
-                <strong>暂无敏感审批</strong>
-                <span>可以新增审批申请，或清空筛选后重新查看。</span>
+                <strong>暂无敏感审批台账</strong>
+                <span
+                  >可以新增审批申请；批准后仍需在敏感查看时携带审批单 ID 才会记为已审批访问。</span
+                >
                 <div class="apple-core-empty-state__actions">
                   <AppButton variant="soft" @click="clearApprovalFilters">清空筛选</AppButton>
                   <AppButton variant="primary" @click="openApprovalDialog">新增审批申请</AppButton>
@@ -982,6 +984,14 @@
               min-width="150"
             >
               <template #default="{ row }">{{ row.requester.displayName }}</template>
+            </el-table-column>
+            <el-table-column
+              v-if="isApprovalColumnVisible('id')"
+              label="审批单 ID"
+              min-width="230"
+              show-overflow-tooltip
+            >
+              <template #default="{ row }">{{ row.id }}</template>
             </el-table-column>
             <el-table-column
               v-if="isApprovalColumnVisible('field')"
@@ -1070,6 +1080,10 @@
                   <strong>{{ approval.objectType }} / {{ approval.objectId ?? '-' }}</strong>
                 </div>
                 <div>
+                  <span>审批单 ID</span>
+                  <strong>{{ approval.id }}</strong>
+                </div>
+                <div>
                   <span>申请时间</span>
                   <strong>{{ formatDate(approval.createdAt) }}</strong>
                 </div>
@@ -1117,8 +1131,8 @@
           </div>
           <div v-else class="mobile-record-list">
             <div class="apple-core-empty-state">
-              <strong>暂无敏感审批</strong>
-              <span>可以新增审批申请，或清空筛选后重新查看。</span>
+              <strong>暂无敏感审批台账</strong>
+              <span>批准后仍需在敏感查看时携带审批单 ID 才会记为已审批访问。</span>
               <div class="apple-core-empty-state__actions">
                 <AppButton variant="soft" @click="clearApprovalFilters">清空筛选</AppButton>
                 <AppButton variant="primary" @click="openApprovalDialog">新增审批申请</AppButton>
@@ -1326,7 +1340,7 @@
           <template #label>
             <FieldHelpLabel
               label="IP/CIDR"
-              purpose="允许访问的单个 IP 或网段，用于后台、API 或自动化白名单。"
+              purpose="允许访问的单个 IP 或网段，当前用于后台登录和 API 请求白名单。"
               example="单个 IP 填 1.2.3.4，网段填 1.2.3.0/24。"
             />
           </template>
@@ -1336,8 +1350,8 @@
           <template #label>
             <FieldHelpLabel
               label="范围"
-              purpose="选择这条 IP 白名单规则作用在哪类入口。"
-              example="后台登录选后台；接口调用选 API；自动化 Worker 选自动化。"
+              purpose="选择这条 IP 白名单规则作用在哪类已接入守卫的入口。"
+              example="后台登录选后台；接口调用选 API。自动化独立守卫未接入前不能新建自动化范围。"
             />
           </template>
           <el-select v-model="ipForm.scope">
@@ -1556,6 +1570,7 @@ const ipColumnOptions = [
 ];
 const approvalColumnOptions = [
   { label: '申请人', value: 'requester', required: true },
+  { label: '审批单 ID', value: 'id' },
   { label: '字段', value: 'field' },
   { label: '对象', value: 'object' },
   { label: '原因', value: 'reason' },
@@ -1771,7 +1786,7 @@ const activeTabMeta = computed(() => {
     },
     ip: {
       title: 'IP 白名单',
-      description: '配置后台、API 和自动化访问范围的 IP/CIDR 白名单规则。',
+      description: '配置后台登录和 API 请求已接入守卫的 IP/CIDR 白名单规则。',
       badge: '白名单',
       tone: 'cyan'
     },
@@ -2855,13 +2870,13 @@ async function loadAccessLogs(options: { background?: boolean; force?: boolean }
 async function savePasswordPolicy() {
   await securityApi.updatePasswordPolicy({ ...passwordPolicy });
   await loadSettings({ force: true });
-  ElMessage.success('密码策略已保存');
+  ElMessage.info('密码策略已保存；新建用户和重置密码会按此校验，已存在密码不会自动重置');
 }
 
 async function saveMfaSettings() {
   await securityApi.updateMfaSettings({ ...mfaSettings });
   await loadSettings({ force: true });
-  ElMessage.success('MFA 设置已保存');
+  ElMessage.info('MFA 设置已保存；已绑定账号登录会校验 MFA，管理员强制会阻止未绑定管理员登录');
 }
 
 async function setupMyMfa() {
@@ -2869,7 +2884,7 @@ async function setupMyMfa() {
   try {
     mfaSetup.value = await securityApi.setupMyMfa();
     mfaRecoveryCodes.value = [];
-    ElMessage.success('MFA 绑定密钥已生成');
+    ElMessage.info('MFA 绑定密钥已生成；输入验证码并启用后才会生效');
   } finally {
     mfaActionLoading.value = false;
   }
@@ -3002,7 +3017,7 @@ async function createApproval() {
       ...approvalForm,
       objectId: approvalForm.objectId || null
     });
-    ElMessage.success('审批申请已提交');
+    ElMessage.info('审批申请已提交；查看敏感字段时仍需携带审批单 ID 并通过后端校验');
     approvalDialogVisible.value = false;
     await loadApprovals({ force: true });
     await loadOverview({ force: true });
@@ -3013,7 +3028,7 @@ async function createApproval() {
 
 async function approve(id: string) {
   await securityApi.approveSensitiveApproval(id, { decisionNote: '后台批准' });
-  ElMessage.success('已批准');
+  ElMessage.info('已批准；不会自动展示敏感字段，查看时仍需携带审批单 ID 校验');
   await loadApprovals({ force: true });
   await loadOverview({ force: true });
 }

@@ -303,6 +303,41 @@ describe('SecurityService', () => {
     );
   });
 
+  it('uses configured password policy failure threshold for continuous login alerts', async () => {
+    const { service, prisma, notificationsService } = createService();
+    await service.updatePasswordPolicy(
+      {
+        minLength: 8,
+        requireUppercase: true,
+        requireLowercase: true,
+        requireNumber: true,
+        requireSymbol: false,
+        maxFailedAttempts: 3
+      },
+      authenticatedUser
+    );
+    (prisma.loginLog.count as jest.Mock).mockResolvedValueOnce(2).mockResolvedValueOnce(0);
+
+    await service.recordLoginAttempt({
+      userId,
+      username: 'admin',
+      status: 'failed',
+      failureReason: 'password_invalid',
+      ip: '127.0.0.1',
+      userAgent: 'unit-test'
+    });
+
+    expect(notificationsService.triggerEvent).toHaveBeenCalledWith(
+      expect.objectContaining({
+        eventCode: 'security.login.failed_many',
+        payload: expect.objectContaining({
+          failureCount: 3,
+          threshold: 3
+        })
+      })
+    );
+  });
+
   it('triggers abnormal login notification when explicitly marked abnormal', async () => {
     const { service, notificationsService } = createService();
 
@@ -382,6 +417,20 @@ describe('SecurityService', () => {
     ]);
 
     await expect(service.isRequestIpAllowed('10.0.1.25', ['admin', 'api'])).resolves.toBe(false);
+  });
+
+  it('rejects automation IP whitelist scope because no automation guard reads it yet', async () => {
+    const { service } = createService();
+
+    await expect(
+      service.createIpWhitelist(
+        {
+          ipOrCidr: '10.0.0.1',
+          scope: 'automation'
+        },
+        authenticatedUser
+      )
+    ).rejects.toThrow('automation IP whitelist scope is not enforced yet');
   });
 
   it('applies whitelisted login log sorting', async () => {
@@ -533,6 +582,40 @@ describe('SecurityService', () => {
         objectId: userId
       })
     );
+  });
+
+  it('requires MFA for an administrator when the global admin policy is enabled', async () => {
+    const { service } = createService();
+
+    await service.updateMfaSettings(
+      {
+        enabled: true,
+        requiredForAdmins: true,
+        issuer: 'Unit Test'
+      },
+      authenticatedUser
+    );
+
+    await expect(service.getMfaLoginRequirementForUser(authenticatedUser)).resolves.toEqual({
+      required: true,
+      bound: false,
+      reason: 'admin_required'
+    });
+  });
+
+  it('requires MFA for a user with bound MFA even when admin forcing is off', async () => {
+    const { service } = createService();
+    const setup = await service.setupMyMfa(authenticatedUser);
+
+    await service.enableMyMfa(authenticatedUser, {
+      code: generateTestTotp(setup.secret)
+    });
+
+    await expect(service.getMfaLoginRequirementForUser(authenticatedUser)).resolves.toEqual({
+      required: true,
+      bound: true,
+      reason: 'bound_user'
+    });
   });
 
   it('accepts a recovery code once and decreases recovery count', async () => {

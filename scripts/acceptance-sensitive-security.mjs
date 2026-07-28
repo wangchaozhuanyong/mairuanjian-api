@@ -227,7 +227,7 @@ async function createAcceptanceRecords(api, suffix) {
     currency: 'USD',
     currentBalance: '0',
     balanceCostAmount: '0',
-    status: 'normal',
+    status: 'unknown',
     remark: '敏感字段上线回归'
   });
 

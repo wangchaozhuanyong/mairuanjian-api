@@ -1,0 +1,41 @@
+{
+  "adminApiBaseUrl": "https://your-admin-api.example.com/api",
+  "adminBearerToken": "replace_with_admin_bearer_token",
+  "appleAccountId": "replace_with_existing_disposable_test_apple_account_id",
+  "taskTypes": ["check_renewal"],
+  "allowDestructiveActions": false,
+  "requireFullCoverage": false,
+  "priority": "high",
+  "timeoutMs": 600000,
+  "pollIntervalMs": 5000,
+  "inputPayload": {
+    "verificationCode": "",
+    "expectedRenewalText": ""
+  },
+  "inputPayloads": {
+    "topup": {
+      "amount": "",
+      "currency": "USD",
+      "confirmTopupAutomation": false
+    },
+    "cancel_subscription": {
+      "subscriptionRef": "",
+      "confirmCancelSubscriptionAutomation": false
+    },
+    "change_phone": {
+      "newPhone": "",
+      "confirmChangePhoneAutomation": false
+    },
+    "change_security": {
+      "securityUpdateRef": "",
+      "confirmChangeSecurityAutomation": false
+    },
+    "check_renewal": {
+      "expectedRenewalText": ""
+    }
+  },
+  "expectedResultStates": {
+    "check_renewal": "completed"
+  },
+  "note": "Apple action task smoke for disposable test account only"
+}

@@ -151,7 +151,8 @@ describe('AppleBalancesService', () => {
     expect(updateArgs.data.averageCost.toFixed(8)).toBe('5.00000000');
     expect(result.balanceAfter).toBe('122');
     expect(result.costAfter).toBe('610');
-    expect(result.giftCardCode).toBe('FULL-GIFT-CODE-3444');
+    expect(result.giftCardCode).toBe('****3444');
+    expect(fieldEncryptionService.decrypt).not.toHaveBeenCalled();
     expect(cacheAwareAppleAccountsService.invalidateListCache).toHaveBeenCalledTimes(1);
   });
 
@@ -208,7 +209,7 @@ describe('AppleBalancesService', () => {
         objectType: 'apple_balance_topup',
         objectId: 'topup-id',
         accessReason: '售后核对充值代码',
-        approved: true,
+        approved: false,
         ip: '127.0.0.1',
         userAgent: 'unit-test'
       }
@@ -226,7 +227,9 @@ describe('AppleBalancesService', () => {
           appleAccountId: 'apple-account-id',
           field: 'giftCardCode',
           giftCardCodeTail: '1234',
-          reason: '售后核对充值代码'
+          reason: '售后核对充值代码',
+          approved: false,
+          approvalId: null
         }
       })
     );

@@ -154,7 +154,7 @@ describe('RedeemCodesService import plan', () => {
         objectType: 'redeem_code',
         objectId: 'code-id',
         accessReason: '发货给客户',
-        approved: true,
+        approved: false,
         ip: '127.0.0.1',
         userAgent: 'unit-test'
       }

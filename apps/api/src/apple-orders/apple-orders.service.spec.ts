@@ -267,6 +267,23 @@ describe('AppleOrdersService', () => {
     expect(evaluation.availability).toBe('need_confirm');
   });
 
+  it('does not match unknown Apple ID accounts as available', () => {
+    const evaluation = service.evaluateAccountAvailability(
+      {
+        ...baseAccount,
+        status: 'unknown'
+      },
+      baseService,
+      {
+        amountRequired: new Prisma.Decimal('20'),
+        currency: 'USD'
+      }
+    );
+
+    expect(evaluation.availability).toBe('unavailable');
+    expect(evaluation.reason).toBe('账号状态不可用：unknown');
+  });
+
   it('marks account unavailable when service lock already exists', () => {
     const evaluation = service.evaluateAccountAvailability(
       {

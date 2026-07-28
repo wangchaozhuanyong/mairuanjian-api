@@ -7,7 +7,7 @@ export type CodeServiceDeliveryModeOption = {
 };
 
 export const defaultCodeServiceDeliveryModes: CodeServiceDeliveryModeOption[] = [
-  { value: 'auto', label: '自动' },
+  { value: 'auto', label: '自动外部发货' },
   { value: 'semi_auto', label: '半自动' },
   { value: 'manual', label: '手工' }
 ];

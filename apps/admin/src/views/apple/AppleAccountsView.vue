@@ -235,7 +235,7 @@
             <span class="help-label">
               状态
               <FeatureHelp
-                text="看这个 ID 现在能不能正常使用。异常、风控、密码错误这类状态要先处理。"
+                text="状态只能由 Apple 官网 Worker 或带官网页面证据的人工检测确认；列表状态不是系统随手判断的实时结果。"
               />
             </span>
           </template>
@@ -323,10 +323,10 @@
                       检测
                     </el-dropdown-item>
                     <el-dropdown-item v-if="canTopupAppleBalance" command="topup">
-                      充值
+                      手工入账
                     </el-dropdown-item>
                     <el-dropdown-item v-if="canAdjustAppleBalance" command="consumption">
-                      消费
+                      手工扣减
                     </el-dropdown-item>
                     <el-dropdown-item v-if="canViewAppleBalanceRecords" command="records">
                       流水
@@ -434,10 +434,10 @@
                     检测
                   </el-dropdown-item>
                   <el-dropdown-item v-if="canTopupAppleBalance" command="topup">
-                    充值
+                    手工入账
                   </el-dropdown-item>
                   <el-dropdown-item v-if="canAdjustAppleBalance" command="consumption">
-                    消费
+                    手工扣减
                   </el-dropdown-item>
                   <el-dropdown-item v-if="canViewAppleBalanceRecords" command="records">
                     流水
@@ -746,18 +746,25 @@
             <template #label>
               <FieldHelpLabel
                 label="状态"
-                purpose="标记账号当前是否可用，自动匹配会避开异常或风险账号。"
-                example="正常可接单选正常；需要短信验证选需验证；密码错误就选密码错误。"
+                purpose="记录账号当前官网可用性；新账号默认未知，正常状态必须由官网检测或带 Apple 官网页面证据的人工检测写入。"
+                example="新录入先保持未知；需要短信验证选需验证；密码错误就选密码错误。"
               />
             </template>
             <el-select v-model="form.status" class="full-input">
               <el-option
-                v-for="item in statusOptions"
+                v-for="item in accountFormStatusOptions"
                 :key="item.value"
                 :label="item.label"
                 :value="item.value"
+                :disabled="item.disabled"
               />
             </el-select>
+            <div v-if="statusRestoreNeedsOfficialEvidence" class="form-field-note">
+              异常账号恢复正常必须通过状态检测或 Apple 官网 Worker 写入，并填写 Apple 官网页面证据。
+            </div>
+            <div v-else-if="newAccountNormalNeedsOfficialEvidence" class="form-field-note">
+              新账号不能直接标记正常；请先保存为未知，再运行状态检测或 Apple 官网 Worker。
+            </div>
           </el-form-item>
           <el-form-item>
             <template #label>
@@ -971,11 +978,11 @@
 
     <AppDrawer
       v-model="topupDialogVisible"
-      :title="`录入充值 · ${selectedAccount?.appleIdMasked ?? ''}`"
-      description="记录充值面值和本次平均成本，保存时系统会自动换算成人民币总成本。"
+      :title="`手工充值入账 · ${selectedAccount?.appleIdMasked ?? ''}`"
+      description="记录线下已完成的充值凭证和本次平均成本，只更新系统账务余额和移动加权成本。"
       eyebrow="余额处理"
       size="620px"
-      confirm-text="保存充值"
+      confirm-text="保存入账记录"
       :confirm-loading="savingBalanceRecord"
       :show-confirm="canTopupAppleBalance"
       @confirm="saveTopup"
@@ -994,8 +1001,15 @@
         :locked="selectedAccount.isManuallyLocked"
         :source-channel="selectedAccount.sourceChannel?.name"
       />
+      <div class="apple-core-alert apple-core-alert--orange">
+        <StatusChip tone="orange">手工入账</StatusChip>
+        <div>
+          <strong>保存后只写 Apple ID 余额流水和成本，不会自动登录 Apple 官网兑换。</strong>
+          <p>请先在线下或 Apple 官网确认充值已经完成，再把面值、成本和凭证录入系统。</p>
+        </div>
+      </div>
       <div class="drawer-section drawer-section--flush">
-        <div class="drawer-section__title">充值信息</div>
+        <div class="drawer-section__title">入账信息</div>
         <el-form
           ref="topupFormRef"
           class="account-drawer-form"
@@ -1007,9 +1021,9 @@
             <el-form-item prop="faceValue">
               <template #label>
                 <FieldHelpLabel
-                  label="充值面值"
-                  purpose="这次给 Apple ID 充值了多少外币余额。"
-                  example="充值 100 USD 就填 100；不要填人民币成本。"
+                  label="入账面值"
+                  purpose="线下或 Apple 官网已完成后，本次要写入系统账务的外币余额。"
+                  example="已确认充值 100 USD 后填 100；不要填人民币成本。"
                 />
               </template>
               <el-input v-model.trim="topupForm.faceValue" />
@@ -1018,7 +1032,7 @@
               <template #label>
                 <FieldHelpLabel
                   label="本次平均成本"
-                  purpose="这次充值每 1 外币对应多少人民币成本，用来更新移动加权平均成本。"
+                  purpose="这次手工入账每 1 外币对应多少人民币成本，用来更新移动加权平均成本。"
                   example="每 1 USD 成本 5.90 元就填 5.90。"
                 />
               </template>
@@ -1032,7 +1046,7 @@
             <template #label>
               <FieldHelpLabel
                 label="礼品卡代码 / 充值代码"
-                purpose="记录本次充值使用的完整代码，会加密保存并默认只显示尾号。"
+                purpose="仅记录本次手工入账凭证，会加密保存并默认只显示尾号，不会触发自动兑换。"
                 example="从剪贴板粘贴完整礼品卡代码；没有代码或不需要记录可留空。"
               />
             </template>
@@ -1062,18 +1076,18 @@
 
     <AppDrawer
       v-model="consumptionDialogVisible"
-      :title="`录入消费 · ${selectedAccount?.appleIdMasked ?? ''}`"
-      description="记录一次手工扣减，方便后面核对余额和成本。"
+      :title="`手工余额扣减 · ${selectedAccount?.appleIdMasked ?? ''}`"
+      description="记录线下已发生的余额消耗，只更新系统账务余额和移动加权成本。"
       eyebrow="余额处理"
       size="620px"
-      confirm-text="保存消费"
+      confirm-text="保存扣减记录"
       :confirm-loading="savingBalanceRecord"
       :show-confirm="canAdjustAppleBalance"
       @confirm="saveConsumption"
     >
       <AppleAccountDrawerSummary
         v-if="selectedAccount"
-        label="消费账号"
+        label="扣减账号"
         :apple-id="selectedAccount.appleIdMasked"
         :region-currency="
           formatAccountRegionCurrency(selectedAccount.region, selectedAccount.currency)
@@ -1085,8 +1099,15 @@
         :locked="selectedAccount.isManuallyLocked"
         :source-channel="selectedAccount.sourceChannel?.name"
       />
+      <div class="apple-core-alert apple-core-alert--orange">
+        <StatusChip tone="orange">手工扣减</StatusChip>
+        <div>
+          <strong>保存后只写系统余额扣减流水和成本，不会自动登录 Apple 官网消费。</strong>
+          <p>请先确认客户开通、测试扣费或余额修正已经发生，再把扣减金额录入系统。</p>
+        </div>
+      </div>
       <div class="drawer-section drawer-section--flush">
-        <div class="drawer-section__title">消费信息</div>
+        <div class="drawer-section__title">扣减信息</div>
         <el-form
           ref="consumptionFormRef"
           class="account-drawer-form"
@@ -1097,8 +1118,8 @@
           <el-form-item prop="amount">
             <template #label>
               <FieldHelpLabel
-                label="消费金额"
-                purpose="这次手工记录扣掉了多少 Apple ID 外币余额。"
+                label="扣减金额"
+                purpose="这次手工记录扣掉了多少 Apple ID 系统外币余额。"
                 example="开通业务扣了 20 USD 就填 20。"
               />
             </template>
@@ -1107,8 +1128,8 @@
           <el-form-item>
             <template #label>
               <FieldHelpLabel
-                label="消费原因"
-                purpose="说明这次余额为什么被扣，方便之后对账。"
+                label="扣减原因"
+                purpose="说明这次系统余额为什么被扣，方便之后对账。"
                 example="可以填手工开通、测试扣费、余额修正。"
               />
             </template>
@@ -1121,7 +1142,7 @@
             <template #label>
               <FieldHelpLabel
                 label="备注"
-                purpose="记录这次消费的补充说明，不参与金额公式。"
+                purpose="记录这次手工扣减的补充说明，不参与金额公式。"
                 example="可以写对应客户、订单号或人工处理原因。"
               />
             </template>
@@ -1134,7 +1155,7 @@
     <AppDrawer
       v-model="statusCheckDialogVisible"
       :title="`录入状态检测 · ${selectedAccount?.appleIdMasked ?? ''}`"
-      description="记录一次账号状态检查，比如正常、需要验证、密码错误或风险。"
+      description="记录一次基于 Apple 官网页面证据的账号状态检查；非 Apple 官方 URL、缺检测时间或缺页面摘要会被拒绝。"
       eyebrow="账号检测"
       size="620px"
       confirm-text="保存检测"
@@ -1170,8 +1191,8 @@
               <template #label>
                 <FieldHelpLabel
                   label="检测结果"
-                  purpose="记录这次账号状态检查的结论，之后自动匹配会参考账号状态。"
-                  example="能正常登录选正常；需要短信选需验证；密码不对选密码错误。"
+                  purpose="记录登录 Apple 官网后的账号状态结论，之后自动匹配会参考账号状态。"
+                  example="能登录 Apple 官网选正常；需要短信选需验证；密码不对选密码错误。"
                 />
               </template>
               <el-select v-model="statusCheckForm.resultStatus" class="full-input">
@@ -1183,6 +1204,19 @@
                 />
               </el-select>
             </el-form-item>
+            <el-form-item prop="applePageUrl">
+              <template #label>
+                <FieldHelpLabel
+                  label="Apple 官网页面 URL"
+                  purpose="必须填写实际登录或验证时所在的 Apple 官方页面，用来证明这次检测不是系统快照。"
+                  example="例如 https://account.apple.com/account/manage，不能填写非 apple.com 页面。"
+                />
+              </template>
+              <el-input
+                v-model.trim="statusCheckForm.applePageUrl"
+                placeholder="https://account.apple.com/account/manage"
+              />
+            </el-form-item>
             <el-form-item>
               <template #label>
                 <FieldHelpLabel
@@ -1193,7 +1227,42 @@
               </template>
               <el-input v-model.trim="statusCheckForm.balanceSnapshot" placeholder="可选" />
             </el-form-item>
+            <el-form-item prop="applePageCheckedAt">
+              <template #label>
+                <FieldHelpLabel
+                  label="检测时间"
+                  purpose="记录实际打开 Apple 官网并确认状态的时间。"
+                  example="默认使用当前时间，也可以按 ISO 时间修正。"
+                />
+              </template>
+              <el-input v-model.trim="statusCheckForm.applePageCheckedAt" />
+            </el-form-item>
+            <el-form-item>
+              <template #label>
+                <FieldHelpLabel
+                  label="Apple 页面标题"
+                  purpose="记录页面标题，便于以后复核证据。"
+                  example="例如 Apple Account。"
+                />
+              </template>
+              <el-input v-model.trim="statusCheckForm.applePageTitle" placeholder="可选" />
+            </el-form-item>
           </div>
+          <el-form-item prop="applePageSummary">
+            <template #label>
+              <FieldHelpLabel
+                label="Apple 页面证据摘要"
+                purpose="描述 Apple 官网实际返回的状态，例如已进入账户管理页、提示双重验证或提示密码错误。"
+                example="例如 已登录账户管理页，账号状态正常；或 Apple 官网提示需要验证码。"
+              />
+            </template>
+            <el-input
+              v-model="statusCheckForm.applePageSummary"
+              type="textarea"
+              :rows="3"
+              placeholder="请填写 Apple 官网页面看到的状态摘要"
+            />
+          </el-form-item>
           <el-form-item>
             <template #label>
               <FieldHelpLabel
@@ -1216,7 +1285,7 @@
     <AppDrawer
       v-model="recordsDrawerVisible"
       :title="`余额流水 · ${selectedAccount?.appleIdMasked ?? ''}`"
-      description="集中查看充值和消费记录，充值记录直接显示完整礼品卡代码。"
+      description="集中查看充值和消费记录，礼品卡代码默认只显示尾号遮罩。"
       eyebrow="余额流水"
       size="760px"
       confirm-text="刷新流水"
@@ -1260,9 +1329,17 @@
               </el-table-column>
               <el-table-column label="礼品卡代码" min-width="240">
                 <template #default="{ row }">
-                  <span v-if="row.hasGiftCardCode" class="gift-card-code-text">
-                    {{ row.giftCardCode ?? '-' }}
-                  </span>
+                  <div v-if="row.hasGiftCardCode" class="gift-card-code-cell">
+                    <span class="gift-card-code-text">{{ row.giftCardCode ?? '-' }}</span>
+                    <AppButton
+                      v-if="canRevealGiftCardCode"
+                      size="small"
+                      variant="soft"
+                      @click="openGiftCardReveal(row)"
+                    >
+                      查看完整码
+                    </AppButton>
+                  </div>
                   <span v-else>-</span>
                 </template>
               </el-table-column>
@@ -1299,6 +1376,14 @@
                     <span>礼品卡代码</span>
                     <strong class="gift-card-code-text">{{ topup.giftCardCode ?? '-' }}</strong>
                   </div>
+                  <AppButton
+                    v-if="canRevealGiftCardCode"
+                    size="small"
+                    variant="soft"
+                    @click="openGiftCardReveal(topup)"
+                  >
+                    查看完整码
+                  </AppButton>
                 </div>
               </article>
             </div>
@@ -1309,7 +1394,7 @@
               </div>
             </div>
           </el-tab-pane>
-          <el-tab-pane label="消费记录">
+          <el-tab-pane label="扣减记录">
             <el-table
               v-loading="recordsLoading"
               class="desktop-data-table"
@@ -1317,12 +1402,12 @@
               size="small"
               row-key="id"
             >
-              <el-table-column prop="amount" label="消费" width="90" />
+              <el-table-column prop="amount" label="扣减" width="90" />
               <el-table-column prop="costAmount" label="成本" width="90" />
-              <el-table-column label="消费均价" width="110">
+              <el-table-column label="扣减均价" width="110">
                 <template #default="{ row }">{{ formatAverageCost(row.avgUnitCost) }}</template>
               </el-table-column>
-              <el-table-column prop="balanceAfter" label="消费后余额" width="120" />
+              <el-table-column prop="balanceAfter" label="扣减后余额" width="120" />
               <el-table-column prop="createdAt" label="时间" min-width="160">
                 <template #default="{ row }">{{ formatDate(row.createdAt) }}</template>
               </el-table-column>
@@ -1330,7 +1415,7 @@
             <div
               v-if="consumptions.length"
               class="mobile-record-list"
-              aria-label="消费流水移动列表"
+              aria-label="扣减流水移动列表"
             >
               <article
                 v-for="consumption in consumptions"
@@ -1339,7 +1424,7 @@
               >
                 <div class="mobile-record-card__head">
                   <div class="mobile-record-card__title">
-                    <strong>消费 {{ consumption.amount }}</strong>
+                    <strong>扣减 {{ consumption.amount }}</strong>
                     <span>{{ formatDate(consumption.createdAt) }}</span>
                   </div>
                   <StatusChip tone="orange">扣减</StatusChip>
@@ -1350,25 +1435,82 @@
                     <strong>{{ consumption.costAmount }}</strong>
                   </div>
                   <div>
-                    <span>消费均价</span>
+                    <span>扣减均价</span>
                     <strong>{{ formatAverageCost(consumption.avgUnitCost) }}</strong>
                   </div>
                   <div>
-                    <span>消费后余额</span>
+                    <span>扣减后余额</span>
                     <strong>{{ consumption.balanceAfter }}</strong>
                   </div>
                 </div>
               </article>
             </div>
-            <div v-else-if="!recordsLoading" class="mobile-record-list" aria-label="消费流水空状态">
+            <div v-else-if="!recordsLoading" class="mobile-record-list" aria-label="扣减流水空状态">
               <div class="apple-core-empty-state">
-                <strong>暂无消费流水</strong>
-                <span>订单扣减余额后会显示消费成本记录。</span>
+                <strong>暂无扣减流水</strong>
+                <span>订单或人工处理扣减余额后会显示成本记录。</span>
               </div>
             </div>
           </el-tab-pane>
         </el-tabs>
       </div>
+    </AppDrawer>
+
+    <AppDrawer
+      v-model="giftCardRevealDialogVisible"
+      :title="`查看礼品卡完整码 · ${selectedGiftCardTopup?.giftCardCode ?? ''}`"
+      description="完整礼品卡代码只在必要核对时查看，查看原因会写入敏感访问日志。"
+      eyebrow="敏感查看"
+      size="520px"
+      confirm-text="查看完整码"
+      confirm-variant="danger"
+      :confirm-loading="revealingGiftCardCode"
+      @closed="resetGiftCardRevealDialog"
+      @confirm="revealGiftCardCode"
+    >
+      <el-form
+        ref="giftCardRevealFormRef"
+        class="account-drawer-form sensitive-form"
+        :model="giftCardRevealForm"
+        :rules="giftCardRevealRules"
+        label-position="top"
+      >
+        <el-form-item prop="reason">
+          <template #label>
+            <FieldHelpLabel
+              label="查看原因"
+              purpose="说明为什么要查看完整礼品卡代码，系统会保存本次敏感查看记录。"
+              example="可以填售后核对充值代码、财务复核或重复充值排查。"
+            />
+          </template>
+          <el-input
+            v-model.trim="giftCardRevealForm.reason"
+            type="textarea"
+            :rows="3"
+            placeholder="例如 售后核对充值代码 / 财务复核"
+          />
+        </el-form-item>
+        <el-form-item>
+          <template #label>
+            <FieldHelpLabel
+              label="审批单 ID（可选）"
+              purpose="如安全中心已批准同一模块、字段和对象的审批单，可填写审批单 ID，后端会校验后记录为已审批访问。"
+              example="未填写时仍会记录敏感查看，但不会标记为已审批。"
+            />
+          </template>
+          <el-input v-model.trim="giftCardRevealForm.approvalId" placeholder="可选" />
+        </el-form-item>
+        <el-form-item v-if="giftCardRevealForm.value">
+          <template #label>
+            <FieldHelpLabel
+              label="完整礼品卡代码"
+              purpose="展示解密后的完整礼品卡代码，仅供本次必要业务处理使用。"
+              example="核对完成后，不要把完整代码写进普通备注或导出文件。"
+            />
+          </template>
+          <el-input v-model="giftCardRevealForm.value" type="textarea" :rows="3" readonly />
+        </el-form-item>
+      </el-form>
     </AppDrawer>
 
     <AppDrawer
@@ -1449,6 +1591,16 @@
               :rows="3"
               placeholder="例如 售后登录核对 / 客户资料变更 / 安全验证"
             />
+          </el-form-item>
+          <el-form-item>
+            <template #label>
+              <FieldHelpLabel
+                label="审批单 ID（可选）"
+                purpose="如安全中心已批准同一模块、字段和对象的审批单，可填写审批单 ID，后端会校验后记录为已审批访问。"
+                example="未填写时仍会记录敏感查看，但不会标记为已审批。"
+              />
+            </template>
+            <el-input v-model.trim="accountSecretForm.approvalId" placeholder="可选" />
           </el-form-item>
           <el-form-item v-if="accountSecretForm.value">
             <template #label>
@@ -1550,6 +1702,7 @@ const importing = ref(false);
 const savingBalanceRecord = ref(false);
 const savingStatusCheck = ref(false);
 const revealingAccountSecret = ref(false);
+const revealingGiftCardCode = ref(false);
 const dialogVisible = ref(false);
 const importDialogVisible = ref(false);
 const topupDialogVisible = ref(false);
@@ -1558,15 +1711,18 @@ const statusCheckDialogVisible = ref(false);
 const detailDrawerVisible = ref(false);
 const recordsDrawerVisible = ref(false);
 const accountSecretDialogVisible = ref(false);
+const giftCardRevealDialogVisible = ref(false);
 const recordsLoading = ref(false);
 const editingAccount = ref<AppleAccount | null>(null);
 const selectedAccount = ref<AppleAccount | null>(null);
+const selectedGiftCardTopup = ref<AppleBalanceTopup | null>(null);
 const formRef = ref<FormInstance>();
 const importFormRef = ref<FormInstance>();
 const topupFormRef = ref<FormInstance>();
 const consumptionFormRef = ref<FormInstance>();
 const statusCheckFormRef = ref<FormInstance>();
 const accountSecretFormRef = ref<FormInstance>();
+const giftCardRevealFormRef = ref<FormInstance>();
 const accounts = ref<AppleAccount[]>([]);
 const accountsLoadError = ref('');
 const sourceChannels = ref<AppleAccountSourceChannel[]>([]);
@@ -1620,7 +1776,7 @@ const form = reactive({
   purchaseCost: '0',
   salePrice: '0',
   sourceChannelId: '',
-  status: 'normal' as AppleAccount['status'],
+  status: 'unknown' as AppleAccount['status'],
   isManuallyLocked: false,
   manualLockReason: '',
   password: '',
@@ -1630,6 +1786,19 @@ const form = reactive({
   recoveryEmail: '',
   remark: ''
 });
+
+const statusRestoreNeedsOfficialEvidence = computed(
+  () => Boolean(editingAccount.value) && editingAccount.value?.status !== 'normal'
+);
+const newAccountNormalNeedsOfficialEvidence = computed(() => !editingAccount.value);
+const accountFormStatusOptions = computed(() =>
+  statusOptions.map((item) => ({
+    ...item,
+    disabled:
+      item.value === 'normal' &&
+      (newAccountNormalNeedsOfficialEvidence.value || statusRestoreNeedsOfficialEvidence.value)
+  }))
+);
 
 const importForm = reactive({
   sourceChannelId: '',
@@ -1652,12 +1821,23 @@ const consumptionForm = reactive({
 const statusCheckForm = reactive({
   resultStatus: 'normal' as AppleAccount['status'],
   balanceSnapshot: '',
+  applePageUrl: '',
+  applePageTitle: '',
+  applePageSummary: '',
+  applePageCheckedAt: '',
   remark: ''
 });
 
 const accountSecretForm = reactive({
   field: 'appleId' as AppleAccountSecretField,
   reason: '',
+  approvalId: '',
+  value: ''
+});
+
+const giftCardRevealForm = reactive({
+  reason: '',
+  approvalId: '',
   value: ''
 });
 
@@ -1674,20 +1854,27 @@ const importRules: FormRules<typeof importForm> = {
 };
 
 const topupRules: FormRules<typeof topupForm> = {
-  faceValue: [{ required: true, message: '请输入充值面值', trigger: 'blur' }],
+  faceValue: [{ required: true, message: '请输入入账面值', trigger: 'blur' }],
   costAmount: [{ required: true, message: '请输入本次平均成本', trigger: 'blur' }]
 };
 
 const consumptionRules: FormRules<typeof consumptionForm> = {
-  amount: [{ required: true, message: '请输入消费金额', trigger: 'blur' }]
+  amount: [{ required: true, message: '请输入扣减金额', trigger: 'blur' }]
 };
 
 const statusCheckRules: FormRules<typeof statusCheckForm> = {
-  resultStatus: [{ required: true, message: '请选择检测结果', trigger: 'change' }]
+  resultStatus: [{ required: true, message: '请选择检测结果', trigger: 'change' }],
+  applePageUrl: [{ required: true, message: '请输入 Apple 官网页面 URL', trigger: 'blur' }],
+  applePageSummary: [{ required: true, message: '请输入 Apple 页面证据摘要', trigger: 'blur' }],
+  applePageCheckedAt: [{ required: true, message: '请输入检测时间', trigger: 'blur' }]
 };
 
 const accountSecretRules: FormRules<typeof accountSecretForm> = {
   field: [{ required: true, message: '请选择字段', trigger: 'change' }],
+  reason: [{ required: true, message: '请输入查看原因', trigger: 'blur' }]
+};
+
+const giftCardRevealRules: FormRules<typeof giftCardRevealForm> = {
   reason: [{ required: true, message: '请输入查看原因', trigger: 'blur' }]
 };
 
@@ -1730,6 +1917,9 @@ const canDeleteAppleAccount = computed(() => hasAppleAccountPermission('apple.ac
 const canViewAppleBalanceRecords = computed(() => hasAppleAccountPermission('apple.balance.view'));
 const canTopupAppleBalance = computed(() => hasAppleAccountPermission('apple.balance.topup'));
 const canAdjustAppleBalance = computed(() => hasAppleAccountPermission('apple.balance.adjust'));
+const canRevealGiftCardCode = computed(() =>
+  hasAppleAccountPermission('apple.topup.gift_code.view_full')
+);
 const canManageDictionaries = computed(() => hasAppleAccountPermission('data.dictionary.manage'));
 const filterChips = computed(() => {
   const chips: Array<{ key: string; label: string; value: string }> = [];
@@ -2192,7 +2382,7 @@ function resetForm() {
   form.purchaseCost = '0';
   form.salePrice = '0';
   form.sourceChannelId = '';
-  form.status = 'normal';
+  form.status = 'unknown';
   form.isManuallyLocked = false;
   form.manualLockReason = '';
   form.password = '';
@@ -2317,13 +2507,25 @@ function resetConsumptionForm() {
 function resetStatusCheckForm(account?: AppleAccount) {
   statusCheckForm.resultStatus = account?.status ?? 'normal';
   statusCheckForm.balanceSnapshot = account?.currentBalance ?? '';
+  statusCheckForm.applePageUrl = 'https://account.apple.com/account/manage';
+  statusCheckForm.applePageTitle = '';
+  statusCheckForm.applePageSummary = '';
+  statusCheckForm.applePageCheckedAt = new Date().toISOString();
   statusCheckForm.remark = '';
 }
 
 function resetAccountSecretDialog() {
   accountSecretForm.field = 'appleId';
   accountSecretForm.reason = '';
+  accountSecretForm.approvalId = '';
   accountSecretForm.value = '';
+}
+
+function resetGiftCardRevealDialog() {
+  selectedGiftCardTopup.value = null;
+  giftCardRevealForm.reason = '';
+  giftCardRevealForm.approvalId = '';
+  giftCardRevealForm.value = '';
 }
 
 function canRevealAccountSecret(permission: string) {
@@ -2332,6 +2534,19 @@ function canRevealAccountSecret(permission: string) {
 
 function hasAppleAccountPermission(permission: string) {
   return hasUserPermission(authStore.user, permission);
+}
+
+function openGiftCardReveal(topup: AppleBalanceTopup) {
+  if (!canRevealGiftCardCode.value) {
+    ElMessage.warning('当前账号没有查看完整礼品卡代码权限');
+    return;
+  }
+
+  selectedGiftCardTopup.value = topup;
+  giftCardRevealForm.reason = '';
+  giftCardRevealForm.approvalId = '';
+  giftCardRevealForm.value = '';
+  giftCardRevealDialogVisible.value = true;
 }
 
 function getAccountSecretOptions(account: AppleAccount) {
@@ -2524,7 +2739,7 @@ async function pasteGiftCardCode() {
     }
 
     topupForm.giftCardCode = clipboardText;
-    ElMessage.success('已粘贴充值代码');
+    ElMessage.info('已粘贴充值代码；保存后仅作为手工入账凭证，不会自动兑换');
   } catch {
     ElMessage.warning('浏览器没有允许读取剪贴板，请手动粘贴');
   }
@@ -2575,7 +2790,11 @@ async function saveAccount() {
       });
     }
 
-    ElMessage.success('Apple ID 已保存');
+    ElMessage.info(
+      editingAccount.value
+        ? 'Apple ID 已保存；异常恢复正常仍必须走官网证据检测'
+        : 'Apple ID 已保存为未知状态；正常状态需通过官网检测或 Apple 官网 Worker 写入'
+    );
     dialogVisible.value = false;
     invalidateSmartQueries('apple-accounts');
     await loadAccounts();
@@ -2740,14 +2959,14 @@ async function saveTopup() {
       giftCardCode: topupForm.giftCardCode || null,
       remark: topupForm.remark || null
     });
-    ElMessage.success('充值已保存');
+    ElMessage.info('手工充值入账已保存；未自动登录 Apple 官网兑换');
     topupDialogVisible.value = false;
     await refreshSelectedAccount();
     if (canViewAppleBalanceRecords.value) {
       await loadBalanceRecords();
     }
   } catch (error) {
-    ElMessage.error(error instanceof Error ? error.message : '保存充值失败');
+    ElMessage.error(error instanceof Error ? error.message : '保存手工入账失败');
   } finally {
     savingBalanceRecord.value = false;
   }
@@ -2777,14 +2996,14 @@ async function saveConsumption() {
       reason: consumptionForm.reason || null,
       remark: consumptionForm.remark || null
     });
-    ElMessage.success('消费已保存');
+    ElMessage.info('手工余额扣减已保存；未自动登录 Apple 官网消费');
     consumptionDialogVisible.value = false;
     await refreshSelectedAccount();
     if (canViewAppleBalanceRecords.value) {
       await loadBalanceRecords();
     }
   } catch (error) {
-    ElMessage.error(error instanceof Error ? error.message : '保存消费失败');
+    ElMessage.error(error instanceof Error ? error.message : '保存手工扣减失败');
   } finally {
     savingBalanceRecord.value = false;
   }
@@ -2807,9 +3026,15 @@ async function saveStatusCheck() {
       checkType: 'manual',
       resultStatus: statusCheckForm.resultStatus,
       balanceSnapshot: statusCheckForm.balanceSnapshot || null,
-      remark: statusCheckForm.remark || null
+      remark: statusCheckForm.remark || null,
+      applePageEvidence: {
+        pageUrl: statusCheckForm.applePageUrl,
+        pageTitle: statusCheckForm.applePageTitle || null,
+        pageSummary: statusCheckForm.applePageSummary,
+        checkedAt: statusCheckForm.applePageCheckedAt
+      }
     });
-    ElMessage.success('状态检测已保存');
+    ElMessage.success('状态检测已保存，并已校验 Apple 官网证据');
     statusCheckDialogVisible.value = false;
     await refreshSelectedAccount();
   } catch (error) {
@@ -2837,14 +3062,49 @@ async function revealAccountSecret() {
   try {
     const data = await appleAccountsApi.revealSecret(selectedAccount.value.id, {
       field: accountSecretForm.field,
-      reason: accountSecretForm.reason
+      reason: accountSecretForm.reason,
+      approvalId: accountSecretForm.approvalId || null
     });
     accountSecretForm.value = data.value;
-    ElMessage.success('完整资料已显示，操作记录已保存');
+    if (accountSecretForm.approvalId) {
+      ElMessage.success('完整资料已显示，并已校验审批单');
+    } else {
+      ElMessage.info('完整资料已显示；未填写审批单，本次记录为未审批直接访问');
+    }
   } catch (error) {
     ElMessage.error(error instanceof Error ? error.message : '查看完整资料失败');
   } finally {
     revealingAccountSecret.value = false;
+  }
+}
+
+async function revealGiftCardCode() {
+  if (!canRevealGiftCardCode.value) {
+    ElMessage.warning('当前账号没有查看完整礼品卡代码权限');
+    return;
+  }
+
+  const valid = await giftCardRevealFormRef.value?.validate().catch(() => false);
+  if (!valid || !selectedGiftCardTopup.value) {
+    return;
+  }
+
+  revealingGiftCardCode.value = true;
+  try {
+    const data = await appleAccountsApi.revealGiftCardCode(selectedGiftCardTopup.value.id, {
+      reason: giftCardRevealForm.reason,
+      approvalId: giftCardRevealForm.approvalId || null
+    });
+    giftCardRevealForm.value = data.giftCardCode;
+    if (giftCardRevealForm.approvalId) {
+      ElMessage.success('完整礼品卡代码已显示，并已校验审批单');
+    } else {
+      ElMessage.info('完整礼品卡代码已显示；未填写审批单，本次记录为未审批直接访问');
+    }
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : '查看完整礼品卡代码失败');
+  } finally {
+    revealingGiftCardCode.value = false;
   }
 }
 
@@ -2926,5 +3186,12 @@ onBeforeUnmount(stopRealtimeRefresh);
 
 .apple-account-sensitive-tags .status-chip {
   flex: 0 0 auto;
+}
+
+.form-field-note {
+  margin-top: 6px;
+  color: var(--el-color-warning-dark-2);
+  font-size: 12px;
+  line-height: 1.5;
 }
 </style>

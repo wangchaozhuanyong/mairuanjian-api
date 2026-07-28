@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Injectable,
   NotFoundException
 } from '@nestjs/common';
@@ -22,7 +23,7 @@ import type {
 import { Prisma as PrismaNamespace } from '@prisma/client';
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { access, mkdir, readFile, stat, writeFile } from 'node:fs/promises';
+import { access, mkdir, readFile, stat, unlink, writeFile } from 'node:fs/promises';
 import { basename, isAbsolute, relative, resolve } from 'node:path';
 import { AuditLogsService } from '../audit-logs/audit-logs.service';
 import type { AuthenticatedUser } from '../auth/auth.types';
@@ -217,6 +218,11 @@ export type RecycleBinWithUsers = RecycleBinRecord & {
   deletedBy: UserSnapshot | null;
   restoredBy: UserSnapshot | null;
 };
+interface RecycleBinRestoreTarget {
+  objectType: string;
+  objectId: string;
+  restoredObject: unknown;
+}
 export type DictionaryWithUsers = DataDictionary & {
   createdBy: UserSnapshot | null;
   updatedBy: UserSnapshot | null;
@@ -224,6 +230,50 @@ export type DictionaryWithUsers = DataDictionary & {
 export type ParameterWithUser = SystemParameter & { updatedBy: UserSnapshot | null };
 export type CleanupJobWithUser = DataCleanupJob & { createdBy: UserSnapshot | null };
 export type DuplicateMergeJobWithUser = DuplicateMergeJob & { createdBy: UserSnapshot | null };
+
+interface CleanupExecutionSummary {
+  module:
+    | 'recycle_bin'
+    | 'active_sessions'
+    | 'cron_job_logs'
+    | 'notification_logs'
+    | 'platform_sync_logs'
+    | 'error_logs'
+    | 'data_import_files'
+    | 'data_exports';
+  cleanupScope: Record<string, unknown>;
+  affectedCount: number;
+  deletedFiles?: number;
+  missingFiles?: number;
+  expiredImportJobs?: number;
+  expiredExportJobs?: number;
+}
+
+interface CleanupExecutionResult {
+  updatedJob: CleanupJobWithUser;
+  summary: CleanupExecutionSummary;
+}
+
+export interface CleanupPreviewResult {
+  jobId: string;
+  module: CleanupExecutionSummary['module'];
+  cleanupScope: Record<string, unknown>;
+  estimatedAffectedCount: number;
+}
+
+interface DuplicateMergeExecutionSummary {
+  module: 'customers';
+  primaryObjectId: string;
+  duplicateObjectIds: string[];
+  migratedCounts: Record<string, number>;
+  softDeletedCustomers: number;
+  affectedCount: number;
+}
+
+interface DuplicateMergeExecutionResult {
+  updatedJob: DuplicateMergeJobWithUser;
+  summary: DuplicateMergeExecutionSummary;
+}
 
 const BACKUP_JOB_SORT_FIELDS: Record<string, keyof Prisma.BackupJobOrderByWithRelationInput> = {
   createdAt: 'createdAt',
@@ -316,6 +366,7 @@ const SYSTEM_PARAMETER_SORT_FIELDS: Record<
 const DATA_EXPORT_MAX_ROWS = 5000;
 const DATA_EXPORT_EXPIRES_HOURS = 24;
 const DEFAULT_DATA_EXPORT_DIR = 'uploads/data-exports';
+const SENSITIVE_EXPORT_FEATURE_FLAG_KEY = 'sensitive_export';
 const DEFAULT_DATA_BACKUP_DIR = 'backups/postgres/local';
 const DATA_IMPORT_MAX_ROWS = 5000;
 const DEFAULT_DATA_IMPORT_DIR = 'uploads/data-imports';
@@ -465,7 +516,7 @@ export class DataCenterService {
     const job = await this.prisma.backupJob.create({
       data: {
         jobType: this.parseJobType(dto.jobType ?? 'database', true),
-        status: this.parseStatus(dto.status ?? 'pending', true),
+        status: this.parseInitialJobStatus(dto.status, 'backup job'),
         storagePath: this.normalizeNullableString(dto.storagePath),
         fileSize: this.parseNullableBigInt(dto.fileSize, 'fileSize'),
         remark: this.normalizeNullableString(dto.remark),
@@ -492,6 +543,7 @@ export class DataCenterService {
   ) {
     const job = await this.findBackupJobOrThrow(id);
     const status = this.parseStatus(dto.status, true);
+    this.assertManualStatusDoesNotClaimSuccess(status, 'backup job');
     const updated = await this.prisma.backupJob.update({
       where: { id: job.id },
       data: {
@@ -658,7 +710,7 @@ export class DataCenterService {
       data: {
         backupJobId: backupJobId ?? undefined,
         restoreScope: this.normalizeRequiredString(dto.restoreScope, 'restoreScope'),
-        status: this.parseStatus(dto.status ?? 'pending', true),
+        status: this.parseInitialJobStatus(dto.status, 'restore job'),
         approvalNote: this.normalizeNullableString(dto.approvalNote),
         createdById: operator?.id
       },
@@ -676,6 +728,7 @@ export class DataCenterService {
   ) {
     const job = await this.findRestoreJobOrThrow(id);
     const status = this.parseStatus(dto.status, true);
+    this.assertManualStatusDoesNotClaimSuccess(status, 'restore job');
     const updated = await this.prisma.restoreJob.update({
       where: { id: job.id },
       data: this.buildGenericStatusUpdate(status, dto),
@@ -832,7 +885,7 @@ export class DataCenterService {
       data: {
         module: this.normalizeRequiredString(dto.module, 'module'),
         filePath: this.normalizeNullableString(dto.filePath),
-        status: this.parseStatus(dto.status ?? 'pending', true),
+        status: this.parseInitialJobStatus(dto.status, 'import job'),
         totalCount: this.parseNonNegativeInteger(dto.totalCount ?? 0, 'totalCount'),
         successCount: this.parseNonNegativeInteger(dto.successCount ?? 0, 'successCount'),
         failedCount: this.parseNonNegativeInteger(dto.failedCount ?? 0, 'failedCount'),
@@ -861,6 +914,7 @@ export class DataCenterService {
   ) {
     const job = await this.findImportJobOrThrow(id);
     const status = this.parseStatus(dto.status, true);
+    this.assertManualStatusDoesNotClaimSuccess(status, 'import job');
     const updated = await this.prisma.dataImportJob.update({
       where: { id: job.id },
       data: {
@@ -1067,13 +1121,17 @@ export class DataCenterService {
   }
 
   async createExportJob(dto: CreateExportJobInput, operator?: AuthenticatedUser) {
+    if (dto.containsSensitive) {
+      await this.assertSensitiveExportEnabled();
+    }
+
     const job = await this.prisma.dataExportJob.create({
       data: {
         module: this.normalizeRequiredString(dto.module, 'module'),
         exportScope: this.toNullableJson(dto.exportScope),
         fields: this.normalizeStringArray(dto.fields),
         containsSensitive: Boolean(dto.containsSensitive),
-        status: this.parseStatus(dto.status ?? 'pending', true),
+        status: this.parseInitialJobStatus(dto.status, 'export job'),
         filePath: this.normalizeNullableString(dto.filePath),
         downloadExpiresAt: this.parseNullableDate(dto.downloadExpiresAt, 'downloadExpiresAt'),
         createdById: operator?.id
@@ -1099,6 +1157,7 @@ export class DataCenterService {
   ) {
     const job = await this.findExportJobOrThrow(id);
     const status = this.parseStatus(dto.status, true);
+    this.assertManualStatusDoesNotClaimSuccess(status, 'export job');
     const updated = await this.prisma.dataExportJob.update({
       where: { id: job.id },
       data: {
@@ -1131,6 +1190,9 @@ export class DataCenterService {
     }
     if (job.status === 'cancelled') {
       throw new ConflictException('Cancelled export job cannot be executed');
+    }
+    if (job.containsSensitive) {
+      await this.assertSensitiveExportEnabled();
     }
 
     const running = await this.prisma.dataExportJob.update({
@@ -1201,6 +1263,9 @@ export class DataCenterService {
     const job = await this.findExportJobOrThrow(id);
     if (job.status !== 'success' || !job.filePath) {
       throw new ConflictException('导出文件还没准备好，请稍后再试。');
+    }
+    if (job.containsSensitive) {
+      await this.assertSensitiveExportEnabled();
     }
     if (job.downloadExpiresAt && job.downloadExpiresAt.getTime() < Date.now()) {
       throw new ConflictException('导出文件下载已过期，请重新生成导出任务。');
@@ -1282,13 +1347,18 @@ export class DataCenterService {
     if (record.restoredAt) {
       throw new ConflictException('Recycle bin record has already been restored');
     }
-    const updated = await this.prisma.recycleBinRecord.update({
-      where: { id: record.id },
-      data: {
-        restoredAt: new Date(),
-        restoredById: operator?.id
-      },
-      include: this.getRecycleBinInclude()
+
+    const { restoredRecord, restoreTarget } = await this.prisma.$transaction(async (tx) => {
+      const target = await this.restoreRecycleBinBusinessObject(record, tx, operator);
+      const updated = await tx.recycleBinRecord.update({
+        where: { id: record.id },
+        data: {
+          restoredAt: new Date(),
+          restoredById: operator?.id
+        },
+        include: this.getRecycleBinInclude()
+      });
+      return { restoredRecord: updated, restoreTarget: target };
     });
 
     await this.writeAudit(
@@ -1297,9 +1367,12 @@ export class DataCenterService {
       'recycle_bin_record',
       record.id,
       this.toRecycleBinResponse(record),
-      this.toRecycleBinResponse(updated)
+      {
+        recycleBinRecord: this.toRecycleBinResponse(restoredRecord),
+        restoredTarget: restoreTarget
+      }
     );
-    return this.toRecycleBinResponse(updated);
+    return this.toRecycleBinResponse(restoredRecord);
   }
 
   async purgeRecycleBinRecord(id: string, operator?: AuthenticatedUser) {
@@ -1363,11 +1436,12 @@ export class DataCenterService {
   }
 
   async createCleanupJob(dto: CreateCleanupJobInput, operator?: AuthenticatedUser) {
+    const module = this.normalizeSupportedCleanupModule(dto.module);
     const job = await this.prisma.dataCleanupJob.create({
       data: {
-        module: this.normalizeRequiredString(dto.module, 'module'),
+        module,
         cleanupScope: this.toNullableJson(dto.cleanupScope),
-        status: this.parseStatus(dto.status ?? 'pending', true),
+        status: this.parseInitialJobStatus(dto.status, 'cleanup job'),
         affectedCount: this.parseNonNegativeInteger(dto.affectedCount ?? 0, 'affectedCount'),
         approvalNote: this.normalizeNullableString(dto.approvalNote),
         createdById: operator?.id
@@ -1393,10 +1467,11 @@ export class DataCenterService {
   ) {
     const job = await this.findCleanupJobOrThrow(id);
     const status = this.parseStatus(dto.status, true);
+    this.assertManualStatusDoesNotClaimSuccess(status, 'cleanup job');
     const updated = await this.prisma.dataCleanupJob.update({
       where: { id: job.id },
       data: {
-        ...this.buildGenericStatusUpdate(status, dto),
+        ...this.buildGenericStatusUpdate(status, dto, { hasStartedAt: false }),
         affectedCount:
           dto.affectedCount === undefined
             ? undefined
@@ -1414,6 +1489,72 @@ export class DataCenterService {
       this.toCleanupJobResponse(updated)
     );
     return this.toCleanupJobResponse(updated);
+  }
+
+  async executeCleanupJob(id: string, operator?: AuthenticatedUser) {
+    const job = await this.findCleanupJobOrThrow(id);
+    this.assertCleanupJobExecutable(job);
+
+    const running = await this.prisma.dataCleanupJob.update({
+      where: { id: job.id },
+      data: {
+        status: 'running',
+        finishedAt: null,
+        errorMessage: null
+      },
+      include: this.getUserInclude()
+    });
+
+    await this.writeAudit(
+      operator,
+      'data.cleanup.execute.start',
+      'data_cleanup_job',
+      job.id,
+      this.toCleanupJobResponse(job),
+      this.toCleanupJobResponse(running)
+    );
+
+    try {
+      const execution = await this.executeCleanupExecutor(running);
+      await this.writeAudit(
+        operator,
+        'data.cleanup.execute.success',
+        'data_cleanup_job',
+        job.id,
+        this.toCleanupJobResponse(running),
+        {
+          ...this.toCleanupJobResponse(execution.updatedJob),
+          execution: execution.summary
+        }
+      );
+      return this.toCleanupJobResponse(execution.updatedJob);
+    } catch (error) {
+      const failed = await this.prisma.dataCleanupJob.update({
+        where: { id: job.id },
+        data: {
+          status: 'failed',
+          finishedAt: new Date(),
+          errorMessage: this.getErrorMessage(error)
+        },
+        include: this.getUserInclude()
+      });
+
+      await this.writeAudit(
+        operator,
+        'data.cleanup.execute.failed',
+        'data_cleanup_job',
+        job.id,
+        this.toCleanupJobResponse(running),
+        this.toCleanupJobResponse(failed)
+      );
+      return this.toCleanupJobResponse(failed);
+    }
+  }
+
+  async previewCleanupJob(id: string) {
+    const job = await this.findCleanupJobOrThrow(id);
+    this.assertCleanupJobPreviewable(job);
+    return this.previewCleanupExecutor(job);
   }
 
   async listDuplicateMergeJobs(query: ListJobQuery) {
@@ -1463,13 +1604,18 @@ export class DataCenterService {
   }
 
   async createDuplicateMergeJob(dto: CreateDuplicateMergeJobInput, operator?: AuthenticatedUser) {
+    const module = this.normalizeSupportedDuplicateMergeModule(dto.module);
+    const { primaryObjectId, duplicateObjectIds } = this.normalizeDuplicateMergeCustomerIds(
+      dto.primaryObjectId,
+      dto.duplicateObjectIds
+    );
     const job = await this.prisma.duplicateMergeJob.create({
       data: {
-        module: this.normalizeRequiredString(dto.module, 'module'),
+        module,
         matchRule: this.toNullableJson(dto.matchRule),
-        primaryObjectId: this.normalizeNullableUuid(dto.primaryObjectId, 'primaryObjectId'),
-        duplicateObjectIds: this.normalizeUuidArray(dto.duplicateObjectIds, 'duplicateObjectIds'),
-        status: this.parseStatus(dto.status ?? 'pending', true),
+        primaryObjectId,
+        duplicateObjectIds,
+        status: this.parseInitialJobStatus(dto.status, 'duplicate merge job'),
         affectedCount: this.parseNonNegativeInteger(dto.affectedCount ?? 0, 'affectedCount'),
         approvalNote: this.normalizeNullableString(dto.approvalNote),
         createdById: operator?.id
@@ -1495,10 +1641,11 @@ export class DataCenterService {
   ) {
     const job = await this.findDuplicateMergeJobOrThrow(id);
     const status = this.parseStatus(dto.status, true);
+    this.assertManualStatusDoesNotClaimSuccess(status, 'duplicate merge job');
     const updated = await this.prisma.duplicateMergeJob.update({
       where: { id: job.id },
       data: {
-        ...this.buildGenericStatusUpdate(status, dto),
+        ...this.buildGenericStatusUpdate(status, dto, { hasStartedAt: false }),
         affectedCount:
           dto.affectedCount === undefined
             ? undefined
@@ -1516,6 +1663,66 @@ export class DataCenterService {
       this.toDuplicateMergeJobResponse(updated)
     );
     return this.toDuplicateMergeJobResponse(updated);
+  }
+
+  async executeDuplicateMergeJob(id: string, operator?: AuthenticatedUser) {
+    const job = await this.findDuplicateMergeJobOrThrow(id);
+    this.assertDuplicateMergeJobExecutable(job);
+
+    const running = await this.prisma.duplicateMergeJob.update({
+      where: { id: job.id },
+      data: {
+        status: 'running',
+        finishedAt: null,
+        errorMessage: null
+      },
+      include: this.getUserInclude()
+    });
+
+    await this.writeAudit(
+      operator,
+      'data.duplicate_merge.execute.start',
+      'duplicate_merge_job',
+      job.id,
+      this.toDuplicateMergeJobResponse(job),
+      this.toDuplicateMergeJobResponse(running)
+    );
+
+    try {
+      const execution = await this.executeCustomerDuplicateMerge(running, operator);
+      await this.writeAudit(
+        operator,
+        'data.duplicate_merge.execute.success',
+        'duplicate_merge_job',
+        job.id,
+        this.toDuplicateMergeJobResponse(running),
+        {
+          ...this.toDuplicateMergeJobResponse(execution.updatedJob),
+          execution: execution.summary
+        }
+      );
+      return this.toDuplicateMergeJobResponse(execution.updatedJob);
+    } catch (error) {
+      const failed = await this.prisma.duplicateMergeJob.update({
+        where: { id: job.id },
+        data: {
+          status: 'failed',
+          finishedAt: new Date(),
+          errorMessage: this.getErrorMessage(error)
+        },
+        include: this.getUserInclude()
+      });
+
+      await this.writeAudit(
+        operator,
+        'data.duplicate_merge.execute.failed',
+        'duplicate_merge_job',
+        job.id,
+        this.toDuplicateMergeJobResponse(running),
+        this.toDuplicateMergeJobResponse(failed)
+      );
+      return this.toDuplicateMergeJobResponse(failed);
+    }
   }
 
   async listDictionaries(query: ListDictionariesQuery) {
@@ -1757,14 +1964,26 @@ export class DataCenterService {
     return this.toParameterResponse(parameter);
   }
 
-  private buildGenericStatusUpdate(status: DataJobStatus, dto: UpdateGenericJobStatusInput) {
+  private buildGenericStatusUpdate(
+    status: DataJobStatus,
+    dto: UpdateGenericJobStatusInput,
+    options: { hasStartedAt?: boolean } = {}
+  ) {
     return {
       status,
       errorMessage:
         dto.errorMessage === undefined ? undefined : this.normalizeNullableString(dto.errorMessage),
-      startedAt: status === 'running' ? new Date() : undefined,
+      startedAt:
+        options.hasStartedAt === false ? undefined : status === 'running' ? new Date() : undefined,
       finishedAt: this.isTerminalStatus(status) ? new Date() : undefined
     };
+  }
+
+  private assertManualStatusDoesNotClaimSuccess(status: DataJobStatus, jobType: string) {
+    if (status !== 'success') return;
+    throw new BadRequestException(
+      `${jobType} success must be written by a real executor, not by manual status update`
+    );
   }
 
   private async notifyBackupFailure(job: BackupJobWithUser) {
@@ -2207,6 +2426,20 @@ export class DataCenterService {
 
   private resolveImportErrorReportPath(filePath: string) {
     return resolve(this.getImportErrorDirectory(), this.assertSafeRuntimeFileName(filePath));
+  }
+
+  private async assertSensitiveExportEnabled() {
+    const flag = await this.prisma.featureFlag.findUnique({
+      where: { key: SENSITIVE_EXPORT_FEATURE_FLAG_KEY },
+      select: {
+        enabled: true,
+        deletedAt: true
+      }
+    });
+
+    if (!flag || flag.deletedAt || !flag.enabled) {
+      throw new ForbiddenException('敏感字段导出开关未启用，不能导出或下载含敏感字段的数据。');
+    }
   }
 
   private assertSafeRuntimeFileName(filePath: string) {
@@ -2703,6 +2936,15 @@ export class DataCenterService {
     return 'Data job failed';
   }
 
+  private isFileNotFoundError(error: unknown) {
+    return (
+      typeof error === 'object' &&
+      error !== null &&
+      'code' in error &&
+      (error as { code?: unknown }).code === 'ENOENT'
+    );
+  }
+
   private truncateText(value: string, maxLength = 2000) {
     const normalized = value.trim();
     if (normalized.length <= maxLength) return normalized;
@@ -2784,6 +3026,815 @@ export class DataCenterService {
     return job;
   }
 
+  private assertCleanupJobExecutable(job: CleanupJobWithUser) {
+    if (job.status === 'running') {
+      throw new ConflictException('Cleanup job is already running');
+    }
+    if (job.status === 'cancelled') {
+      throw new ConflictException('Cancelled cleanup job cannot be executed');
+    }
+    if (job.status === 'success') {
+      throw new ConflictException('Completed cleanup job cannot be executed again');
+    }
+
+    const module = this.normalizeCleanupModule(job.module);
+    if (module === 'recycle_bin') {
+      this.getRecycleBinCleanupScope(job);
+      return;
+    }
+    if (module === 'active_sessions') {
+      this.getActiveSessionCleanupScope(job);
+      return;
+    }
+    if (module === 'cron_job_logs') {
+      this.getCronJobLogCleanupScope(job);
+      return;
+    }
+    if (module === 'notification_logs') {
+      this.getNotificationLogCleanupScope(job);
+      return;
+    }
+    if (module === 'platform_sync_logs') {
+      this.getPlatformSyncLogCleanupScope(job);
+      return;
+    }
+    if (module === 'error_logs') {
+      this.getErrorLogCleanupScope(job);
+      return;
+    }
+    if (module === 'data_import_files') {
+      this.getDataImportFileCleanupScope(job);
+      return;
+    }
+    if (module === 'data_exports') {
+      this.getDataExportCleanupScope(job);
+      return;
+    }
+
+    throw new BadRequestException(
+      'Only restored recycle bin, expired active session, old cron job log, read notification log, old platform sync log, old error log, expired data import file, and expired data export cleanup execution are supported'
+    );
+  }
+
+  private assertCleanupJobPreviewable(job: CleanupJobWithUser) {
+    if (job.status === 'running') {
+      throw new ConflictException('Running cleanup job cannot be previewed');
+    }
+    if (job.status === 'cancelled') {
+      throw new ConflictException('Cancelled cleanup job cannot be previewed');
+    }
+    if (job.status === 'success') {
+      throw new ConflictException('Completed cleanup job cannot be previewed again');
+    }
+
+    const module = this.normalizeCleanupModule(job.module);
+    if (module === 'recycle_bin') {
+      this.getRecycleBinCleanupScope(job);
+      return;
+    }
+    if (module === 'active_sessions') {
+      this.getActiveSessionCleanupScope(job);
+      return;
+    }
+    if (module === 'cron_job_logs') {
+      this.getCronJobLogCleanupScope(job);
+      return;
+    }
+    if (module === 'notification_logs') {
+      this.getNotificationLogCleanupScope(job);
+      return;
+    }
+    if (module === 'platform_sync_logs') {
+      this.getPlatformSyncLogCleanupScope(job);
+      return;
+    }
+    if (module === 'error_logs') {
+      this.getErrorLogCleanupScope(job);
+      return;
+    }
+    if (module === 'data_import_files') {
+      this.getDataImportFileCleanupScope(job);
+      return;
+    }
+    if (module === 'data_exports') {
+      this.getDataExportCleanupScope(job);
+      return;
+    }
+
+    throw new BadRequestException(
+      'Only restored recycle bin, expired active session, old cron job log, read notification log, old platform sync log, old error log, expired data import file, and expired data export cleanup preview is supported'
+    );
+  }
+
+  private normalizeCleanupModule(module: string) {
+    return module
+      .trim()
+      .toLowerCase()
+      .replace(/[\s-]+/g, '_');
+  }
+
+  private normalizeSupportedCleanupModule(value: unknown) {
+    const module = this.normalizeCleanupModule(this.normalizeRequiredString(value, 'module'));
+    if (
+      [
+        'recycle_bin',
+        'active_sessions',
+        'cron_job_logs',
+        'notification_logs',
+        'platform_sync_logs',
+        'error_logs',
+        'data_import_files',
+        'data_exports'
+      ].includes(module)
+    ) {
+      return module;
+    }
+    throw new BadRequestException(
+      'Only restored recycle bin, expired active session, old cron job log, read notification log, old platform sync log, old error log, expired data import file, and expired data export cleanup jobs can be created'
+    );
+  }
+
+  private getJsonObject(value: unknown, field: string) {
+    if (value === undefined || value === null || value === PrismaNamespace.JsonNull) {
+      return {};
+    }
+    if (typeof value !== 'object' || Array.isArray(value)) {
+      throw new BadRequestException(`${field} must be an object`);
+    }
+    return value as Record<string, unknown>;
+  }
+
+  private getRecycleBinCleanupScope(job: CleanupJobWithUser) {
+    const cleanupScope = this.getJsonObject(job.cleanupScope, 'cleanupScope');
+    const restoredOnly = cleanupScope.restoredOnly;
+    if (restoredOnly === false || restoredOnly === 'false') {
+      throw new BadRequestException('Recycle bin cleanup can only purge restored records');
+    }
+    return { ...cleanupScope, restoredOnly: true };
+  }
+
+  private getActiveSessionCleanupScope(job: CleanupJobWithUser) {
+    const cleanupScope = this.getJsonObject(job.cleanupScope, 'cleanupScope');
+    const expiredOnly = cleanupScope.expiredOnly;
+    if (expiredOnly === false || expiredOnly === 'false') {
+      throw new BadRequestException('Active session cleanup can only purge expired sessions');
+    }
+    return { ...cleanupScope, expiredOnly: true };
+  }
+
+  private getCronJobLogCleanupScope(job: CleanupJobWithUser) {
+    const cleanupScope = this.getJsonObject(job.cleanupScope, 'cleanupScope');
+    const oldOnly = cleanupScope.oldOnly;
+    if (oldOnly === false || oldOnly === 'false') {
+      throw new BadRequestException('Cron job log cleanup can only purge old logs');
+    }
+    const retentionDays = this.parseCleanupRetentionDays(cleanupScope.retentionDays, 365, 180);
+    return { ...cleanupScope, oldOnly: true, retentionDays };
+  }
+
+  private getNotificationLogCleanupScope(job: CleanupJobWithUser) {
+    const cleanupScope = this.getJsonObject(job.cleanupScope, 'cleanupScope');
+    const readOnly = cleanupScope.readOnly;
+    if (readOnly === false || readOnly === 'false') {
+      throw new BadRequestException('Notification log cleanup can only purge read notifications');
+    }
+    const retentionDays = this.parseCleanupRetentionDays(cleanupScope.retentionDays, 180);
+    return { ...cleanupScope, readOnly: true, retentionDays };
+  }
+
+  private getPlatformSyncLogCleanupScope(job: CleanupJobWithUser) {
+    const cleanupScope = this.getJsonObject(job.cleanupScope, 'cleanupScope');
+    const oldOnly = cleanupScope.oldOnly;
+    if (oldOnly === false || oldOnly === 'false') {
+      throw new BadRequestException('Platform sync log cleanup can only purge old logs');
+    }
+    const retentionDays = this.parseCleanupRetentionDays(cleanupScope.retentionDays, 365, 180);
+    return { ...cleanupScope, oldOnly: true, retentionDays };
+  }
+
+  private getErrorLogCleanupScope(job: CleanupJobWithUser) {
+    const cleanupScope = this.getJsonObject(job.cleanupScope, 'cleanupScope');
+    const oldOnly = cleanupScope.oldOnly;
+    if (oldOnly === false || oldOnly === 'false') {
+      throw new BadRequestException('Error log cleanup can only purge old logs');
+    }
+    const retentionDays = this.parseCleanupRetentionDays(cleanupScope.retentionDays, 365, 180);
+    return { ...cleanupScope, oldOnly: true, retentionDays };
+  }
+
+  private getDataImportFileCleanupScope(job: CleanupJobWithUser) {
+    const cleanupScope = this.getJsonObject(job.cleanupScope, 'cleanupScope');
+    const finishedOnly = cleanupScope.finishedOnly;
+    if (finishedOnly === false || finishedOnly === 'false') {
+      throw new BadRequestException(
+        'Data import file cleanup can only purge finished import files'
+      );
+    }
+    const deleteFiles = cleanupScope.deleteFiles;
+    if (deleteFiles === false || deleteFiles === 'false') {
+      throw new BadRequestException('Data import file cleanup must delete expired import files');
+    }
+    const retentionDays = this.parseCleanupRetentionDays(cleanupScope.retentionDays, 30);
+    return { ...cleanupScope, finishedOnly: true, deleteFiles: true, retentionDays };
+  }
+
+  private getDataExportCleanupScope(job: CleanupJobWithUser) {
+    const cleanupScope = this.getJsonObject(job.cleanupScope, 'cleanupScope');
+    const expiredOnly = cleanupScope.expiredOnly;
+    if (expiredOnly === false || expiredOnly === 'false') {
+      throw new BadRequestException('Data export cleanup can only purge expired export files');
+    }
+    const deleteFiles = cleanupScope.deleteFiles;
+    if (deleteFiles === false || deleteFiles === 'false') {
+      throw new BadRequestException('Data export cleanup must delete expired export files');
+    }
+    return { ...cleanupScope, expiredOnly: true, deleteFiles: true };
+  }
+
+  private parseCleanupRetentionDays(value: unknown, defaultDays: number, minDays = 30) {
+    if (value === undefined || value === null || value === '') {
+      return defaultDays;
+    }
+    const normalized = typeof value === 'string' ? Number(value.trim()) : value;
+    if (
+      typeof normalized !== 'number' ||
+      !Number.isInteger(normalized) ||
+      normalized < minDays ||
+      normalized > 3650
+    ) {
+      const message =
+        minDays === 30
+          ? 'retentionDays must be an integer between 30 and 3650'
+          : minDays === 180
+            ? 'retentionDays must be an integer between 180 and 3650'
+            : `retentionDays must be an integer between ${minDays} and 3650`;
+      throw new BadRequestException(message);
+    }
+    return normalized;
+  }
+
+  private executeCleanupExecutor(job: CleanupJobWithUser): Promise<CleanupExecutionResult> {
+    const module = this.normalizeCleanupModule(job.module);
+    if (module === 'recycle_bin') return this.executeRecycleBinCleanup(job);
+    if (module === 'active_sessions') return this.executeExpiredActiveSessionCleanup(job);
+    if (module === 'cron_job_logs') return this.executeOldCronJobLogCleanup(job);
+    if (module === 'notification_logs') return this.executeReadNotificationLogCleanup(job);
+    if (module === 'platform_sync_logs') return this.executeOldPlatformSyncLogCleanup(job);
+    if (module === 'error_logs') return this.executeOldErrorLogCleanup(job);
+    if (module === 'data_import_files') return this.executeExpiredDataImportFileCleanup(job);
+    if (module === 'data_exports') return this.executeExpiredDataExportCleanup(job);
+    throw new BadRequestException(
+      'Only restored recycle bin, expired active session, old cron job log, read notification log, old platform sync log, old error log, expired data import file, and expired data export cleanup execution are supported'
+    );
+  }
+
+  private async previewCleanupExecutor(job: CleanupJobWithUser): Promise<CleanupPreviewResult> {
+    const module = this.normalizeCleanupModule(job.module);
+    if (module === 'recycle_bin') {
+      const cleanupScope = this.getRecycleBinCleanupScope(job);
+      const estimatedAffectedCount = await this.prisma.recycleBinRecord.count({
+        where: { restoredAt: { not: null } }
+      });
+      return {
+        jobId: job.id,
+        module: 'recycle_bin',
+        cleanupScope,
+        estimatedAffectedCount
+      };
+    }
+
+    if (module === 'active_sessions') {
+      const cleanupScope = this.getActiveSessionCleanupScope(job);
+      const now = new Date();
+      const estimatedAffectedCount = await this.prisma.activeSession.count({
+        where: { expiresAt: { lt: now } }
+      });
+      return {
+        jobId: job.id,
+        module: 'active_sessions',
+        cleanupScope,
+        estimatedAffectedCount
+      };
+    }
+
+    if (module === 'cron_job_logs') {
+      const cleanupScope = this.getCronJobLogCleanupScope(job);
+      const retentionDays = Number(cleanupScope.retentionDays);
+      const cutoff = new Date(Date.now() - retentionDays * 24 * 60 * 60 * 1000);
+      const estimatedAffectedCount = await this.prisma.cronJobLog.count({
+        where: {
+          createdAt: { lt: cutoff }
+        }
+      });
+      return {
+        jobId: job.id,
+        module: 'cron_job_logs',
+        cleanupScope: {
+          ...cleanupScope,
+          cutoff: cutoff.toISOString()
+        },
+        estimatedAffectedCount
+      };
+    }
+
+    if (module === 'notification_logs') {
+      const cleanupScope = this.getNotificationLogCleanupScope(job);
+      const retentionDays = Number(cleanupScope.retentionDays);
+      const cutoff = new Date(Date.now() - retentionDays * 24 * 60 * 60 * 1000);
+      const estimatedAffectedCount = await this.prisma.notificationLog.count({
+        where: {
+          readAt: {
+            not: null,
+            lt: cutoff
+          }
+        }
+      });
+      return {
+        jobId: job.id,
+        module: 'notification_logs',
+        cleanupScope: {
+          ...cleanupScope,
+          cutoff: cutoff.toISOString()
+        },
+        estimatedAffectedCount
+      };
+    }
+
+    if (module === 'platform_sync_logs') {
+      const cleanupScope = this.getPlatformSyncLogCleanupScope(job);
+      const retentionDays = Number(cleanupScope.retentionDays);
+      const cutoff = new Date(Date.now() - retentionDays * 24 * 60 * 60 * 1000);
+      const estimatedAffectedCount = await this.prisma.platformSyncLog.count({
+        where: {
+          createdAt: { lt: cutoff }
+        }
+      });
+      return {
+        jobId: job.id,
+        module: 'platform_sync_logs',
+        cleanupScope: {
+          ...cleanupScope,
+          cutoff: cutoff.toISOString()
+        },
+        estimatedAffectedCount
+      };
+    }
+
+    if (module === 'error_logs') {
+      const cleanupScope = this.getErrorLogCleanupScope(job);
+      const retentionDays = Number(cleanupScope.retentionDays);
+      const cutoff = new Date(Date.now() - retentionDays * 24 * 60 * 60 * 1000);
+      const estimatedAffectedCount = await this.prisma.errorLog.count({
+        where: {
+          occurredAt: { lt: cutoff }
+        }
+      });
+      return {
+        jobId: job.id,
+        module: 'error_logs',
+        cleanupScope: {
+          ...cleanupScope,
+          cutoff: cutoff.toISOString()
+        },
+        estimatedAffectedCount
+      };
+    }
+
+    if (module === 'data_exports') {
+      const cleanupScope = this.getDataExportCleanupScope(job);
+      const now = new Date();
+      const estimatedAffectedCount = await this.prisma.dataExportJob.count({
+        where: this.getExpiredDataExportWhere(now)
+      });
+      return {
+        jobId: job.id,
+        module: 'data_exports',
+        cleanupScope: {
+          ...cleanupScope,
+          cutoff: now.toISOString()
+        },
+        estimatedAffectedCount
+      };
+    }
+
+    if (module === 'data_import_files') {
+      const cleanupScope = this.getDataImportFileCleanupScope(job);
+      const retentionDays = Number(cleanupScope.retentionDays);
+      const cutoff = new Date(Date.now() - retentionDays * 24 * 60 * 60 * 1000);
+      const estimatedAffectedCount = await this.prisma.dataImportJob.count({
+        where: this.getExpiredDataImportFileWhere(cutoff)
+      });
+      return {
+        jobId: job.id,
+        module: 'data_import_files',
+        cleanupScope: {
+          ...cleanupScope,
+          cutoff: cutoff.toISOString()
+        },
+        estimatedAffectedCount
+      };
+    }
+
+    throw new BadRequestException(
+      'Only restored recycle bin, expired active session, old cron job log, read notification log, old platform sync log, old error log, expired data import file, and expired data export cleanup preview is supported'
+    );
+  }
+
+  private async executeRecycleBinCleanup(job: CleanupJobWithUser): Promise<CleanupExecutionResult> {
+    const cleanupScope = this.getRecycleBinCleanupScope(job);
+    return this.prisma.$transaction(async (tx) => {
+      const deleted = await tx.recycleBinRecord.deleteMany({
+        where: {
+          restoredAt: { not: null }
+        }
+      });
+      const updatedJob = await tx.dataCleanupJob.update({
+        where: { id: job.id },
+        data: {
+          status: 'success',
+          affectedCount: deleted.count,
+          finishedAt: new Date(),
+          errorMessage: null
+        },
+        include: this.getUserInclude()
+      });
+
+      return {
+        updatedJob,
+        summary: {
+          module: 'recycle_bin',
+          cleanupScope,
+          affectedCount: deleted.count
+        }
+      };
+    });
+  }
+
+  private async executeExpiredActiveSessionCleanup(
+    job: CleanupJobWithUser
+  ): Promise<CleanupExecutionResult> {
+    const cleanupScope = this.getActiveSessionCleanupScope(job);
+    const now = new Date();
+    return this.prisma.$transaction(async (tx) => {
+      const deleted = await tx.activeSession.deleteMany({
+        where: {
+          expiresAt: { lt: now }
+        }
+      });
+      const updatedJob = await tx.dataCleanupJob.update({
+        where: { id: job.id },
+        data: {
+          status: 'success',
+          affectedCount: deleted.count,
+          finishedAt: new Date(),
+          errorMessage: null
+        },
+        include: this.getUserInclude()
+      });
+
+      return {
+        updatedJob,
+        summary: {
+          module: 'active_sessions',
+          cleanupScope,
+          affectedCount: deleted.count
+        }
+      };
+    });
+  }
+
+  private async executeOldCronJobLogCleanup(
+    job: CleanupJobWithUser
+  ): Promise<CleanupExecutionResult> {
+    const cleanupScope = this.getCronJobLogCleanupScope(job);
+    const retentionDays = Number(cleanupScope.retentionDays);
+    const cutoff = new Date(Date.now() - retentionDays * 24 * 60 * 60 * 1000);
+    return this.prisma.$transaction(async (tx) => {
+      const deleted = await tx.cronJobLog.deleteMany({
+        where: {
+          createdAt: { lt: cutoff }
+        }
+      });
+      const updatedJob = await tx.dataCleanupJob.update({
+        where: { id: job.id },
+        data: {
+          status: 'success',
+          affectedCount: deleted.count,
+          finishedAt: new Date(),
+          errorMessage: null
+        },
+        include: this.getUserInclude()
+      });
+
+      return {
+        updatedJob,
+        summary: {
+          module: 'cron_job_logs',
+          cleanupScope: {
+            ...cleanupScope,
+            cutoff: cutoff.toISOString()
+          },
+          affectedCount: deleted.count
+        }
+      };
+    });
+  }
+
+  private async executeReadNotificationLogCleanup(
+    job: CleanupJobWithUser
+  ): Promise<CleanupExecutionResult> {
+    const cleanupScope = this.getNotificationLogCleanupScope(job);
+    const retentionDays = Number(cleanupScope.retentionDays);
+    const cutoff = new Date(Date.now() - retentionDays * 24 * 60 * 60 * 1000);
+    return this.prisma.$transaction(async (tx) => {
+      const deleted = await tx.notificationLog.deleteMany({
+        where: {
+          readAt: {
+            not: null,
+            lt: cutoff
+          }
+        }
+      });
+      const updatedJob = await tx.dataCleanupJob.update({
+        where: { id: job.id },
+        data: {
+          status: 'success',
+          affectedCount: deleted.count,
+          finishedAt: new Date(),
+          errorMessage: null
+        },
+        include: this.getUserInclude()
+      });
+
+      return {
+        updatedJob,
+        summary: {
+          module: 'notification_logs',
+          cleanupScope: {
+            ...cleanupScope,
+            cutoff: cutoff.toISOString()
+          },
+          affectedCount: deleted.count
+        }
+      };
+    });
+  }
+
+  private async executeOldErrorLogCleanup(
+    job: CleanupJobWithUser
+  ): Promise<CleanupExecutionResult> {
+    const cleanupScope = this.getErrorLogCleanupScope(job);
+    const retentionDays = Number(cleanupScope.retentionDays);
+    const cutoff = new Date(Date.now() - retentionDays * 24 * 60 * 60 * 1000);
+    return this.prisma.$transaction(async (tx) => {
+      const deleted = await tx.errorLog.deleteMany({
+        where: {
+          occurredAt: { lt: cutoff }
+        }
+      });
+      const updatedJob = await tx.dataCleanupJob.update({
+        where: { id: job.id },
+        data: {
+          status: 'success',
+          affectedCount: deleted.count,
+          finishedAt: new Date(),
+          errorMessage: null
+        },
+        include: this.getUserInclude()
+      });
+
+      return {
+        updatedJob,
+        summary: {
+          module: 'error_logs',
+          cleanupScope: {
+            ...cleanupScope,
+            cutoff: cutoff.toISOString()
+          },
+          affectedCount: deleted.count
+        }
+      };
+    });
+  }
+
+  private async executeOldPlatformSyncLogCleanup(
+    job: CleanupJobWithUser
+  ): Promise<CleanupExecutionResult> {
+    const cleanupScope = this.getPlatformSyncLogCleanupScope(job);
+    const retentionDays = Number(cleanupScope.retentionDays);
+    const cutoff = new Date(Date.now() - retentionDays * 24 * 60 * 60 * 1000);
+    return this.prisma.$transaction(async (tx) => {
+      const deleted = await tx.platformSyncLog.deleteMany({
+        where: {
+          createdAt: { lt: cutoff }
+        }
+      });
+      const updatedJob = await tx.dataCleanupJob.update({
+        where: { id: job.id },
+        data: {
+          status: 'success',
+          affectedCount: deleted.count,
+          finishedAt: new Date(),
+          errorMessage: null
+        },
+        include: this.getUserInclude()
+      });
+
+      return {
+        updatedJob,
+        summary: {
+          module: 'platform_sync_logs',
+          cleanupScope: {
+            ...cleanupScope,
+            cutoff: cutoff.toISOString()
+          },
+          affectedCount: deleted.count
+        }
+      };
+    });
+  }
+
+  private async executeExpiredDataExportCleanup(
+    job: CleanupJobWithUser
+  ): Promise<CleanupExecutionResult> {
+    const cleanupScope = this.getDataExportCleanupScope(job);
+    const now = new Date();
+    const expiredJobs = await this.prisma.dataExportJob.findMany({
+      where: this.getExpiredDataExportWhere(now),
+      select: {
+        id: true,
+        filePath: true
+      }
+    });
+    const expiredJobIds = expiredJobs.map((item) => item.id);
+    const filePaths = Array.from(
+      new Set(
+        expiredJobs.map((item) => item.filePath).filter((item): item is string => Boolean(item))
+      )
+    );
+    let deletedFiles = 0;
+    let missingFiles = 0;
+
+    for (const filePath of filePaths) {
+      const absolutePath = this.resolveExportFilePath(filePath);
+      try {
+        await unlink(absolutePath);
+        deletedFiles += 1;
+      } catch (error) {
+        if (!this.isFileNotFoundError(error)) throw error;
+        missingFiles += 1;
+      }
+    }
+
+    const updatedExports = expiredJobIds.length
+      ? await this.prisma.dataExportJob.updateMany({
+          where: {
+            id: { in: expiredJobIds }
+          },
+          data: {
+            status: 'cancelled',
+            filePath: null,
+            errorMessage: 'Expired export file cleaned after download expiry'
+          }
+        })
+      : { count: 0 };
+    const updatedJob = await this.prisma.dataCleanupJob.update({
+      where: { id: job.id },
+      data: {
+        status: 'success',
+        affectedCount: updatedExports.count,
+        finishedAt: new Date(),
+        errorMessage: null
+      },
+      include: this.getUserInclude()
+    });
+
+    return {
+      updatedJob,
+      summary: {
+        module: 'data_exports',
+        cleanupScope: {
+          ...cleanupScope,
+          cutoff: now.toISOString()
+        },
+        affectedCount: updatedExports.count,
+        deletedFiles,
+        missingFiles,
+        expiredExportJobs: expiredJobs.length
+      }
+    };
+  }
+
+  private getExpiredDataExportWhere(now: Date): Prisma.DataExportJobWhereInput {
+    return {
+      status: 'success',
+      filePath: { not: null },
+      downloadExpiresAt: {
+        not: null,
+        lt: now
+      }
+    };
+  }
+
+  private async executeExpiredDataImportFileCleanup(
+    job: CleanupJobWithUser
+  ): Promise<CleanupExecutionResult> {
+    const cleanupScope = this.getDataImportFileCleanupScope(job);
+    const retentionDays = Number(cleanupScope.retentionDays);
+    const cutoff = new Date(Date.now() - retentionDays * 24 * 60 * 60 * 1000);
+    const expiredJobs = await this.prisma.dataImportJob.findMany({
+      where: this.getExpiredDataImportFileWhere(cutoff),
+      select: {
+        id: true,
+        filePath: true,
+        errorReport: true
+      }
+    });
+    const expiredJobIds = expiredJobs.map((item) => item.id);
+    const importFilePaths = Array.from(
+      new Set(
+        expiredJobs.map((item) => item.filePath).filter((item): item is string => Boolean(item))
+      )
+    );
+    const errorReportPaths = Array.from(
+      new Set(
+        expiredJobs.map((item) => item.errorReport).filter((item): item is string => Boolean(item))
+      )
+    );
+    let deletedFiles = 0;
+    let missingFiles = 0;
+
+    for (const filePath of importFilePaths) {
+      const absolutePath = this.resolveImportFilePath(filePath);
+      try {
+        await unlink(absolutePath);
+        deletedFiles += 1;
+      } catch (error) {
+        if (!this.isFileNotFoundError(error)) throw error;
+        missingFiles += 1;
+      }
+    }
+
+    for (const filePath of errorReportPaths) {
+      const absolutePath = this.resolveImportErrorReportPath(filePath);
+      try {
+        await unlink(absolutePath);
+        deletedFiles += 1;
+      } catch (error) {
+        if (!this.isFileNotFoundError(error)) throw error;
+        missingFiles += 1;
+      }
+    }
+
+    const updatedImports = expiredJobIds.length
+      ? await this.prisma.dataImportJob.updateMany({
+          where: {
+            id: { in: expiredJobIds }
+          },
+          data: {
+            filePath: null,
+            errorReport: null
+          }
+        })
+      : { count: 0 };
+    const updatedJob = await this.prisma.dataCleanupJob.update({
+      where: { id: job.id },
+      data: {
+        status: 'success',
+        affectedCount: updatedImports.count,
+        finishedAt: new Date(),
+        errorMessage: null
+      },
+      include: this.getUserInclude()
+    });
+
+    return {
+      updatedJob,
+      summary: {
+        module: 'data_import_files',
+        cleanupScope: {
+          ...cleanupScope,
+          cutoff: cutoff.toISOString()
+        },
+        affectedCount: updatedImports.count,
+        deletedFiles,
+        missingFiles,
+        expiredImportJobs: expiredJobs.length
+      }
+    };
+  }
+
+  private getExpiredDataImportFileWhere(cutoff: Date): Prisma.DataImportJobWhereInput {
+    return {
+      status: { in: ['success', 'failed', 'cancelled'] },
+      finishedAt: {
+        not: null,
+        lt: cutoff
+      },
+      OR: [{ filePath: { not: null } }, { errorReport: { not: null } }]
+    };
+  }
+
   private async findDuplicateMergeJobOrThrow(id: string) {
     const job = await this.prisma.duplicateMergeJob.findUnique({
       where: { id: this.normalizeRequiredUuid(id, 'id') },
@@ -2791,6 +3842,467 @@ export class DataCenterService {
     });
     if (!job) throw new NotFoundException('Duplicate merge job not found');
     return job;
+  }
+
+  private assertDuplicateMergeJobExecutable(job: DuplicateMergeJobWithUser) {
+    if (job.status === 'running') {
+      throw new ConflictException('Duplicate merge job is already running');
+    }
+    if (job.status === 'cancelled') {
+      throw new ConflictException('Cancelled duplicate merge job cannot be executed');
+    }
+    if (job.status === 'success') {
+      throw new ConflictException('Completed duplicate merge job cannot be executed again');
+    }
+
+    const module = this.normalizeDuplicateMergeModule(job.module);
+    if (module !== 'customers') {
+      throw new BadRequestException('Only customer duplicate merge execution is supported');
+    }
+
+    this.getDuplicateMergeCustomerIds(job);
+  }
+
+  private normalizeDuplicateMergeModule(module: string) {
+    const normalized = module
+      .trim()
+      .toLowerCase()
+      .replace(/[\s-]+/g, '_');
+    if (normalized === 'customer' || normalized === 'customers') return 'customers';
+    return normalized;
+  }
+
+  private getDuplicateMergeCustomerIds(job: DuplicateMergeJobWithUser) {
+    return this.normalizeDuplicateMergeCustomerIds(job.primaryObjectId, job.duplicateObjectIds);
+  }
+
+  private normalizeSupportedDuplicateMergeModule(value: unknown) {
+    const module = this.normalizeDuplicateMergeModule(
+      this.normalizeRequiredString(value, 'module')
+    );
+    if (module === 'customers') return module;
+    throw new BadRequestException('Only customer duplicate merge jobs can be created');
+  }
+
+  private normalizeDuplicateMergeCustomerIds(
+    primaryObjectIdValue: unknown,
+    duplicateObjectIdsValue: unknown
+  ) {
+    const primaryObjectId = this.normalizeRequiredUuid(primaryObjectIdValue, 'primaryObjectId');
+    const duplicateObjectIds = this.normalizeUuidArray(
+      duplicateObjectIdsValue,
+      'duplicateObjectIds'
+    );
+    if (duplicateObjectIds.length === 0) {
+      throw new BadRequestException('duplicateObjectIds must contain at least one customer id');
+    }
+
+    const duplicateIdSet = new Set(duplicateObjectIds);
+    if (duplicateIdSet.size !== duplicateObjectIds.length) {
+      throw new BadRequestException('duplicateObjectIds must not contain repeated ids');
+    }
+    if (duplicateIdSet.has(primaryObjectId)) {
+      throw new BadRequestException('primaryObjectId must not be included in duplicateObjectIds');
+    }
+
+    return { primaryObjectId, duplicateObjectIds };
+  }
+
+  private async executeCustomerDuplicateMerge(
+    job: DuplicateMergeJobWithUser,
+    operator?: AuthenticatedUser
+  ): Promise<DuplicateMergeExecutionResult> {
+    const { primaryObjectId, duplicateObjectIds } = this.getDuplicateMergeCustomerIds(job);
+    const updatedByData = operator?.id ? { updatedByUserId: operator.id } : {};
+
+    return this.prisma.$transaction(async (tx) => {
+      const primaryCustomer = await tx.customer.findUnique({
+        where: { id: primaryObjectId },
+        select: { id: true, deletedAt: true }
+      });
+      if (!primaryCustomer) {
+        throw new NotFoundException('Primary customer not found');
+      }
+      if (primaryCustomer.deletedAt) {
+        throw new ConflictException('Primary customer has been deleted');
+      }
+
+      const duplicateCustomers = await tx.customer.findMany({
+        where: { id: { in: duplicateObjectIds } },
+        select: { id: true, deletedAt: true }
+      });
+      const foundDuplicateIds = new Set(duplicateCustomers.map((customer) => customer.id));
+      const missingDuplicateIds = duplicateObjectIds.filter((id) => !foundDuplicateIds.has(id));
+      if (missingDuplicateIds.length > 0) {
+        throw new NotFoundException(
+          `Duplicate customer not found: ${missingDuplicateIds.join(', ')}`
+        );
+      }
+
+      const deletedDuplicate = duplicateCustomers.find((customer) => customer.deletedAt);
+      if (deletedDuplicate) {
+        throw new ConflictException(`Duplicate customer has been deleted: ${deletedDuplicate.id}`);
+      }
+
+      const appleOrders = await tx.appleOrder.updateMany({
+        where: { customerId: { in: duplicateObjectIds } },
+        data: { customerId: primaryObjectId, ...updatedByData }
+      });
+      const serviceActivations = await tx.serviceActivation.updateMany({
+        where: { customerId: { in: duplicateObjectIds } },
+        data: { customerId: primaryObjectId }
+      });
+      const soldAppleAccounts = await tx.appleAccount.updateMany({
+        where: { soldCustomerId: { in: duplicateObjectIds } },
+        data: { soldCustomerId: primaryObjectId, ...updatedByData }
+      });
+      const renewalTasks = await tx.renewalTask.updateMany({
+        where: { customerId: { in: duplicateObjectIds } },
+        data: { customerId: primaryObjectId }
+      });
+      const actionPlanItems = await tx.appleAccountActionPlanItem.updateMany({
+        where: { customerId: { in: duplicateObjectIds } },
+        data: { customerId: primaryObjectId }
+      });
+      const automationTasks = await tx.automationTask.updateMany({
+        where: { customerId: { in: duplicateObjectIds } },
+        data: { customerId: primaryObjectId }
+      });
+      const softDeletedCustomers = await tx.customer.updateMany({
+        where: { id: { in: duplicateObjectIds }, deletedAt: null },
+        data: { deletedAt: new Date(), ...updatedByData }
+      });
+
+      const migratedCounts = {
+        appleOrders: appleOrders.count,
+        serviceActivations: serviceActivations.count,
+        soldAppleAccounts: soldAppleAccounts.count,
+        renewalTasks: renewalTasks.count,
+        actionPlanItems: actionPlanItems.count,
+        automationTasks: automationTasks.count
+      };
+      const affectedCount =
+        Object.values(migratedCounts).reduce((total, count) => total + count, 0) +
+        softDeletedCustomers.count;
+
+      const updatedJob = await tx.duplicateMergeJob.update({
+        where: { id: job.id },
+        data: {
+          status: 'success',
+          affectedCount,
+          finishedAt: new Date(),
+          errorMessage: null
+        },
+        include: this.getUserInclude()
+      });
+
+      return {
+        updatedJob,
+        summary: {
+          module: 'customers',
+          primaryObjectId,
+          duplicateObjectIds,
+          migratedCounts,
+          softDeletedCustomers: softDeletedCustomers.count,
+          affectedCount
+        }
+      };
+    });
+  }
+
+  private async restoreRecycleBinBusinessObject(
+    record: RecycleBinRecord,
+    tx: Prisma.TransactionClient,
+    operator?: AuthenticatedUser
+  ): Promise<RecycleBinRestoreTarget> {
+    const objectId = record.objectId;
+    if (!objectId) {
+      throw new ConflictException(
+        'Recycle bin record is missing objectId; cannot restore business object'
+      );
+    }
+
+    const objectType = this.normalizeRecycleObjectType(record.objectType);
+    switch (objectType) {
+      case 'customer':
+        return {
+          objectType,
+          objectId,
+          restoredObject: await this.restoreCustomerFromRecycleBin(tx, objectId, operator)
+        };
+      case 'source_platform':
+        return {
+          objectType,
+          objectId,
+          restoredObject: await this.restoreSourcePlatformFromRecycleBin(tx, objectId, operator)
+        };
+      case 'apple_account':
+        return {
+          objectType,
+          objectId,
+          restoredObject: await this.restoreAppleAccountFromRecycleBin(tx, objectId, operator)
+        };
+      case 'apple_account_source_channel':
+        return {
+          objectType,
+          objectId,
+          restoredObject: await this.restoreAppleAccountSourceChannelFromRecycleBin(
+            tx,
+            objectId,
+            operator
+          )
+        };
+      case 'apple_service':
+        return {
+          objectType,
+          objectId,
+          restoredObject: await this.restoreAppleServiceFromRecycleBin(tx, objectId, operator)
+        };
+      case 'apple_official_price_source':
+        return {
+          objectType,
+          objectId,
+          restoredObject: await this.restoreAppleOfficialPriceSourceFromRecycleBin(
+            tx,
+            objectId,
+            operator
+          )
+        };
+      case 'code_service':
+        return {
+          objectType,
+          objectId,
+          restoredObject: await this.restoreCodeServiceFromRecycleBin(tx, objectId, operator)
+        };
+      case 'message_template':
+        return {
+          objectType,
+          objectId,
+          restoredObject: await this.restoreMessageTemplateFromRecycleBin(tx, objectId, operator)
+        };
+      case 'notification_rule':
+        return {
+          objectType,
+          objectId,
+          restoredObject: await this.restoreNotificationRuleFromRecycleBin(tx, objectId)
+        };
+      case 'notification_template':
+        return {
+          objectType,
+          objectId,
+          restoredObject: await this.restoreNotificationTemplateFromRecycleBin(tx, objectId)
+        };
+      case 'telegram_config':
+        return {
+          objectType,
+          objectId,
+          restoredObject: await this.restoreTelegramConfigFromRecycleBin(tx, objectId)
+        };
+      default:
+        throw new ConflictException(
+          `Recycle bin restore is not implemented for object type ${record.objectType}`
+        );
+    }
+  }
+
+  private normalizeRecycleObjectType(value: string) {
+    return value.trim().toLowerCase().replace(/-/g, '_');
+  }
+
+  private async restoreCustomerFromRecycleBin(
+    tx: Prisma.TransactionClient,
+    id: string,
+    operator?: AuthenticatedUser
+  ) {
+    const record = await tx.customer.findUnique({
+      where: { id },
+      select: this.getDeletedAtSelect()
+    });
+    this.assertSoftDeletedTarget(record, 'customer');
+    return tx.customer.update({
+      where: { id },
+      data: { deletedAt: null, updatedByUserId: operator?.id },
+      select: this.getRestoreSummarySelect()
+    });
+  }
+
+  private async restoreSourcePlatformFromRecycleBin(
+    tx: Prisma.TransactionClient,
+    id: string,
+    operator?: AuthenticatedUser
+  ) {
+    const record = await tx.sourcePlatform.findUnique({
+      where: { id },
+      select: this.getDeletedAtSelect()
+    });
+    this.assertSoftDeletedTarget(record, 'source platform');
+    return tx.sourcePlatform.update({
+      where: { id },
+      data: { deletedAt: null, updatedByUserId: operator?.id },
+      select: this.getRestoreSummarySelect()
+    });
+  }
+
+  private async restoreAppleAccountFromRecycleBin(
+    tx: Prisma.TransactionClient,
+    id: string,
+    operator?: AuthenticatedUser
+  ) {
+    const record = await tx.appleAccount.findUnique({
+      where: { id },
+      select: this.getDeletedAtSelect()
+    });
+    this.assertSoftDeletedTarget(record, 'Apple account');
+    return tx.appleAccount.update({
+      where: { id },
+      data: { deletedAt: null, updatedByUserId: operator?.id },
+      select: this.getRestoreSummarySelect()
+    });
+  }
+
+  private async restoreAppleAccountSourceChannelFromRecycleBin(
+    tx: Prisma.TransactionClient,
+    id: string,
+    operator?: AuthenticatedUser
+  ) {
+    const record = await tx.appleAccountSourceChannel.findUnique({
+      where: { id },
+      select: this.getDeletedAtSelect()
+    });
+    this.assertSoftDeletedTarget(record, 'Apple account source channel');
+    return tx.appleAccountSourceChannel.update({
+      where: { id },
+      data: { deletedAt: null, updatedByUserId: operator?.id },
+      select: this.getRestoreSummarySelect()
+    });
+  }
+
+  private async restoreAppleServiceFromRecycleBin(
+    tx: Prisma.TransactionClient,
+    id: string,
+    operator?: AuthenticatedUser
+  ) {
+    const record = await tx.appleService.findUnique({
+      where: { id },
+      select: this.getDeletedAtSelect()
+    });
+    this.assertSoftDeletedTarget(record, 'Apple service');
+    return tx.appleService.update({
+      where: { id },
+      data: { deletedAt: null, updatedByUserId: operator?.id },
+      select: this.getRestoreSummarySelect()
+    });
+  }
+
+  private async restoreAppleOfficialPriceSourceFromRecycleBin(
+    tx: Prisma.TransactionClient,
+    id: string,
+    operator?: AuthenticatedUser
+  ) {
+    const record = await tx.appleOfficialPriceSource.findUnique({
+      where: { id },
+      select: this.getDeletedAtSelect()
+    });
+    this.assertSoftDeletedTarget(record, 'Apple official price source');
+    return tx.appleOfficialPriceSource.update({
+      where: { id },
+      data: { deletedAt: null, updatedByUserId: operator?.id },
+      select: this.getRestoreSummarySelect()
+    });
+  }
+
+  private async restoreCodeServiceFromRecycleBin(
+    tx: Prisma.TransactionClient,
+    id: string,
+    operator?: AuthenticatedUser
+  ) {
+    const record = await tx.codeService.findUnique({
+      where: { id },
+      select: this.getDeletedAtSelect()
+    });
+    this.assertSoftDeletedTarget(record, 'code service');
+    return tx.codeService.update({
+      where: { id },
+      data: { deletedAt: null, updatedByUserId: operator?.id },
+      select: this.getRestoreSummarySelect()
+    });
+  }
+
+  private async restoreMessageTemplateFromRecycleBin(
+    tx: Prisma.TransactionClient,
+    id: string,
+    operator?: AuthenticatedUser
+  ) {
+    const record = await tx.messageTemplate.findUnique({
+      where: { id },
+      select: this.getDeletedAtSelect()
+    });
+    this.assertSoftDeletedTarget(record, 'message template');
+    return tx.messageTemplate.update({
+      where: { id },
+      data: { deletedAt: null, updatedByUserId: operator?.id },
+      select: this.getRestoreSummarySelect()
+    });
+  }
+
+  private async restoreNotificationRuleFromRecycleBin(tx: Prisma.TransactionClient, id: string) {
+    const record = await tx.notificationRule.findUnique({
+      where: { id },
+      select: this.getDeletedAtSelect()
+    });
+    this.assertSoftDeletedTarget(record, 'notification rule');
+    return tx.notificationRule.update({
+      where: { id },
+      data: { deletedAt: null },
+      select: this.getRestoreSummarySelect()
+    });
+  }
+
+  private async restoreNotificationTemplateFromRecycleBin(
+    tx: Prisma.TransactionClient,
+    id: string
+  ) {
+    const record = await tx.notificationTemplate.findUnique({
+      where: { id },
+      select: this.getDeletedAtSelect()
+    });
+    this.assertSoftDeletedTarget(record, 'notification template');
+    return tx.notificationTemplate.update({
+      where: { id },
+      data: { deletedAt: null },
+      select: this.getRestoreSummarySelect()
+    });
+  }
+
+  private async restoreTelegramConfigFromRecycleBin(tx: Prisma.TransactionClient, id: string) {
+    const record = await tx.telegramConfig.findUnique({
+      where: { id },
+      select: this.getDeletedAtSelect()
+    });
+    this.assertSoftDeletedTarget(record, 'Telegram config');
+    return tx.telegramConfig.update({
+      where: { id },
+      data: { deletedAt: null },
+      select: this.getRestoreSummarySelect()
+    });
+  }
+
+  private assertSoftDeletedTarget<T extends { deletedAt: Date | null }>(
+    record: T | null,
+    label: string
+  ): asserts record is T {
+    if (!record) throw new NotFoundException(`Recycle bin target ${label} not found`);
+    if (!record.deletedAt) {
+      throw new ConflictException(`Recycle bin target ${label} is not deleted`);
+    }
+  }
+
+  private getDeletedAtSelect() {
+    return { id: true, deletedAt: true };
+  }
+
+  private getRestoreSummarySelect() {
+    return { id: true, deletedAt: true, updatedAt: true };
   }
 
   private async findDictionaryOrThrow(id: string) {
@@ -2950,6 +4462,19 @@ export class DataCenterService {
       return value;
     }
     throw new BadRequestException('status is invalid');
+  }
+
+  private parseInitialJobStatus(value: unknown, jobType: string): DataJobStatus {
+    const status =
+      value === undefined || value === null || value === ''
+        ? 'pending'
+        : this.parseStatus(value, true);
+    if (status !== 'pending') {
+      throw new BadRequestException(
+        `${jobType} must be created as pending; success must be written by a real executor`
+      );
+    }
+    return status;
   }
 
   private parseJobType(value: unknown, strict: true): BackupJobType;

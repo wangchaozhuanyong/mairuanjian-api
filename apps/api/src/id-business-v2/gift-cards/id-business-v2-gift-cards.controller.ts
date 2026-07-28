@@ -1,0 +1,142 @@
+import { Body, Controller, Get, Param, Patch, Post, Query } from '@nestjs/common';
+import { CurrentUser, RequirePermissions } from '../../auth/auth.decorators';
+import type { AuthenticatedUser } from '../../auth/auth.types';
+import { RealtimeService } from '../../realtime/realtime.service';
+import type { ConfirmIdBusinessV2GiftCardCreditDto } from './dto/confirm-id-business-v2-gift-card-credit.dto';
+import type { ReverseIdBusinessV2GiftCardDto } from './dto/reverse-id-business-v2-gift-card.dto';
+import type { UpdateIdBusinessV2GiftCardMetadataDto } from './dto/update-id-business-v2-gift-card-metadata.dto';
+import { IdBusinessV2GiftCardCreditService } from './id-business-v2-gift-card-credit.service';
+import { IdBusinessV2GiftCardRecordsService } from './id-business-v2-gift-card-records.service';
+import { IdBusinessV2GiftCardReversalService } from './id-business-v2-gift-card-reversal.service';
+
+@Controller('id-business-v2/gift-cards')
+export class IdBusinessV2GiftCardsController {
+  constructor(
+    private readonly giftCardCreditService: IdBusinessV2GiftCardCreditService,
+    private readonly giftCardRecordsService: IdBusinessV2GiftCardRecordsService,
+    private readonly giftCardReversalService: IdBusinessV2GiftCardReversalService,
+    private readonly realtimeService: RealtimeService
+  ) {}
+
+  @Get('records')
+  @RequirePermissions('apple.balance.view')
+  listRecords(
+    @Query('page') page?: string,
+    @Query('pageSize') pageSize?: string,
+    @Query('keyword') keyword?: string,
+    @Query('accountId') accountId?: string,
+    @Query('countryOptionId') countryOptionId?: string,
+    @Query('supplierOptionId') supplierOptionId?: string,
+    @Query('status') status?: string,
+    @Query('dateFrom') dateFrom?: string,
+    @Query('dateTo') dateTo?: string,
+    @Query('sortBy') sortBy?: string,
+    @Query('sortOrder') sortOrder?: string
+  ) {
+    return this.giftCardRecordsService.listGiftCards({
+      page,
+      pageSize,
+      keyword,
+      accountId,
+      countryOptionId,
+      supplierOptionId,
+      status,
+      dateFrom,
+      dateTo,
+      sortBy,
+      sortOrder
+    });
+  }
+
+  @Get('balance-ledger')
+  @RequirePermissions('apple.balance.view')
+  listBalanceLedger(
+    @Query('page') page?: string,
+    @Query('pageSize') pageSize?: string,
+    @Query('keyword') keyword?: string,
+    @Query('accountId') accountId?: string,
+    @Query('countryOptionId') countryOptionId?: string,
+    @Query('supplierOptionId') supplierOptionId?: string,
+    @Query('entryType') entryType?: string,
+    @Query('dateFrom') dateFrom?: string,
+    @Query('dateTo') dateTo?: string,
+    @Query('sortBy') sortBy?: string,
+    @Query('sortOrder') sortOrder?: string
+  ) {
+    return this.giftCardRecordsService.listBalanceLedger({
+      page,
+      pageSize,
+      keyword,
+      accountId,
+      countryOptionId,
+      supplierOptionId,
+      entryType,
+      dateFrom,
+      dateTo,
+      sortBy,
+      sortOrder
+    });
+  }
+
+  @Patch(':giftCardId/metadata')
+  @RequirePermissions('apple.balance.adjust')
+  updateMetadata(
+    @Param('giftCardId') giftCardId: string,
+    @Body() dto: UpdateIdBusinessV2GiftCardMetadataDto,
+    @CurrentUser() operator?: AuthenticatedUser
+  ) {
+    return this.giftCardRecordsService.updateMetadata(giftCardId, dto, operator);
+  }
+
+  @Get(':accountId/reversible')
+  @RequirePermissions('apple.balance.view')
+  listReversible(@Param('accountId') accountId: string) {
+    return this.giftCardReversalService.listReversible(accountId);
+  }
+
+  @Post(':accountId/credits')
+  @RequirePermissions('apple.balance.topup')
+  async confirmCredit(
+    @Param('accountId') accountId: string,
+    @Body() dto: ConfirmIdBusinessV2GiftCardCreditDto,
+    @CurrentUser() operator?: AuthenticatedUser
+  ) {
+    const result = await this.giftCardCreditService.confirmCredit(accountId, dto, operator);
+    if (!result.idempotentReplay) {
+      this.realtimeService.publish({
+        type: 'id_business_v2.gift_card.credited',
+        module: 'apple',
+        entity: 'id_business_v2_gift_card',
+        action: 'credited',
+        resourceId: result.giftCard.id,
+        scope: {
+          appleAccountId: accountId
+        }
+      });
+    }
+    return result;
+  }
+
+  @Post(':giftCardId/reversals')
+  @RequirePermissions('apple.balance.adjust')
+  async reverseGiftCard(
+    @Param('giftCardId') giftCardId: string,
+    @Body() dto: ReverseIdBusinessV2GiftCardDto,
+    @CurrentUser() operator?: AuthenticatedUser
+  ) {
+    const result = await this.giftCardReversalService.reverse(giftCardId, dto, operator);
+    if (!result.idempotentReplay) {
+      this.realtimeService.publish({
+        type: `id_business_v2.gift_card.${result.action}`,
+        module: 'apple',
+        entity: 'id_business_v2_gift_card',
+        action: result.action,
+        resourceId: result.giftCard.id,
+        scope: {
+          appleAccountId: result.account.id
+        }
+      });
+    }
+    return result;
+  }
+}

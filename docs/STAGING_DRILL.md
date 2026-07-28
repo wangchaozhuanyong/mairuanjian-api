@@ -61,21 +61,21 @@ npm run prod:config
 npm run prisma:migrate:deploy
 npm run prisma:seed
 BASE_URL=https://staging.example.com npm run prod:smoke
-REQUIRE_PROD_ENV=1 npm run acceptance:launch
+REQUIRE_PROD_ENV=1 REQUIRE_MANUAL_GATES=1 npm run acceptance:launch
 npm run git:readiness
 ```
 
 执行记录：
 
-| 命令                                           | 结果   | 时间   | 备注 |
-| ---------------------------------------------- | ------ | ------ | ---- |
-| `npm run prod:env:check`                       | 待执行 | 待填写 |      |
-| `npm run prod:config`                          | 待执行 | 待填写 |      |
-| `npm run prisma:migrate:deploy`                | 待执行 | 待填写 |      |
-| `npm run prisma:seed`                          | 待执行 | 待填写 |      |
-| `BASE_URL=<staging> npm run prod:smoke`        | 待执行 | 待填写 |      |
-| `REQUIRE_PROD_ENV=1 npm run acceptance:launch` | 待执行 | 待填写 |      |
-| `npm run git:readiness`                        | 待执行 | 待填写 |      |
+| 命令                                                                  | 结果   | 时间   | 备注 |
+| --------------------------------------------------------------------- | ------ | ------ | ---- |
+| `npm run prod:env:check`                                              | 待执行 | 待填写 |      |
+| `npm run prod:config`                                                 | 待执行 | 待填写 |      |
+| `npm run prisma:migrate:deploy`                                       | 待执行 | 待填写 |      |
+| `npm run prisma:seed`                                                 | 待执行 | 待填写 |      |
+| `BASE_URL=<staging> npm run prod:smoke`                               | 待执行 | 待填写 |      |
+| `REQUIRE_PROD_ENV=1 REQUIRE_MANUAL_GATES=1 npm run acceptance:launch` | 待执行 | 待填写 |      |
+| `npm run git:readiness`                                               | 待执行 | 待填写 |      |
 
 ## 6. 业务验收记录
 
@@ -89,13 +89,14 @@ Apple ID 代充业务：
 - [ ] 生成续费任务、操作计划和待办。
 - [ ] 验证敏感字段查看权限、原因和审计日志。
 
-兑换码自动发货业务：
+兑换码半自动与外部发货业务：
 
 - [ ] 创建兑换码业务设置和平台映射。
 - [ ] 批量导入兑换码并验证去重。
 - [ ] 创建平台订单并匹配兑换码。
-- [ ] 执行发货并验证防重复发货。
-- [ ] 执行售后补发并验证损耗成本。
+- [ ] 执行人工确认发货，并验证防重复发货和审计记录。
+- [ ] 如已配置外部发货 Adapter，执行外部发货并验证真实 HTTP 成功回执；未配置时明确记录为未验收。
+- [ ] 执行售后补发并验证损耗成本、外部补发证据或人工确认记录。
 - [ ] 查看库存和利润报表。
 
 系统能力：

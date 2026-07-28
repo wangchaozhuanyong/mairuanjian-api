@@ -3,7 +3,9 @@ import { CurrentUser, RequirePermissions } from '../auth/auth.decorators';
 import type { AuthenticatedUser } from '../auth/auth.types';
 import { RealtimeService } from '../realtime/realtime.service';
 import { CodeAfterSalesService } from './code-after-sales.service';
+import type { CompleteCodeAfterSaleDto } from './dto/complete-code-after-sale.dto';
 import type { CreateCodeAfterSaleDto } from './dto/create-code-after-sale.dto';
+import type { DeliverCodeAfterSaleExternalDto } from './dto/deliver-code-after-sale-external.dto';
 import type { ReissueCodeAfterSaleDto } from './dto/reissue-code-after-sale.dto';
 
 @Controller('codes/after-sales')
@@ -63,9 +65,25 @@ export class CodeAfterSalesController {
 
   @Post(':id/complete')
   @RequirePermissions('code.after_sale.manage')
-  async complete(@Param('id') id: string, @CurrentUser() operator?: AuthenticatedUser) {
-    const afterSale = await this.codeAfterSalesService.complete(id, operator);
+  async complete(
+    @Param('id') id: string,
+    @Body() dto: CompleteCodeAfterSaleDto = {},
+    @CurrentUser() operator?: AuthenticatedUser
+  ) {
+    const afterSale = await this.codeAfterSalesService.complete(id, dto, operator);
     this.publishAfterSaleEvent('codes.after_sale.completed', 'completed', afterSale.id);
+    return afterSale;
+  }
+
+  @Post(':id/deliver-external')
+  @RequirePermissions('code.after_sale.manage')
+  async deliverExternal(
+    @Param('id') id: string,
+    @Body() dto: DeliverCodeAfterSaleExternalDto,
+    @CurrentUser() operator?: AuthenticatedUser
+  ) {
+    const afterSale = await this.codeAfterSalesService.deliverExternal(id, dto, operator);
+    this.publishAfterSaleEvent('codes.after_sale.external_reissued', 'external_reissued', id);
     return afterSale;
   }
 

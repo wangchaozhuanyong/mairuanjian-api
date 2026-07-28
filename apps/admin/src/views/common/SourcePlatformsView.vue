@@ -162,10 +162,13 @@
         >
           <template #default="{ row }">{{ formatDate(row.updatedAt) }}</template>
         </el-table-column>
-        <el-table-column label="操作" width="170" fixed="right">
+        <el-table-column label="操作" width="260" fixed="right">
           <template #default="{ row }">
             <div class="table-action-group">
               <AppButton size="small" variant="ghost" @click="openEdit(row)">编辑</AppButton>
+              <AppButton size="small" variant="soft" @click="openDeliveryAdapter(row)">
+                发货接口
+              </AppButton>
               <AppButton
                 size="small"
                 variant="danger"
@@ -209,6 +212,9 @@
 
           <div class="mobile-record-card__actions">
             <AppButton size="small" variant="ghost" @click="openEdit(platform)">编辑</AppButton>
+            <AppButton size="small" variant="soft" @click="openDeliveryAdapter(platform)">
+              发货接口
+            </AppButton>
             <AppButton
               size="small"
               variant="danger"
@@ -1314,7 +1320,9 @@
         <PanelTitleHelp
           title="兑换码业务发货模式"
           :help="[
-            '这里管兑换码业务设置里的发货模式，比如自动、半自动、手工。',
+            '这里管兑换码业务设置里的发货模式；半自动/手工可直接使用，auto 是有条件真自动。',
+            'auto 会在锁码后调用来源平台真实外部发货接口；启用前必须先在来源平台配置真实 URL、鉴权和成功回执。',
+            '没有当前 Adapter 配置之后的真实 HTTP 2xx 成功回执日志时，业务设置不能切到 auto。',
             '这些模式和后端业务规则绑定，所以只支持改显示名称、排序和启停，不随便新增系统不认识的模式。'
           ]"
         />
@@ -1498,6 +1506,147 @@
       <template #footer>
         <AppButton @click="dialogVisible = false">取消</AppButton>
         <AppButton variant="primary" :loading="saving" @click="savePlatform">保存</AppButton>
+      </template>
+    </el-dialog>
+
+    <el-dialog
+      v-model="deliveryAdapterDialogVisible"
+      :title="`外部发货接口 · ${deliveryAdapterPlatform?.name ?? ''}`"
+      width="min(620px, calc(100vw - 24px))"
+    >
+      <div class="apple-core-alert apple-core-alert--orange">
+        <StatusChip tone="orange">真实发货</StatusChip>
+        <div>
+          <strong>只有平台接口返回成功，兑换码订单才会自动标记已发货</strong>
+          <p>
+            缺少
+            URL、Token、示例域名、接口返回失败或缺少明确成功字段时，订单会保持失败/待处理状态，不会伪装成功。
+          </p>
+        </div>
+      </div>
+      <div v-if="deliveryAdapterConfig" class="auth-summary">
+        <StatusChip :tone="deliveryAdapterConfig.configured ? 'green' : 'orange'" dot>
+          {{ deliveryAdapterConfig.configured ? '已配置发货接口' : '未配置发货接口' }}
+        </StatusChip>
+        <span>Token 尾号：{{ deliveryAdapterConfig.accessTokenTail || '-' }}</span>
+        <span>
+          重试：{{ deliveryAdapterConfig.retryMaxAttempts }} 次 /
+          {{ deliveryAdapterConfig.retryDelayMs }} ms
+        </span>
+        <span>
+          限流：{{
+            deliveryAdapterConfig.rateLimitMaxPerMinute > 0
+              ? `${deliveryAdapterConfig.rateLimitMaxPerMinute} 笔/分钟`
+              : '不限制'
+          }}
+        </span>
+        <span>更新时间：{{ formatDate(deliveryAdapterConfig.updatedAt) }}</span>
+      </div>
+      <el-form v-loading="deliveryAdapterLoading" :model="deliveryAdapterForm" label-position="top">
+        <el-form-item>
+          <template #label>
+            <FieldHelpLabel
+              label="发货接口 URL"
+              purpose="系统确认外部发货时会真实 POST 到这个地址，平台返回明确成功字段后才写已发货。"
+              example="填写平台开放接口或你自己的中转 Adapter 地址；回执需包含 success:true、ok:true、delivered/completed 等成功字段；example.com / example.net / example.org 只能作为草稿，执行时会被拦截。"
+            />
+          </template>
+          <el-input
+            v-model.trim="deliveryAdapterForm.endpointUrl"
+            placeholder="例如：https://open.platform-vendor.com/orders/deliver"
+          />
+        </el-form-item>
+        <el-form-item>
+          <template #label>
+            <FieldHelpLabel
+              label="鉴权方式"
+              purpose="控制系统调用发货接口时怎样带上调用凭证。"
+              example="多数 HTTP Adapter 可选 Bearer Token；内部受控接口可选无鉴权。"
+            />
+          </template>
+          <el-select v-model="deliveryAdapterForm.authMode" class="full-input">
+            <el-option
+              v-for="option in deliveryAdapterAuthModeOptions"
+              :key="option.value"
+              :label="option.label"
+              :value="option.value"
+            />
+          </el-select>
+        </el-form-item>
+        <div class="inline-form-grid">
+          <el-form-item>
+            <template #label>
+              <FieldHelpLabel
+                label="最大请求次数"
+                purpose="网络错误、超时、HTTP 408、429 或 5xx 时最多真实请求多少次；平台明确失败或缺少成功回执不会重试。"
+                example="建议 1-3 次，最高 5 次。每次请求都会写入平台接口日志。"
+              />
+            </template>
+            <el-input-number
+              v-model="deliveryAdapterForm.retryMaxAttempts"
+              class="full-input"
+              :min="1"
+              :max="5"
+              :step="1"
+              step-strictly
+            />
+          </el-form-item>
+          <el-form-item>
+            <template #label>
+              <FieldHelpLabel
+                label="重试间隔 ms"
+                purpose="可重试失败后等待多久再请求下一次。"
+                example="默认 1000 ms，最高 30000 ms；填 0 表示立即重试。"
+              />
+            </template>
+            <el-input-number
+              v-model="deliveryAdapterForm.retryDelayMs"
+              class="full-input"
+              :min="0"
+              :max="30000"
+              :step="500"
+              step-strictly
+            />
+          </el-form-item>
+        </div>
+        <el-form-item>
+          <template #label>
+            <FieldHelpLabel
+              label="每分钟最大发货数"
+              purpose="后端会用数据库事务预占用最近 60 秒发货名额，超过后直接拦截，不解密完整兑换码，也不请求外部平台。"
+              example="填 0 表示不限制；普通平台建议按开放接口限额设置，例如 30 或 60。"
+            />
+          </template>
+          <el-input-number
+            v-model="deliveryAdapterForm.rateLimitMaxPerMinute"
+            class="full-input"
+            :min="0"
+            :max="600"
+            :step="5"
+            step-strictly
+          />
+        </el-form-item>
+        <el-form-item>
+          <template #label>
+            <FieldHelpLabel
+              label="Access Token"
+              purpose="调用外部发货接口使用的凭证，会加密保存，编辑时不填表示保留原 Token。"
+              example="Bearer 模式会放到 Authorization 头，X-API-Key 模式会放到 x-api-key 头。"
+            />
+          </template>
+          <el-input
+            v-model.trim="deliveryAdapterForm.accessToken"
+            placeholder="不填写则保留原 Token"
+            show-password
+          />
+        </el-form-item>
+        <el-checkbox v-model="deliveryAdapterForm.clearAccessToken">清空已保存 Token</el-checkbox>
+      </el-form>
+      <template #footer>
+        <AppButton @click="deliveryAdapterDialogVisible = false">取消</AppButton>
+        <AppButton variant="primary" :loading="deliveryAdapterSaving" @click="saveDeliveryAdapter">
+          保存接口
+        </AppButton>
       </template>
     </el-dialog>
 
@@ -2059,7 +2208,7 @@
             <FieldHelpLabel
               label="模式代码"
               purpose="发货模式的系统代码，用于业务规则识别，通常不允许手动修改。"
-              example="auto 表示自动，semi_auto 表示半自动，manual 表示手工。"
+              example="auto 表示锁码后调用真实外部发货 Adapter；semi_auto 和 manual 分别用于半自动与手工发货。"
             />
           </template>
           <el-input v-model="deliveryModeForm.code" disabled />
@@ -2069,7 +2218,7 @@
             <FieldHelpLabel
               label="显示名称"
               purpose="员工在兑换码业务设置里看到的发货模式名称。"
-              example="可以填自动、半自动、手工。"
+              example="auto 建议显示为自动外部发货；没有真实平台接口时应选择半自动或手工。"
             />
           </template>
           <el-input v-model.trim="deliveryModeForm.label" placeholder="例如 半自动" />
@@ -2089,8 +2238,8 @@
             <template #label>
               <FieldHelpLabel
                 label="状态"
-                purpose="控制这种发货模式是否还能被新业务选择。"
-                example="正在使用选启用，暂时不让选就停用。"
+                purpose="只控制这种发货模式是否还能被新业务选择；启用 auto 不等于外部发货能力已验收。"
+                example="auto 即使启用，也必须通过平台映射、真实 Adapter 和 HTTP 2xx 成功回执后才能切换业务设置。"
               />
             </template>
             <el-radio-group v-model="deliveryModeForm.status">
@@ -2104,7 +2253,7 @@
             <FieldHelpLabel
               label="备注"
               purpose="记录这种发货模式适合什么业务，方便员工选择。"
-              example="可以写平台可自动处理时用自动，需要人工确认时用半自动。"
+              example="可以写需要人工确认时用半自动；auto 等外部平台发货 Adapter 接入后再开放。"
             />
           </template>
           <el-input v-model="deliveryModeForm.remark" type="textarea" :rows="3" />
@@ -2350,6 +2499,7 @@ import type {
   PageResult,
   AppleService,
   SourcePlatform,
+  SourcePlatformDeliveryAdapterConfig,
   TableDensity,
   UserTableView
 } from '@/types/system';
@@ -2498,6 +2648,8 @@ const methodLoading = ref(false);
 const methodSaving = ref(false);
 const deliveryModeLoading = ref(false);
 const deliveryModeSaving = ref(false);
+const deliveryAdapterLoading = ref(false);
+const deliveryAdapterSaving = ref(false);
 const deletingPlatformId = ref('');
 const deletingDictionaryId = ref('');
 const updatingTagId = ref('');
@@ -2517,7 +2669,10 @@ const systemOptionDialogVisible = ref(false);
 const regionDialogVisible = ref(false);
 const methodDialogVisible = ref(false);
 const deliveryModeDialogVisible = ref(false);
+const deliveryAdapterDialogVisible = ref(false);
 const editingPlatform = ref<SourcePlatform | null>(null);
+const deliveryAdapterPlatform = ref<SourcePlatform | null>(null);
+const deliveryAdapterConfig = ref<SourcePlatformDeliveryAdapterConfig | null>(null);
 const editingTag = ref<DataDictionary | null>(null);
 const editingCategory = ref<DataDictionary | null>(null);
 const editingCategoryService = ref<AppleService | null>(null);
@@ -2587,6 +2742,15 @@ const categoryUsageCounts = ref<Record<string, number>>({});
 const categoryOrderOptionCounts = ref<Record<string, number>>({});
 const categoryServicesDialogVisible = ref(false);
 const categoryServiceDialogVisible = ref(false);
+
+const deliveryAdapterAuthModeOptions: Array<{
+  label: string;
+  value: SourcePlatformDeliveryAdapterConfig['authMode'];
+}> = [
+  { label: 'Bearer Token', value: 'bearer' },
+  { label: 'X-API-Key', value: 'x_api_key' },
+  { label: '无鉴权', value: 'none' }
+];
 const categoryServicesLoading = ref(false);
 const categoryServiceSavingId = ref('');
 const categoryServiceDeletingId = ref('');
@@ -2675,6 +2839,16 @@ const form = reactive({
   feeFixed: '0',
   status: 'active' as 'active' | 'disabled',
   remark: ''
+});
+
+const deliveryAdapterForm = reactive({
+  endpointUrl: '',
+  authMode: 'bearer' as SourcePlatformDeliveryAdapterConfig['authMode'],
+  retryMaxAttempts: 1,
+  retryDelayMs: 1000,
+  rateLimitMaxPerMinute: 0,
+  accessToken: '',
+  clearAccessToken: false
 });
 
 const tagForm = reactive({
@@ -2910,6 +3084,10 @@ function getAppleRegionLabel(region: DataDictionary) {
 function getAppleRegionCurrencySummary(region: DataDictionary) {
   const option = getAppleRegionOption(region);
   return formatAppleRegionCurrencyLabel(option.code, option.currency, [option]);
+}
+
+function isAutoCodeServiceDeliveryModeCode(code?: string | null) {
+  return code === 'auto';
 }
 
 function getAppleRegionDialCode(region: DataDictionary) {
@@ -4042,6 +4220,33 @@ function openEdit(platform: SourcePlatform) {
   dialogVisible.value = true;
 }
 
+function fillDeliveryAdapterForm(config: SourcePlatformDeliveryAdapterConfig | null) {
+  deliveryAdapterForm.endpointUrl = config?.endpointUrl ?? '';
+  deliveryAdapterForm.authMode = config?.authMode ?? 'bearer';
+  deliveryAdapterForm.retryMaxAttempts = config?.retryMaxAttempts ?? 1;
+  deliveryAdapterForm.retryDelayMs = config?.retryDelayMs ?? 1000;
+  deliveryAdapterForm.rateLimitMaxPerMinute = config?.rateLimitMaxPerMinute ?? 0;
+  deliveryAdapterForm.accessToken = '';
+  deliveryAdapterForm.clearAccessToken = false;
+}
+
+async function openDeliveryAdapter(platform: SourcePlatform) {
+  deliveryAdapterPlatform.value = platform;
+  deliveryAdapterConfig.value = null;
+  fillDeliveryAdapterForm(null);
+  deliveryAdapterDialogVisible.value = true;
+  deliveryAdapterLoading.value = true;
+  try {
+    const config = await sourcePlatformsApi.getDeliveryAdapter(platform.id);
+    deliveryAdapterConfig.value = config;
+    fillDeliveryAdapterForm(config);
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : '加载发货接口配置失败');
+  } finally {
+    deliveryAdapterLoading.value = false;
+  }
+}
+
 function resetTagForm() {
   tagForm.label = '';
   tagForm.sortOrder = 0;
@@ -4197,13 +4402,41 @@ async function savePlatform() {
       await sourcePlatformsApi.create(payload);
     }
 
-    ElMessage.success('来源平台已保存');
+    ElMessage.info(
+      '来源平台资料已保存；只更新本系统来源和手续费配置，不代表平台授权、订单、发货或退款 API 已接通'
+    );
     dialogVisible.value = false;
     await loadPlatforms({ force: true });
   } catch (error) {
     ElMessage.error(error instanceof Error ? error.message : '保存来源平台失败');
   } finally {
     saving.value = false;
+  }
+}
+
+async function saveDeliveryAdapter() {
+  if (!deliveryAdapterPlatform.value) return;
+
+  deliveryAdapterSaving.value = true;
+  try {
+    const config = await sourcePlatformsApi.saveDeliveryAdapter(deliveryAdapterPlatform.value.id, {
+      endpointUrl: deliveryAdapterForm.endpointUrl || null,
+      authMode: deliveryAdapterForm.authMode,
+      retryMaxAttempts: deliveryAdapterForm.retryMaxAttempts,
+      retryDelayMs: deliveryAdapterForm.retryDelayMs,
+      rateLimitMaxPerMinute: deliveryAdapterForm.rateLimitMaxPerMinute,
+      accessToken: deliveryAdapterForm.accessToken || undefined,
+      clearAccessToken: deliveryAdapterForm.clearAccessToken
+    });
+    deliveryAdapterConfig.value = config;
+    fillDeliveryAdapterForm(config);
+    ElMessage.info(
+      '外部发货接口参数已保存；这不代表 auto 可用，仍需当前配置后的真实 HTTP 2xx 成功回执证据'
+    );
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : '保存发货接口配置失败');
+  } finally {
+    deliveryAdapterSaving.value = false;
   }
 }
 
@@ -4337,7 +4570,9 @@ async function saveCategoryService() {
       remark: categoryServiceForm.remark.trim() || null
     });
 
-    ElMessage.success('业务已保存');
+    ElMessage.info(
+      '业务已保存；只更新本系统 Apple ID 业务资料，不会同步 Apple 官网或触发官方价格采集'
+    );
     categoryServiceDialogVisible.value = false;
     invalidateAppleServiceConsumers();
     await Promise.all([
@@ -4924,7 +5159,7 @@ async function saveCodeDeliveryMethod() {
       remark: methodForm.remark.trim() || null
     });
 
-    ElMessage.success('兑换码发货方式已保存');
+    ElMessage.info('兑换码发货方式选项已保存；只更新发货/补发可选项，不会调用外部平台或确认发货');
     methodDialogVisible.value = false;
     await loadCodeDeliveryMethods({ force: true });
   } catch (error) {
@@ -4955,7 +5190,9 @@ async function toggleCodeDeliveryMethodStatus(method: DataDictionary) {
     await dataCenterApi.updateDictionary(method.id, {
       status: nextStatus
     });
-    ElMessage.success(`兑换码发货方式已${actionLabel}`);
+    ElMessage.info(
+      `兑换码发货方式选项已${actionLabel}；只更新发货/补发可选项，不会调用外部平台或确认发货`
+    );
     await loadCodeDeliveryMethods({ force: true });
   } catch (error) {
     if (error !== 'cancel' && error !== 'close') {
@@ -4972,6 +5209,7 @@ async function saveCodeServiceDeliveryMode() {
     return;
   }
 
+  const isAutoMode = isAutoCodeServiceDeliveryModeCode(editingDeliveryMode.value.code);
   deliveryModeSaving.value = true;
   try {
     await dataCenterApi.updateDictionary(editingDeliveryMode.value.id, {
@@ -4982,7 +5220,13 @@ async function saveCodeServiceDeliveryMode() {
       remark: deliveryModeForm.remark.trim() || null
     });
 
-    ElMessage.success('兑换码业务发货模式已保存');
+    if (isAutoMode) {
+      ElMessage.info(
+        '自动外部发货模式字典已保存；业务切换 auto 仍需平台映射、真实 Adapter 和当前 HTTP 2xx 成功回执证据'
+      );
+    } else {
+      ElMessage.info('兑换码业务发货模式字典已保存；只更新可选项，不会调用外部平台发货');
+    }
     deliveryModeDialogVisible.value = false;
     await loadCodeServiceDeliveryModes({ force: true });
   } catch (error) {
@@ -4995,11 +5239,14 @@ async function saveCodeServiceDeliveryMode() {
 async function toggleCodeServiceDeliveryModeStatus(mode: DataDictionary) {
   const nextStatus: DataDictionaryStatus = mode.status === 'active' ? 'disabled' : 'active';
   const actionLabel = nextStatus === 'active' ? '启用' : '停用';
+  const isAutoMode = isAutoCodeServiceDeliveryModeCode(mode.code);
 
   try {
     await ElMessageBox.confirm(
       nextStatus === 'active'
-        ? `确认启用“${mode.label}”？启用后兑换码业务设置可以选择这个发货模式。`
+        ? isAutoMode
+          ? `确认启用“${mode.label}”？这只会开放 auto 字典选项；业务切换 auto 仍需平台映射、真实 Adapter 和当前 HTTP 2xx 成功回执证据。`
+          : `确认启用“${mode.label}”？启用后兑换码业务设置可以选择这个发货模式。`
         : `确认停用“${mode.label}”？停用后不会再出现在兑换码业务设置下拉里，历史业务不受影响。`,
       `${actionLabel}兑换码业务发货模式`,
       {
@@ -5013,7 +5260,15 @@ async function toggleCodeServiceDeliveryModeStatus(mode: DataDictionary) {
     await dataCenterApi.updateDictionary(mode.id, {
       status: nextStatus
     });
-    ElMessage.success(`兑换码业务发货模式已${actionLabel}`);
+    if (isAutoMode && nextStatus === 'active') {
+      ElMessage.info(
+        '自动外部发货模式字典已启用；这不代表外部平台发货已可用，仍需平台映射、真实 Adapter 和 HTTP 2xx 成功回执证据'
+      );
+    } else if (isAutoMode) {
+      ElMessage.info('自动外部发货模式字典已停用；只隐藏 auto 可选项，不会取消历史发货记录');
+    } else {
+      ElMessage.info(`兑换码业务发货模式字典已${actionLabel}；只更新可选项，不会调用外部平台发货`);
+    }
     await loadCodeServiceDeliveryModes({ force: true });
   } catch (error) {
     if (error !== 'cancel' && error !== 'close') {
@@ -5164,6 +5419,22 @@ onBeforeUnmount(stopRealtimeRefresh);
   width: 100%;
 }
 
+.auth-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  padding: 10px 0 14px;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.inline-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
 .category-service-period-fields {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
@@ -5193,6 +5464,10 @@ onBeforeUnmount(stopRealtimeRefresh);
   }
 
   .category-service-period-fields {
+    grid-template-columns: 1fr;
+  }
+
+  .inline-form-grid {
     grid-template-columns: 1fr;
   }
 }

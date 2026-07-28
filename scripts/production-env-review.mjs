@@ -3,20 +3,34 @@ import { existsSync, readFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 
 const envFile = process.argv[2] ?? process.env.PROD_ENV_FILE ?? '.env.production';
-const placeholderPattern = /^(change_me|replace_with)/i;
-const weakValuePattern = /(change_me|replace_with|example\.com|localhost|127\.0\.0\.1)/i;
+const placeholderPattern = /^(change_me|replace_with|placeholder|your[-_]?)/i;
+const weakValuePattern =
+  /(change_me|replace_with|placeholder|your[-_]?domain|example\.(com|net|org)|localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\]|::1|\.test(?::|\/|$)|\.invalid(?::|\/|$))/i;
 const publicKeys = [
   'NODE_ENV',
   'APP_PUBLIC_URL',
   'CORS_ORIGIN',
   'FIRST_RELEASE_MODE',
-  'POSTGRES_DB',
-  'POSTGRES_USER',
   'MINIO_BUCKET',
-  'VITE_APP_TITLE'
+  'VITE_APP_TITLE',
+  'FULL_AUTOMATION_SMOKE_INPUT_DIR'
 ];
+const automationRuntimeKeys = [
+  ['APPLE_WEB_CHECK_WORKER_ENABLED', 'true'],
+  ['APPLE_WEB_CHECK_DEDICATED_WORKER_ENABLED', 'false'],
+  ['APPLE_WEB_CHECK_PROCESS_ROLE', 'api'],
+  ['APPLE_WEB_CHECK_GATEWAY_REGIONS', null],
+  ['APPLE_ACTION_WORKER_DISABLED', 'false'],
+  ['APPLE_ACTION_WORKER_COMMAND', null],
+  ['APPLE_ACTION_WORKER_ARGS', null],
+  ['APPLE_ACTION_WORKER_STRICT', 'false'],
+  ['APPLE_BALANCE_WORKER_DISABLED', 'false'],
+  ['APPLE_BALANCE_WORKER_COMMAND', null],
+  ['APPLE_BALANCE_WORKER_ARGS', null],
+  ['APPLE_BALANCE_WORKER_STRICT', 'false']
+];
+const automationEndpointKeys = ['APPLE_WEB_CHECK_PROXY_SERVER', 'APPLE_WEB_CHECK_SING_BOX_API_URL'];
 const secretKeys = new Map([
-  ['POSTGRES_PASSWORD', 16],
   ['JWT_SECRET', 32],
   ['FIELD_ENCRYPTION_KEY', 32],
   ['HASH_SECRET', 32],
@@ -65,9 +79,35 @@ function hasWeakValue(value) {
 
 function publicStatus(env, key) {
   const value = env.get(key);
+  if (key === 'FULL_AUTOMATION_SMOKE_INPUT_DIR' && (value === undefined || value === '')) {
+    return { status: 'default', value: '/secure' };
+  }
   if (value === undefined || value === '') return { status: 'missing', value: '-' };
   if (hasWeakValue(value)) return { status: 'needs-real-value', value };
   return { status: 'ok', value };
+}
+
+function runtimeStatus(env, key, defaultValue = null) {
+  const value = env.get(key);
+  if (value === undefined || value === '') {
+    return defaultValue === null
+      ? { status: 'missing', value: '-' }
+      : { status: 'default', value: defaultValue };
+  }
+  if (hasWeakValue(value)) return { status: 'needs-real-value', value };
+  return { status: 'ok', value };
+}
+
+function runtimeEndpointStatus(env, key) {
+  const value = env.get(key);
+  if (value === undefined || value === '') return { status: 'missing', detail: 'not configured' };
+  if (
+    placeholderPattern.test(value) ||
+    /example\.(com|net|org)|\.test(?::|\/|$)|\.invalid(?::|\/|$)/i.test(value)
+  ) {
+    return { status: 'needs-real-value', detail: 'configured but placeholder-like' };
+  }
+  return { status: 'configured', detail: 'set; value hidden' };
 }
 
 function secretStatus(env, key, minLength) {
@@ -86,6 +126,31 @@ function secretStatus(env, key, minLength) {
     status: issues.length ? 'needs-rotation' : 'ok',
     detail: issues.length ? issues.join(', ') : `set, length ${value.length}`
   };
+}
+
+function databaseStatus(env) {
+  const value = env.get('DATABASE_URL');
+  if (!value) return { status: 'missing', detail: 'not configured' };
+
+  try {
+    const url = new URL(value);
+    const projectRef =
+      url.username.split('.')[1] ??
+      url.hostname.match(/^db\.([^.]+)\.supabase\.co$/i)?.[1] ??
+      'unknown';
+    const isSupabase =
+      url.hostname.endsWith('.supabase.co') || url.hostname.endsWith('.supabase.com');
+    const isRetiredProject = /uperydhdwgzvakyskask/i.test(value);
+    const secure = url.searchParams.get('sslmode') === 'require';
+
+    return {
+      status:
+        isSupabase && !isRetiredProject && secure && Boolean(url.password) ? 'ok' : 'needs-fix',
+      detail: `host=${url.hostname} project=${projectRef} sslmode=${url.searchParams.get('sslmode') ?? 'missing'} password=${url.password ? 'set' : 'missing'}`
+    };
+  } catch {
+    return { status: 'invalid', detail: 'unparseable URL' };
+  }
 }
 
 function printValidation(result) {
@@ -117,12 +182,30 @@ function main() {
   const validation = runValidation();
   printValidation(validation);
 
+  const database = databaseStatus(env);
+  console.log();
+  console.log('Database target');
+  console.log('---------------');
+  console.log(`DATABASE_URL: ${database.status} | ${database.detail}`);
+
   console.log();
   console.log('Public values');
   console.log('-------------');
   for (const key of publicKeys) {
     const status = publicStatus(env, key);
     console.log(`${key}: ${status.status} | ${status.value}`);
+  }
+
+  console.log();
+  console.log('Automation runtime values');
+  console.log('-------------------------');
+  for (const [key, defaultValue] of automationRuntimeKeys) {
+    const status = runtimeStatus(env, key, defaultValue);
+    console.log(`${key}: ${status.status} | ${status.value}`);
+  }
+  for (const key of automationEndpointKeys) {
+    const status = runtimeEndpointStatus(env, key);
+    console.log(`${key}: ${status.status} | ${status.detail}`);
   }
 
   console.log();

@@ -1615,6 +1615,10 @@ type OfficialProviderCatalogOption = Pick<
 > &
   Partial<Pick<AppleOfficialPriceProviderCatalogProvider, 'regions' | 'sourceUrl'>>;
 
+type OfficialPriceSourceCheckResult = Awaited<
+  ReturnType<typeof appleOfficialPricesApi.checkSource>
+>;
+
 interface BulkRemoveOfficialRecordsOptions<TRecord extends { id: string }> {
   rows: TRecord[];
   deleteKey: string;
@@ -3715,7 +3719,9 @@ async function saveGlobalBalanceRule() {
     });
     globalBalanceRuleForm.ruleType = rule.ruleType;
     globalBalanceRuleForm.ruleValue = rule.ruleValue;
-    ElMessage.success('Apple 余额价全局规则已保存');
+    ElMessage.info(
+      'Apple 余额价全局规则已保存；只影响系统报价计算，不会同步 Apple 官网或采集官方价格'
+    );
     invalidateAppleServiceConsumers();
     await loadServices({ force: true, dedupeMs: 0 });
   } catch (error) {
@@ -4066,7 +4072,7 @@ async function saveOfficialSource() {
       await appleOfficialPricesApi.createSource(payload);
     }
 
-    ElMessage.success('官方价格来源已保存');
+    ElMessage.info('官方价格来源已保存；只是采集配置，未立即采集价格或同步业务价格');
     officialSourceDialogVisible.value = false;
     await loadOfficialPricePanel();
   } catch (error) {
@@ -4441,6 +4447,59 @@ function openOfficialCheckDialog(source?: AppleOfficialPriceSource) {
   officialCheckDialogVisible.value = true;
 }
 
+function notifyOfficialSourceCheckResult(result: OfficialPriceSourceCheckResult) {
+  if (result.status === 'manual_required') {
+    ElMessage.warning(result.message || '没有采集到可用价格，已转人工确认');
+    return;
+  }
+
+  if (result.reviewCount > 0) {
+    ElMessage.warning(result.message || `发现 ${result.reviewCount} 条官方价格变化，等待人工确认`);
+    return;
+  }
+
+  if (result.snapshotCount > 0) {
+    ElMessage.success(`已生成 ${result.snapshotCount} 条官方价格快照，未自动改业务价格`);
+    return;
+  }
+
+  ElMessage.info(result.message || '本次没有生成新的官方价格快照或待确认变化');
+}
+
+function notifyOfficialPriceBatchStarted(
+  batch: AppleOfficialPriceCheckBatch & { reused?: boolean }
+) {
+  if (batch.reused) {
+    ElMessage.warning(batch.message || '已有相同供应商/地区的采集批次正在执行');
+    return;
+  }
+
+  if (batch.status === 'failed') {
+    ElMessage.error(batch.errorMessage || batch.message || '官方价格采集批次创建失败');
+    return;
+  }
+
+  if (batch.status === 'waiting_manual_verify' || batch.manualRequiredCount > 0) {
+    ElMessage.warning(batch.message || '官方价格采集批次需要人工确认，不能当作采集成功');
+    return;
+  }
+
+  if (batch.status === 'success') {
+    if (batch.reviewCount > 0) {
+      ElMessage.warning(`官方价格批次完成，发现 ${batch.reviewCount} 条变化，等待人工确认`);
+      return;
+    }
+    if (batch.snapshotCount > 0) {
+      ElMessage.success(`官方价格批次完成，已生成 ${batch.snapshotCount} 条快照`);
+      return;
+    }
+    ElMessage.info(batch.message || '官方价格批次完成，但没有生成新的快照或待确认变化');
+    return;
+  }
+
+  ElMessage.info(batch.message || '官方价格采集批次已创建，等待执行结果；完成前不代表已采集成功');
+}
+
 async function handleOfficialSourceCheck(source?: AppleOfficialPriceSource) {
   if (!source) return;
   if (source.collectMethod === 'manual') {
@@ -4451,14 +4510,15 @@ async function handleOfficialSourceCheck(source?: AppleOfficialPriceSource) {
   const confirmed = await confirmAction({
     title: '确认采集该官方来源？',
     actionName: '采集官方价格来源',
-    description: '系统会访问该官方来源并生成待确认变化，不会直接覆盖业务价格。',
+    description:
+      '系统会访问该官方来源并解析页面/API价格；内置目录只做人工核对参考，不会当作采集成功。',
     impact: [
       `来源：${source.name}`,
       `供应商：${getProviderLabel(source.provider)}`,
       `地区/币种：${getOfficialSourceRegionSummary(source)}`
     ],
     expectedCount: '1 个官方来源',
-    riskNotes: '官网可能访问失败、返回空结果或转人工确认。',
+    riskNotes: '官网可能访问失败、返回空结果或转人工确认；未解析到真实价格时不会用目录价写成功。',
     risk: 'normal',
     confirmButtonText: '确认采集该来源',
     cancelButtonText: '取消采集'
@@ -4471,13 +4531,13 @@ async function handleOfficialSourceCheck(source?: AppleOfficialPriceSource) {
       trigger: 'manual',
       scanRemovedPlans: false
     });
-    if (result.status === 'manual_required') {
-      ElMessage.warning(result.message || '没有采集到可用价格，已转人工确认');
-      officialPriceTab.value = 'sources';
-    } else {
-      ElMessage.success(result.message || '官方价格已采集');
-      officialPriceTab.value = result.reviewCount > 0 ? 'reviews' : 'snapshots';
-    }
+    notifyOfficialSourceCheckResult(result);
+    officialPriceTab.value =
+      result.status === 'manual_required'
+        ? 'sources'
+        : result.reviewCount > 0
+          ? 'reviews'
+          : 'snapshots';
     await loadOfficialPricePanel();
   } catch (error) {
     ElMessage.error(error instanceof Error ? error.message : '采集官方价格失败');
@@ -4516,11 +4576,7 @@ async function handleOfficialProviderCheck(provider: string) {
     officialBatchItemQuery.page = 1;
     showOfficialBatchResults();
     startOfficialBatchPolling();
-    if (batch.reused) {
-      ElMessage.warning(batch.message || '已有相同供应商/地区的采集批次正在执行');
-    } else {
-      ElMessage.success(batch.message || '官方价格采集批次已创建');
-    }
+    notifyOfficialPriceBatchStarted(batch);
   } catch (error) {
     ElMessage.error(error instanceof Error ? error.message : '创建官方价格采集批次失败');
   } finally {
@@ -4797,7 +4853,7 @@ async function checkOfficialPrice() {
         }
       ]
     });
-    ElMessage.success(result.message || '官方价格对比已生成');
+    ElMessage.info(result.message || '手工价格对比已生成，等待人工确认；未自动同步业务价格');
     officialCheckDialogVisible.value = false;
     officialPriceTab.value = result.reviewCount > 0 ? 'reviews' : 'snapshots';
     await loadOfficialPricePanel();
@@ -4831,7 +4887,7 @@ async function approveOfficialReview(review: ApplePriceChangeReview) {
 
     officialReviewActionId.value = review.id;
     await appleOfficialPricesApi.approveReview(review.id);
-    ElMessage.success('已同步到 Apple ID 业务设置');
+    ElMessage.success('已同步到系统 Apple ID 业务设置；不会同步 Apple 官网');
     invalidateAppleServiceConsumers();
     await Promise.all([loadOfficialPricePanel(), loadServices({ force: true, dedupeMs: 0 })]);
   } catch (error) {
@@ -4990,7 +5046,9 @@ async function saveService() {
       await appleServicesApi.create(payload);
     }
 
-    ElMessage.success('Apple ID 业务已保存');
+    ElMessage.info(
+      'Apple ID 业务已保存；只更新本系统业务套餐和下单配置，不会同步 Apple 官网或触发官方价格采集'
+    );
     invalidateAppleServiceConsumers();
     dialogVisible.value = false;
     await loadServices({ force: true, dedupeMs: 0 });

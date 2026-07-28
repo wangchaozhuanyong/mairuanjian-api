@@ -4,9 +4,17 @@ import { AuditLogsService } from '../audit-logs/audit-logs.service';
 import type { AuthenticatedUser } from '../auth/auth.types';
 import { getListCacheKey } from '../common/cache/list-cache-key';
 import { TimedMemoryCache } from '../common/cache/timed-memory-cache';
+import { FieldEncryptionService } from '../common/crypto/field-encryption.service';
 import { getPagination, type PaginationQuery } from '../common/pagination';
+import {
+  CODE_DELIVERY_ADAPTER_PARAMETER_GROUP,
+  type CodeDeliveryAdapterAuthMode,
+  type CodeDeliveryAdapterValue,
+  getCodeDeliveryAdapterParameterKey
+} from '../common/platform-delivery-adapter';
 import { PrismaService } from '../common/prisma/prisma.service';
 import type { CreateSourcePlatformDto } from './dto/create-source-platform.dto';
+import type { SaveDeliveryAdapterDto } from './dto/save-delivery-adapter.dto';
 import type { UpdateSourcePlatformDto } from './dto/update-source-platform.dto';
 
 interface ListSourcePlatformsQuery extends PaginationQuery {
@@ -28,6 +36,12 @@ const SOURCE_PLATFORM_SORT_FIELDS: Record<
   updatedAt: 'updatedAt'
 };
 const SOURCE_PLATFORM_LIST_CACHE_TTL_MS = 120_000;
+const DELIVERY_ADAPTER_DEFAULT_RETRY_MAX_ATTEMPTS = 1;
+const DELIVERY_ADAPTER_MAX_RETRY_MAX_ATTEMPTS = 5;
+const DELIVERY_ADAPTER_DEFAULT_RETRY_DELAY_MS = 1_000;
+const DELIVERY_ADAPTER_MAX_RETRY_DELAY_MS = 30_000;
+const DELIVERY_ADAPTER_DEFAULT_RATE_LIMIT_MAX_PER_MINUTE = 0;
+const DELIVERY_ADAPTER_MAX_RATE_LIMIT_MAX_PER_MINUTE = 600;
 
 @Injectable()
 export class SourcePlatformsService {
@@ -35,7 +49,8 @@ export class SourcePlatformsService {
 
   constructor(
     private readonly prisma: PrismaService,
-    private readonly auditLogsService: AuditLogsService
+    private readonly auditLogsService: AuditLogsService,
+    private readonly fieldEncryptionService: FieldEncryptionService
   ) {}
 
   async list(query: ListSourcePlatformsQuery) {
@@ -233,6 +248,121 @@ export class SourcePlatformsService {
     };
   }
 
+  async getDeliveryAdapter(id: string) {
+    const sourcePlatform = await this.findSourcePlatformOrThrow(id);
+    const parameter = await this.prisma.systemParameter.findUnique({
+      where: { key: getCodeDeliveryAdapterParameterKey(sourcePlatform.id) }
+    });
+    const value = this.normalizeDeliveryAdapterValue(parameter?.value);
+
+    return this.toDeliveryAdapterResponse(sourcePlatform, value, parameter?.updatedAt ?? null);
+  }
+
+  async saveDeliveryAdapter(id: string, dto: SaveDeliveryAdapterDto, operator?: AuthenticatedUser) {
+    const sourcePlatform = await this.findSourcePlatformOrThrow(id);
+    const key = getCodeDeliveryAdapterParameterKey(sourcePlatform.id);
+    const existing = await this.prisma.systemParameter.findUnique({
+      where: { key }
+    });
+    const existingValue = this.normalizeDeliveryAdapterValue(existing?.value);
+    const clearAccessToken = Boolean(dto.clearAccessToken);
+    const accessToken =
+      dto.accessToken === undefined ? undefined : this.normalizeNullableString(dto.accessToken);
+    const endpointUrl =
+      dto.endpointUrl === undefined
+        ? (existingValue.endpointUrl ?? null)
+        : this.normalizeNullableUrl(dto.endpointUrl, 'endpointUrl');
+    const authMode = this.parseDeliveryAdapterAuthMode(dto.authMode ?? existingValue.authMode);
+    const retryMaxAttempts =
+      dto.retryMaxAttempts === undefined
+        ? (existingValue.retryMaxAttempts ?? DELIVERY_ADAPTER_DEFAULT_RETRY_MAX_ATTEMPTS)
+        : this.parseDeliveryAdapterInteger(
+            dto.retryMaxAttempts,
+            'retryMaxAttempts',
+            1,
+            DELIVERY_ADAPTER_MAX_RETRY_MAX_ATTEMPTS
+          );
+    const retryDelayMs =
+      dto.retryDelayMs === undefined
+        ? (existingValue.retryDelayMs ?? DELIVERY_ADAPTER_DEFAULT_RETRY_DELAY_MS)
+        : this.parseDeliveryAdapterInteger(
+            dto.retryDelayMs,
+            'retryDelayMs',
+            0,
+            DELIVERY_ADAPTER_MAX_RETRY_DELAY_MS
+          );
+    const rateLimitMaxPerMinute =
+      dto.rateLimitMaxPerMinute === undefined
+        ? (existingValue.rateLimitMaxPerMinute ??
+          DELIVERY_ADAPTER_DEFAULT_RATE_LIMIT_MAX_PER_MINUTE)
+        : this.parseDeliveryAdapterInteger(
+            dto.rateLimitMaxPerMinute,
+            'rateLimitMaxPerMinute',
+            0,
+            DELIVERY_ADAPTER_MAX_RATE_LIMIT_MAX_PER_MINUTE,
+            DELIVERY_ADAPTER_DEFAULT_RATE_LIMIT_MAX_PER_MINUTE
+          );
+    const accessTokenEncrypted = this.resolveEncryptedField(
+      existingValue.accessTokenEncrypted,
+      accessToken,
+      clearAccessToken
+    );
+    const accessTokenTail = this.resolveSecretTail(
+      existingValue.accessTokenTail,
+      accessToken,
+      clearAccessToken
+    );
+
+    if (endpointUrl && authMode !== 'none' && !accessTokenEncrypted) {
+      throw new BadRequestException('accessToken is required for this delivery adapter auth mode');
+    }
+
+    const value: CodeDeliveryAdapterValue = {
+      endpointUrl,
+      authMode,
+      accessTokenEncrypted,
+      accessTokenTail,
+      retryMaxAttempts,
+      retryDelayMs,
+      rateLimitMaxPerMinute,
+      updatedAt: new Date().toISOString()
+    };
+    const parameter = await this.prisma.systemParameter.upsert({
+      where: { key },
+      update: {
+        value: this.toAuditJson(value),
+        group: CODE_DELIVERY_ADAPTER_PARAMETER_GROUP,
+        remark: `${sourcePlatform.name} 兑换码外部发货 Adapter`,
+        updatedByUserId: operator?.id
+      },
+      create: {
+        key,
+        value: this.toAuditJson(value),
+        group: CODE_DELIVERY_ADAPTER_PARAMETER_GROUP,
+        remark: `${sourcePlatform.name} 兑换码外部发货 Adapter`,
+        updatedByUserId: operator?.id
+      }
+    });
+    const response = this.toDeliveryAdapterResponse(sourcePlatform, value, parameter.updatedAt);
+
+    await this.auditLogsService.create({
+      userId: operator?.id,
+      module: 'source_platform',
+      action: 'source_platform.delivery_adapter.save',
+      objectType: 'system_parameter',
+      objectId: parameter.id,
+      beforeData: existing
+        ? this.toAuditJson(
+            this.toDeliveryAdapterResponse(sourcePlatform, existingValue, existing.updatedAt)
+          )
+        : undefined,
+      afterData: this.toAuditJson(response),
+      remark: `Saved code delivery adapter for source platform ${sourcePlatform.name}`
+    });
+
+    return response;
+  }
+
   private parseStatus(value: unknown, strict: boolean) {
     if (value === undefined || value === null || value === '') {
       return undefined;
@@ -247,6 +377,45 @@ export class SourcePlatformsService {
     }
 
     return undefined;
+  }
+
+  private parseDeliveryAdapterAuthMode(value: unknown): CodeDeliveryAdapterAuthMode {
+    if (value === undefined || value === null || value === '') {
+      return 'bearer';
+    }
+
+    if (value === 'none' || value === 'bearer' || value === 'x_api_key') {
+      return value;
+    }
+
+    throw new BadRequestException('authMode is invalid');
+  }
+
+  private parseDeliveryAdapterInteger(
+    value: unknown,
+    field: string,
+    min: number,
+    max: number,
+    fallback?: number
+  ) {
+    if (value === undefined || value === null || value === '') {
+      if (fallback !== undefined) return fallback;
+      return field === 'retryDelayMs'
+        ? DELIVERY_ADAPTER_DEFAULT_RETRY_DELAY_MS
+        : DELIVERY_ADAPTER_DEFAULT_RETRY_MAX_ATTEMPTS;
+    }
+
+    const normalized = typeof value === 'string' ? Number(value.trim()) : value;
+    if (
+      typeof normalized !== 'number' ||
+      !Number.isInteger(normalized) ||
+      normalized < min ||
+      normalized > max
+    ) {
+      throw new BadRequestException(`${field} must be an integer between ${min} and ${max}`);
+    }
+
+    return normalized;
   }
 
   private assertRequiredString(value: unknown, field: string): asserts value is string {
@@ -277,8 +446,108 @@ export class SourcePlatformsService {
     return normalized || null;
   }
 
+  private normalizeNullableUrl(value: string | null | undefined, field: string) {
+    const normalized = this.normalizeNullableString(value);
+    if (!normalized) {
+      return null;
+    }
+
+    try {
+      const url = new URL(normalized);
+      if (url.protocol !== 'https:' && url.protocol !== 'http:') {
+        throw new Error('invalid protocol');
+      }
+      return url.toString();
+    } catch {
+      throw new BadRequestException(`${field} must be a valid http(s) URL`);
+    }
+  }
+
+  private resolveEncryptedField(
+    existingValue: string | null | undefined,
+    newValue: string | null | undefined,
+    clearValue = false
+  ) {
+    if (clearValue) {
+      return null;
+    }
+
+    if (newValue === undefined) {
+      return existingValue ?? null;
+    }
+
+    return newValue ? this.fieldEncryptionService.encrypt(newValue) : null;
+  }
+
+  private resolveSecretTail(
+    existingValue: string | null | undefined,
+    newValue: string | null | undefined,
+    clearValue = false
+  ) {
+    if (clearValue) {
+      return null;
+    }
+
+    if (newValue === undefined) {
+      return existingValue ?? null;
+    }
+
+    return newValue ? newValue.slice(-4) : null;
+  }
+
+  private normalizeDeliveryAdapterValue(value: unknown): CodeDeliveryAdapterValue {
+    const data = value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+    return {
+      endpointUrl: this.getNullableString((data as Record<string, unknown>).endpointUrl),
+      authMode: this.parseDeliveryAdapterAuthMode((data as Record<string, unknown>).authMode),
+      accessTokenEncrypted: this.getNullableString(
+        (data as Record<string, unknown>).accessTokenEncrypted
+      ),
+      accessTokenTail: this.getNullableString((data as Record<string, unknown>).accessTokenTail),
+      retryMaxAttempts: this.parseDeliveryAdapterInteger(
+        (data as Record<string, unknown>).retryMaxAttempts,
+        'retryMaxAttempts',
+        1,
+        DELIVERY_ADAPTER_MAX_RETRY_MAX_ATTEMPTS
+      ),
+      retryDelayMs: this.parseDeliveryAdapterInteger(
+        (data as Record<string, unknown>).retryDelayMs,
+        'retryDelayMs',
+        0,
+        DELIVERY_ADAPTER_MAX_RETRY_DELAY_MS
+      ),
+      rateLimitMaxPerMinute: this.parseDeliveryAdapterInteger(
+        (data as Record<string, unknown>).rateLimitMaxPerMinute,
+        'rateLimitMaxPerMinute',
+        0,
+        DELIVERY_ADAPTER_MAX_RATE_LIMIT_MAX_PER_MINUTE,
+        DELIVERY_ADAPTER_DEFAULT_RATE_LIMIT_MAX_PER_MINUTE
+      ),
+      updatedAt: this.getNullableString((data as Record<string, unknown>).updatedAt)
+    };
+  }
+
+  private getNullableString(value: unknown) {
+    return typeof value === 'string' && value.trim() ? value.trim() : null;
+  }
+
   private toAuditJson(data: unknown) {
     return JSON.parse(JSON.stringify(data)) as Prisma.InputJsonValue;
+  }
+
+  private async findSourcePlatformOrThrow(id: string) {
+    const sourcePlatform = await this.prisma.sourcePlatform.findFirst({
+      where: {
+        id,
+        deletedAt: null
+      }
+    });
+
+    if (!sourcePlatform) {
+      throw new NotFoundException('Source platform not found');
+    }
+
+    return sourcePlatform;
   }
 
   private buildOrderBy(query: ListSourcePlatformsQuery) {
@@ -311,6 +580,29 @@ export class SourcePlatformsService {
       remark: sourcePlatform.remark,
       createdAt: sourcePlatform.createdAt,
       updatedAt: sourcePlatform.updatedAt
+    };
+  }
+
+  private toDeliveryAdapterResponse(
+    sourcePlatform: SourcePlatform,
+    value: CodeDeliveryAdapterValue,
+    updatedAt: Date | null
+  ) {
+    const endpointUrl = value.endpointUrl ?? null;
+    const hasAccessToken = Boolean(value.accessTokenEncrypted);
+    return {
+      platformId: sourcePlatform.id,
+      platformName: sourcePlatform.name,
+      configured: Boolean(endpointUrl && (value.authMode === 'none' || hasAccessToken)),
+      endpointUrl,
+      authMode: value.authMode ?? 'bearer',
+      hasAccessToken,
+      accessTokenTail: value.accessTokenTail ?? null,
+      retryMaxAttempts: value.retryMaxAttempts ?? DELIVERY_ADAPTER_DEFAULT_RETRY_MAX_ATTEMPTS,
+      retryDelayMs: value.retryDelayMs ?? DELIVERY_ADAPTER_DEFAULT_RETRY_DELAY_MS,
+      rateLimitMaxPerMinute:
+        value.rateLimitMaxPerMinute ?? DELIVERY_ADAPTER_DEFAULT_RATE_LIMIT_MAX_PER_MINUTE,
+      updatedAt
     };
   }
 }

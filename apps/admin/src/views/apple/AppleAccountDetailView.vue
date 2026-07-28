@@ -491,7 +491,7 @@
             <div v-else class="mobile-record-list" aria-label="状态检测空状态">
               <div class="apple-core-empty-state">
                 <strong>暂无状态检测</strong>
-                <span>人工或自动检测完成后会显示结果状态。</span>
+                <span>人工官网证据或真实 Worker 检测完成后会显示结果状态。</span>
               </div>
             </div>
           </el-tab-pane>
@@ -1004,9 +1004,9 @@ const taskStatusOptions: Record<
   processing: { label: '处理中', tone: 'blue' },
   waiting_customer: { label: '等客户', tone: 'orange' },
   waiting_payment: { label: '等收款', tone: 'orange' },
-  waiting_auto_renewal: { label: '等自动续费', tone: 'blue' },
+  waiting_auto_renewal: { label: '等 Apple 扣费', tone: 'blue' },
   waiting_manual_verify: { label: '等人工验证', tone: 'orange' },
-  completed: { label: '已完成', tone: 'green' },
+  completed: { label: '人工确认完成', tone: 'green' },
   cancelled: { label: '已取消', tone: 'neutral' },
   failed: { label: '失败', tone: 'red' },
   abnormal: { label: '异常', tone: 'red' },
@@ -1056,7 +1056,7 @@ const customerDecisionLabels: Record<RenewalTask['customerDecision'], string> = 
   paid: '已付款',
   unpaid: '未付款',
   cancelled: '已取消',
-  renewed_success: '续费成功',
+  renewed_success: '续费已核实',
   abnormal: '异常'
 };
 
@@ -1068,7 +1068,7 @@ const costAdjustMethodLabels: Record<AppleBalanceAdjustment['costAdjustMethod'],
 
 const checkTypeLabels: Record<AppleAccountStatusCheck['checkType'], string> = {
   manual: '人工检测',
-  automation: '自动检测'
+  automation: '官网 Worker 检测'
 };
 
 watch(

@@ -235,7 +235,7 @@ describe('AppleAccountsService', () => {
           objectType: 'apple_account',
           objectId: account.id,
           accessReason: '售后登录核对',
-          approved: true,
+          approved: false,
           ip: '127.0.0.1',
           userAgent: 'unit-test'
         })
@@ -367,10 +367,33 @@ describe('AppleAccountsService', () => {
         data: expect.objectContaining({
           region: 'CN',
           currency: 'CNY',
+          status: 'unknown',
           phoneEncrypted: 'encrypted:+8613800138000'
         })
       })
     );
+  });
+
+  it('rejects creating Apple ID accounts as normal without official page evidence', async () => {
+    const prisma = {
+      appleAccount: {
+        findUnique: jest.fn().mockResolvedValue(null),
+        create: jest.fn()
+      }
+    } as unknown as PrismaService;
+    const createService = new AppleAccountsService(
+      prisma,
+      {} as AuditLogsService,
+      {} as FieldEncryptionService
+    );
+
+    await expect(
+      createService.create({
+        appleId: 'unchecked-normal@example.com',
+        status: 'normal'
+      })
+    ).rejects.toThrow('New Apple ID cannot be marked normal without Apple official page evidence');
+    expect(prisma.appleAccount.create).not.toHaveBeenCalled();
   });
 
   it('defaults new Apple ID accounts to China region and CNY when omitted', async () => {
@@ -442,7 +465,8 @@ describe('AppleAccountsService', () => {
       expect.objectContaining({
         data: expect.objectContaining({
           region: 'CN',
-          currency: 'CNY'
+          currency: 'CNY',
+          status: 'unknown'
         })
       })
     );
@@ -493,6 +517,115 @@ describe('AppleAccountsService', () => {
       })
     ).rejects.toThrow(BadRequestException);
     expect(prisma.appleAccount.create).not.toHaveBeenCalled();
+  });
+
+  it('rejects direct status recovery to normal without Apple official evidence', async () => {
+    const now = new Date('2026-06-18T00:00:00.000Z');
+    const existingAccount = {
+      id: '11111111-1111-4111-8111-111111111111',
+      appleId: 'risk@example.com',
+      appleIdNormalized: 'risk@example.com',
+      region: 'US',
+      currency: 'USD',
+      currentBalance: new Prisma.Decimal(0),
+      balanceCostAmount: new Prisma.Decimal(0),
+      averageCost: new Prisma.Decimal(0),
+      ...ownershipDefaults,
+      status: 'risk',
+      isManuallyLocked: false,
+      manualLockReason: null,
+      lockedAt: null,
+      lockedByUserId: null,
+      passwordEncrypted: null,
+      securityInfoEncrypted: null,
+      phoneEncrypted: null,
+      recoveryEmailEncrypted: null,
+      remark: null,
+      createdByUserId: null,
+      updatedByUserId: null,
+      createdAt: now,
+      updatedAt: now,
+      deletedAt: null
+    };
+    const prisma = {
+      appleAccount: {
+        findFirst: jest.fn().mockResolvedValue(existingAccount),
+        update: jest.fn()
+      }
+    } as unknown as PrismaService;
+    const updateService = new AppleAccountsService(
+      prisma,
+      {} as AuditLogsService,
+      {} as FieldEncryptionService
+    );
+
+    await expect(updateService.update(existingAccount.id, { status: 'normal' })).rejects.toThrow(
+      'Apple ID 状态从异常恢复正常必须通过状态检测或 Apple 官网 Worker 写入'
+    );
+    expect(prisma.appleAccount.update).not.toHaveBeenCalled();
+  });
+
+  it('allows direct non-normal status updates because they are conservative manual flags', async () => {
+    const now = new Date('2026-06-18T00:00:00.000Z');
+    const existingAccount = {
+      id: '11111111-1111-4111-8111-111111111111',
+      appleId: 'manual-flag@example.com',
+      appleIdNormalized: 'manual-flag@example.com',
+      region: 'US',
+      currency: 'USD',
+      currentBalance: new Prisma.Decimal(0),
+      balanceCostAmount: new Prisma.Decimal(0),
+      averageCost: new Prisma.Decimal(0),
+      ...ownershipDefaults,
+      status: 'normal',
+      isManuallyLocked: false,
+      manualLockReason: null,
+      lockedAt: null,
+      lockedByUserId: null,
+      passwordEncrypted: null,
+      securityInfoEncrypted: null,
+      phoneEncrypted: null,
+      recoveryEmailEncrypted: null,
+      remark: null,
+      createdByUserId: null,
+      updatedByUserId: null,
+      createdAt: now,
+      updatedAt: now,
+      deletedAt: null
+    };
+    const updatedAccount = {
+      ...existingAccount,
+      status: 'need_verify',
+      sourceChannel: null
+    };
+    const prisma = {
+      appleAccount: {
+        findFirst: jest
+          .fn()
+          .mockResolvedValueOnce(existingAccount)
+          .mockResolvedValueOnce(updatedAccount),
+        update: jest.fn().mockResolvedValue(updatedAccount)
+      }
+    } as unknown as PrismaService;
+    const auditLogsService = {
+      create: jest.fn().mockResolvedValue({})
+    } as unknown as AuditLogsService;
+    const updateService = new AppleAccountsService(
+      prisma,
+      auditLogsService,
+      {} as FieldEncryptionService
+    );
+
+    const result = await updateService.update(existingAccount.id, { status: 'need_verify' });
+
+    expect(result.status).toBe('need_verify');
+    expect(prisma.appleAccount.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          status: 'need_verify'
+        })
+      })
+    );
   });
 
   it('imports Apple ID accounts with encrypted fields and row-level errors', async () => {
@@ -581,6 +714,7 @@ describe('AppleAccountsService', () => {
           averageCost: '6.50000000',
           region: 'CN',
           currency: 'CNY',
+          status: 'unknown',
           passwordEncrypted: 'encrypted:pass-one',
           phoneEncrypted: 'encrypted:+8618800000000',
           recoveryEmailEncrypted: 'encrypted:backup@example.com'
@@ -597,6 +731,40 @@ describe('AppleAccountsService', () => {
     expect(JSON.stringify((auditLogsService.create as jest.Mock).mock.calls[0][0])).not.toContain(
       'pass-one'
     );
+  });
+
+  it('rejects imported Apple ID rows that mark initial status normal', async () => {
+    const prisma = {
+      appleAccount: {
+        findMany: jest.fn().mockResolvedValue([]),
+        create: jest.fn()
+      },
+      $transaction: jest.fn((handler: unknown) => {
+        if (typeof handler === 'function') {
+          return handler(prisma);
+        }
+
+        throw new Error('Unexpected transaction input');
+      })
+    } as unknown as PrismaService;
+    const importService = new AppleAccountsService(
+      prisma,
+      { create: jest.fn().mockResolvedValue({}) } as unknown as AuditLogsService,
+      {
+        encrypt: jest.fn((value?: string | null) => (value ? `encrypted:${value}` : null))
+      } as unknown as FieldEncryptionService
+    );
+
+    const result = await importService.importAccounts({
+      accounts: [{ appleId: 'normal-import@example.com', status: 'normal' }]
+    });
+
+    expect(result.successCount).toBe(0);
+    expect(result.failedCount).toBe(1);
+    expect(result.errors[0]?.reason).toContain(
+      'New Apple ID cannot be marked normal without Apple official page evidence'
+    );
+    expect(prisma.appleAccount.create).not.toHaveBeenCalled();
   });
 
   it('imports Apple ID accounts with source channel by row', async () => {

@@ -366,7 +366,7 @@ describe('NotificationsService', () => {
 
     (prisma.notificationRule.findUnique as jest.Mock).mockResolvedValue({
       id: 'rule-id',
-      name: '自动发货失败',
+      name: '自动外部发货失败',
       eventCode: 'code.delivery.failed',
       module: 'code',
       level: 'error',
@@ -385,7 +385,7 @@ describe('NotificationsService', () => {
     const result = await service.triggerEvent({
       eventCode: 'code.delivery.failed',
       module: 'code',
-      title: '自动发货失败',
+      title: '自动外部发货失败',
       content: '订单已转人工'
     });
 
@@ -490,8 +490,8 @@ describe('NotificationsService', () => {
     expect(prisma.notificationLog.count).toHaveBeenCalled();
   });
 
-  it('retries system notification log without external sender', async () => {
-    const { service, prisma } = createService();
+  it('restores system notification log without pretending to call an external sender', async () => {
+    const { service, prisma, auditLogsService } = createService();
 
     const result = await service.retryLog(notificationLog.id, user);
 
@@ -506,6 +506,73 @@ describe('NotificationsService', () => {
         })
       })
     );
+    expect(auditLogsService.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: 'notification.log.retry',
+        afterData: expect.objectContaining({
+          channel: 'system',
+          status: 'sent',
+          action: 'in_app_notification_restored',
+          externalSenderInvoked: false
+        })
+      })
+    );
+  });
+
+  it('retries Telegram notification to the original recipient config', async () => {
+    const retryRecipientConfig = {
+      ...telegramConfig,
+      id: '55555555-5555-4555-8555-555555555555',
+      chatId: '-100200200'
+    };
+    const telegramLog = {
+      ...notificationLog,
+      channel: 'telegram',
+      recipient: retryRecipientConfig.chatId
+    };
+    const { service, prisma, auditLogsService } = createService();
+    (prisma.notificationLog.findUnique as jest.Mock).mockResolvedValue(telegramLog);
+    (prisma.telegramConfig.findFirst as jest.Mock)
+      .mockResolvedValueOnce(retryRecipientConfig)
+      .mockResolvedValue(telegramConfig);
+    const fetchMock = jest.spyOn(global, 'fetch').mockResolvedValue({
+      ok: true,
+      status: 200,
+      text: jest.fn().mockResolvedValue('{"ok":true}')
+    } as unknown as Response);
+
+    try {
+      const result = await service.retryLog(notificationLog.id, user);
+
+      expect(result.status).toBe('sent');
+      expect(prisma.telegramConfig.findFirst).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: {
+            chatId: retryRecipientConfig.chatId,
+            deletedAt: null,
+            enabled: true
+          }
+        })
+      );
+      expect(fetchMock).toHaveBeenCalledWith(
+        expect.any(String),
+        expect.objectContaining({
+          body: expect.stringContaining(`"chat_id":"${retryRecipientConfig.chatId}"`)
+        })
+      );
+      expect(auditLogsService.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          action: 'notification.log.retry',
+          afterData: expect.objectContaining({
+            channel: 'telegram',
+            status: 'sent',
+            recipient: retryRecipientConfig.chatId
+          })
+        })
+      );
+    } finally {
+      fetchMock.mockRestore();
+    }
   });
 
   it('groups unread in-app notifications for navigation badges', async () => {

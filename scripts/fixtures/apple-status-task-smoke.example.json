@@ -1,0 +1,11 @@
+{
+  "adminApiBaseUrl": "https://your-admin-api.example.com/api",
+  "adminBearerToken": "replace_with_admin_bearer_token",
+  "appleAccountId": "replace_with_existing_disposable_test_apple_account_id",
+  "expectedResultStatus": "normal",
+  "priority": "high",
+  "gatewayRegion": "US",
+  "timeoutMs": 600000,
+  "pollIntervalMs": 5000,
+  "note": "Apple status task smoke for disposable test account only"
+}

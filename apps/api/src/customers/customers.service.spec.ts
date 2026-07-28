@@ -93,7 +93,7 @@ describe('CustomersService', () => {
           objectType: 'customer',
           objectId: customer.id,
           accessReason: '售后联系',
-          approved: true,
+          approved: false,
           ip: '127.0.0.1',
           userAgent: 'unit-test'
         })

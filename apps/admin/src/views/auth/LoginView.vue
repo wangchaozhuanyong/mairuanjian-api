@@ -154,7 +154,7 @@ function getLoginRedirectPath() {
     return redirect;
   }
 
-  return '/dashboard';
+  return '/v2';
 }
 
 function getLoginErrorMessage(error: unknown) {

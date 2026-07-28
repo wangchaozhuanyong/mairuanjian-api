@@ -91,11 +91,40 @@ describe('AppleAutomationTasksService', () => {
         ...appleAccountOverrides
       }
     };
+    const batch = {
+      id: batchId,
+      batchType: 'balance_check',
+      status: 'queued',
+      totalCount: 1,
+      queuedCount: 1,
+      runningCount: 0,
+      successCount: 0,
+      failedCount: 0,
+      manualRequiredCount: 0,
+      note: null,
+      createdByUserId: userId,
+      startedAt: now,
+      finishedAt: null,
+      createdAt: now,
+      updatedAt: now,
+      createdBy: {
+        id: userId,
+        username: 'admin',
+        displayName: '管理员'
+      }
+    };
 
     const tx = {
       appleAccount: {
-        findFirst: jest.fn().mockResolvedValue({ id: appleAccountId }),
+        findFirst: jest.fn().mockResolvedValue({
+          id: appleAccountId,
+          currentBalance: new Prisma.Decimal('50'),
+          currency: 'USD'
+        }),
         update: jest.fn().mockResolvedValue({})
+      },
+      automationTaskBatch: {
+        create: jest.fn().mockResolvedValue(batch)
       },
       automationTask: {
         create: jest.fn().mockResolvedValue(task),
@@ -145,7 +174,8 @@ describe('AppleAutomationTasksService', () => {
         deleteMany: jest.fn().mockResolvedValue({ count: 1 })
       },
       automationTaskBatch: {
-        findUnique: jest.fn().mockResolvedValue(null),
+        create: jest.fn().mockResolvedValue(batch),
+        findUnique: jest.fn().mockResolvedValue(batch),
         update: jest.fn().mockResolvedValue({})
       },
       automationTaskLog: {
@@ -164,11 +194,23 @@ describe('AppleAutomationTasksService', () => {
       appleAccount: {
         findFirst: jest.fn().mockResolvedValue({
           id: appleAccountId,
+          appleId: 'apple.user@example.com',
+          passwordEncrypted: 'encrypted-apple-password',
+          region: 'US',
           currentBalance: new Prisma.Decimal('50'),
           currency: 'USD',
           status: 'normal'
         }),
-        findMany: jest.fn().mockResolvedValue([{ id: appleAccountId, region: 'US' }]),
+        findMany: jest.fn().mockResolvedValue([
+          {
+            id: appleAccountId,
+            appleId: 'apple.user@example.com',
+            region: 'US',
+            currentBalance: new Prisma.Decimal('50'),
+            currency: 'USD',
+            status: 'normal'
+          }
+        ]),
         update: jest.fn().mockResolvedValue({})
       },
       appleAccountStatusCheck: {
@@ -260,54 +302,173 @@ describe('AppleAutomationTasksService', () => {
   });
 
   it('creates a queued automation task with encrypted input payload and audit log', async () => {
+    const previousCommand = process.env.APPLE_BALANCE_WORKER_COMMAND;
+    const previousArgs = process.env.APPLE_BALANCE_WORKER_ARGS;
+    process.env.APPLE_BALANCE_WORKER_COMMAND = 'node';
+    process.env.APPLE_BALANCE_WORKER_ARGS = '[]';
     const { service, tx, auditLogsService, fieldEncryptionService } = createService();
 
-    const result = await service.create(
-      {
-        taskType: 'check_balance',
-        appleAccountId,
-        priority: 'high',
-        inputPayload: {
-          verificationCode: '123456'
-        }
-      },
-      operator
-    );
-
-    expect(result.status).toBe('queued');
-    expect(fieldEncryptionService.encrypt).toHaveBeenCalledWith(
-      JSON.stringify({ verificationCode: '123456' })
-    );
-    expect(tx.automationTask.create).toHaveBeenCalledWith(
-      expect.objectContaining({
-        data: expect.objectContaining({
+    try {
+      const result = await service.create(
+        {
           taskType: 'check_balance',
           appleAccountId,
           priority: 'high',
-          status: 'queued',
-          inputPayloadEncrypted: 'encrypted-input-payload',
-          createdByUserId: userId
+          inputPayload: {
+            verificationCode: '123456'
+          }
+        },
+        operator
+      );
+
+      expect(result.status).toBe('queued');
+      expect(fieldEncryptionService.encrypt).toHaveBeenCalledWith(
+        JSON.stringify({ verificationCode: '123456' })
+      );
+      expect(tx.automationTask.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            taskType: 'check_balance',
+            appleAccountId,
+            priority: 'high',
+            status: 'queued',
+            inputPayloadEncrypted: 'encrypted-input-payload',
+            createdByUserId: userId
+          })
         })
-      })
-    );
-    expect(tx.automationTaskLog.create).toHaveBeenCalledWith(
-      expect.objectContaining({
-        data: expect.objectContaining({
-          level: 'info',
-          message: '自动化任务已创建并进入队列'
+      );
+      expect(tx.automationTaskLog.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            level: 'info',
+            message: '自动化任务已创建并进入队列'
+          })
         })
-      })
-    );
-    expect(auditLogsService.create).toHaveBeenCalledWith(
-      expect.objectContaining({
-        action: 'apple_automation_task.create',
-        objectType: 'automation_task',
-        objectId: taskId
-      })
-    );
-    expect(JSON.stringify((auditLogsService.create as jest.Mock).mock.calls[0][0])).not.toContain(
-      '123456'
-    );
+      );
+      expect(auditLogsService.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          action: 'apple_automation_task.create',
+          objectType: 'automation_task',
+          objectId: taskId
+        })
+      );
+      expect(JSON.stringify((auditLogsService.create as jest.Mock).mock.calls[0][0])).not.toContain(
+        '123456'
+      );
+    } finally {
+      restoreEnvValue('APPLE_BALANCE_WORKER_COMMAND', previousCommand);
+      restoreEnvValue('APPLE_BALANCE_WORKER_ARGS', previousArgs);
+    }
+  });
+
+  it('creates check_balance as manual verification when the balance worker is missing', async () => {
+    const previousCommand = process.env.APPLE_BALANCE_WORKER_COMMAND;
+    const previousArgs = process.env.APPLE_BALANCE_WORKER_ARGS;
+    const previousDisabled = process.env.APPLE_BALANCE_WORKER_DISABLED;
+    delete process.env.APPLE_BALANCE_WORKER_COMMAND;
+    delete process.env.APPLE_BALANCE_WORKER_ARGS;
+    process.env.APPLE_BALANCE_WORKER_DISABLED = 'true';
+    const { service, tx } = createService({
+      status: 'waiting_manual_verify',
+      manualRequired: true,
+      errorCode: 'apple_balance_worker_required'
+    });
+
+    try {
+      await service.create(
+        {
+          taskType: 'check_balance',
+          appleAccountId,
+          priority: 'high'
+        },
+        operator
+      );
+
+      expect(tx.automationTask.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            taskType: 'check_balance',
+            status: 'waiting_manual_verify',
+            manualRequired: true,
+            errorCode: 'apple_balance_worker_required',
+            errorMessage:
+              'Apple ID 余额查询必须配置 Apple 余额 Worker 登录 Apple 官网读取，系统快照不能作为实时余额结果',
+            resultPayload: expect.objectContaining({
+              source: 'system_snapshot',
+              workerStatus: 'blocked_by_missing_worker',
+              requiredAction: 'configure_apple_balance_worker_or_manual_official_check'
+            })
+          })
+        })
+      );
+      expect(tx.automationTaskLog.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            level: 'warning',
+            message: 'Apple 余额 Worker 未配置；已保留系统余额快照并转人工确认'
+          })
+        })
+      );
+    } finally {
+      restoreEnvValue('APPLE_BALANCE_WORKER_COMMAND', previousCommand);
+      restoreEnvValue('APPLE_BALANCE_WORKER_ARGS', previousArgs);
+      restoreEnvValue('APPLE_BALANCE_WORKER_DISABLED', previousDisabled);
+    }
+  });
+
+  it('creates high-risk Apple actions as manual verification when the action worker is missing', async () => {
+    const previousCommand = process.env.APPLE_ACTION_WORKER_COMMAND;
+    const previousArgs = process.env.APPLE_ACTION_WORKER_ARGS;
+    const previousDisabled = process.env.APPLE_ACTION_WORKER_DISABLED;
+    delete process.env.APPLE_ACTION_WORKER_COMMAND;
+    delete process.env.APPLE_ACTION_WORKER_ARGS;
+    process.env.APPLE_ACTION_WORKER_DISABLED = 'true';
+    const { service, tx } = createService({
+      taskType: 'topup',
+      status: 'waiting_manual_verify',
+      manualRequired: true,
+      errorCode: 'apple_action_worker_required'
+    });
+
+    try {
+      await service.create(
+        {
+          taskType: 'topup',
+          appleAccountId,
+          priority: 'high'
+        },
+        operator
+      );
+
+      expect(tx.automationTask.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            taskType: 'topup',
+            status: 'waiting_manual_verify',
+            manualRequired: true,
+            errorCode: 'apple_action_worker_required',
+            errorMessage: 'Apple 高风险动作必须配置 Apple 动作 Worker 执行，未配置时只能人工处理',
+            resultPayload: expect.objectContaining({
+              source: 'apple_action_worker_required',
+              workerStatus: 'blocked_by_missing_worker',
+              requiredAction: 'configure_apple_action_worker_or_manual_official_action'
+            })
+          })
+        })
+      );
+      expect(tx.automationTaskLog.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            level: 'warning',
+            message: 'Apple 动作 Worker 未配置；高风险动作已转人工确认'
+          })
+        })
+      );
+    } finally {
+      restoreEnvValue('APPLE_ACTION_WORKER_COMMAND', previousCommand);
+      restoreEnvValue('APPLE_ACTION_WORKER_ARGS', previousArgs);
+      restoreEnvValue('APPLE_ACTION_WORKER_DISABLED', previousDisabled);
+    }
   });
 
   it('saves gift card query accounts with encrypted credentials and sanitized audit logs', async () => {
@@ -535,7 +696,7 @@ describe('AppleAutomationTasksService', () => {
         'const data = JSON.parse(input);',
         'const row = data.rows[0];',
         'const account = data.accounts[0];',
-        'process.stdout.write(JSON.stringify({ rows: [{ rowId: row.id, status: "success", balance: "25.00", currency: "usd", message: `ok ${row.giftCardCode} ${account.appleId}` }] }));',
+        'process.stdout.write(JSON.stringify({ rows: [{ rowId: row.id, status: "success", balance: "25.00", currency: "usd", applePageEvidence: { pageUrl: "https://secure.store.apple.com/shop/giftcard/balance?session=secret", pageTitle: "Apple Gift Card Balance", pageSummary: `ok ${row.giftCardCode} ${account.appleId}`, checkedAt: new Date().toISOString() }, message: `ok ${row.giftCardCode} ${account.appleId}` }] }));',
         '});'
       ].join('')
     ]);
@@ -599,9 +760,14 @@ describe('AppleAutomationTasksService', () => {
         expect.objectContaining({
           extractedCode: '****6789',
           status: 'success',
-          balance: '25.00',
+          balance: '25',
           currency: 'USD',
-          message: 'ok [已脱敏] [已脱敏]'
+          message: 'ok [已脱敏] [已脱敏]',
+          applePageEvidence: expect.objectContaining({
+            pageUrl: 'https://secure.store.apple.com/shop/giftcard/balance',
+            pageTitle: 'Apple Gift Card Balance',
+            pageSummary: 'ok [已脱敏] [已脱敏]'
+          })
         })
       );
       expect(JSON.stringify((prisma.systemParameter.upsert as jest.Mock).mock.calls)).not.toContain(
@@ -614,6 +780,131 @@ describe('AppleAutomationTasksService', () => {
       restoreEnvValue('APPLE_GIFT_CARD_BALANCE_QUERY_COMMAND', previousCommand);
       restoreEnvValue('APPLE_GIFT_CARD_BALANCE_QUERY_ARGS', previousArgs);
     }
+  });
+
+  it('does not mark gift card balance query success without Apple official page evidence', async () => {
+    const previousCommand = process.env.APPLE_GIFT_CARD_BALANCE_QUERY_COMMAND;
+    const previousArgs = process.env.APPLE_GIFT_CARD_BALANCE_QUERY_ARGS;
+    process.env.APPLE_GIFT_CARD_BALANCE_QUERY_COMMAND = process.execPath;
+    process.env.APPLE_GIFT_CARD_BALANCE_QUERY_ARGS = JSON.stringify([
+      '-e',
+      [
+        "let input = '';",
+        "process.stdin.on('data', (chunk) => { input += chunk; });",
+        "process.stdin.on('end', () => {",
+        'const data = JSON.parse(input);',
+        'const row = data.rows[0];',
+        'process.stdout.write(JSON.stringify({ rows: [{ rowId: row.id, status: "success", balance: "25.00", currency: "usd", message: "ok" }] }));',
+        '});'
+      ].join('')
+    ]);
+    const { service, prisma, fieldEncryptionService } = createService();
+    (fieldEncryptionService.decrypt as jest.Mock).mockImplementation((value: string | null) => {
+      if (value === 'encrypted-input-payload') return 'XABC123456789';
+      if (value === 'encrypted-apple-id') return 'apple.user@example.com';
+      if (value === 'encrypted-password') return 'secret-pass';
+      return null;
+    });
+    (prisma.systemParameter.findUnique as jest.Mock).mockImplementation(({ where }) => {
+      if (where.key === 'apple_gift_card_query_accounts') {
+        return Promise.resolve({
+          id: 'gift-card-query-accounts',
+          key: 'apple_gift_card_query_accounts',
+          value: {
+            version: 1,
+            accounts: [
+              {
+                id: 'gift-card-account-1',
+                appleIdEncrypted: 'encrypted-apple-id',
+                appleIdHash: 'hash-22',
+                appleIdMasked: 'ap********@example.com',
+                passwordEncrypted: 'encrypted-password',
+                status: 'ready',
+                remark: '主查询账号',
+                createdAt: now.toISOString(),
+                updatedAt: now.toISOString()
+              }
+            ]
+          },
+          group: 'apple_gift_card_automation',
+          remark: 'Apple 礼品卡余额查询长期登录账号池',
+          updatedByUserId: null,
+          createdAt: now,
+          updatedAt: now
+        });
+      }
+
+      return Promise.resolve(null);
+    });
+    (prisma.attachment.findMany as jest.Mock).mockResolvedValue([
+      {
+        id: attachmentId,
+        originalName: 'XABC123456789.jpg',
+        mimeType: 'image/jpeg',
+        storageKey: 'gift-card-photo.jpg'
+      }
+    ]);
+
+    try {
+      const result = await service.createGiftCardBalanceCheck(
+        {
+          attachmentIds: [attachmentId]
+        },
+        operator
+      );
+
+      expect(result.status).toBe('failed');
+      expect(result.rows[0]).toEqual(
+        expect.objectContaining({
+          status: 'failed',
+          balance: '-',
+          currency: '-',
+          applePageEvidence: null,
+          message: '礼品卡余额查询执行器返回成功但缺少 Apple 官方页面证据'
+        })
+      );
+    } finally {
+      restoreEnvValue('APPLE_GIFT_CARD_BALANCE_QUERY_COMMAND', previousCommand);
+      restoreEnvValue('APPLE_GIFT_CARD_BALANCE_QUERY_ARGS', previousArgs);
+    }
+  });
+
+  it('normalizes legacy completed gift card runs with failed rows back to failed', () => {
+    const { service } = createService();
+    const runs = (
+      service as unknown as {
+        readStoredGiftCardBalanceCheckRuns(value: unknown): Array<{ status: string }>;
+      }
+    ).readStoredGiftCardBalanceCheckRuns({
+      runs: [
+        {
+          id: giftCardRunId,
+          status: 'completed',
+          accountCount: 1,
+          imageCount: 1,
+          createdAt: now.toISOString(),
+          rows: [
+            {
+              id: giftCardRowId,
+              attachmentId,
+              fileName: '****6789.jpg',
+              extractedCode: '****6789',
+              giftCardCodeEncrypted: 'encrypted-input-payload',
+              giftCardCodeHash: 'hash-11',
+              giftCardCodeTail: '6789',
+              assignedAccountId: 'gift-card-account-1',
+              assignedAppleIdMasked: 'ap********@example.com',
+              status: 'failed',
+              balance: '-',
+              currency: '-',
+              message: '礼品卡余额查询执行器返回成功但缺少 Apple 官方页面证据'
+            }
+          ]
+        }
+      ]
+    });
+
+    expect(runs[0]?.status).toBe('failed');
   });
 
   it('keeps gift card image rows pending when OCR is disabled and no code is found', async () => {
@@ -1305,52 +1596,1137 @@ describe('AppleAutomationTasksService', () => {
     }
   });
 
-  it('runs check balance placeholder with system balance snapshot', async () => {
-    const successTask = {
+  it('moves check balance without saved password to manual verification instead of snapshot success', async () => {
+    const manualTask = {
       ...taskBase,
-      status: 'success',
+      status: 'waiting_manual_verify',
+      manualRequired: true,
+      errorCode: 'apple_balance_worker_password_missing',
+      errorMessage: 'Apple ID 未保存密码，无法执行真实 Apple 官网余额查询',
       resultPayload: {
-        balanceSnapshot: '50',
+        systemBalanceSnapshot: '50',
         currency: 'USD',
-        source: 'system_snapshot'
+        source: 'apple_balance_worker',
+        taskType: 'check_balance',
+        workerConfigFingerprint: 'default-worker-fingerprint',
+        workerStatus: 'blocked_by_missing_password'
       },
       finishedAt: now
     };
     const { service, prisma } = createService();
     (prisma.automationTask.update as jest.Mock)
       .mockResolvedValueOnce({ ...taskBase, status: 'running' })
-      .mockResolvedValueOnce(successTask);
+      .mockResolvedValueOnce(manualTask);
 
     const result = await service.runManualReview(taskId, operator);
 
-    expect(result.status).toBe('success');
-    expect(result.manualRequired).toBe(false);
-    expect(result.resultPayload).toEqual({
-      balanceSnapshot: '50',
-      currency: 'USD',
-      source: 'system_snapshot'
-    });
+    expect(result.status).toBe('waiting_manual_verify');
+    expect(result.manualRequired).toBe(true);
+    expect(result.errorCode).toBe('apple_balance_worker_password_missing');
+    expect(result.resultPayload).toEqual(
+      expect.objectContaining({
+        source: 'apple_balance_worker',
+        taskType: 'check_balance',
+        workerStatus: 'blocked_by_missing_password',
+        workerConfigFingerprint: expect.any(String),
+        systemBalanceSnapshot: '50',
+        currency: 'USD'
+      })
+    );
+    expect(result.resultPayload).not.toEqual(
+      expect.objectContaining({
+        source: 'system_snapshot',
+        workerStatus: 'blocked_by_missing_worker'
+      })
+    );
+    expect(prisma.automationTask.update).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          status: 'waiting_manual_verify',
+          manualRequired: true,
+          resultPayload: expect.objectContaining({
+            source: 'apple_balance_worker',
+            workerStatus: 'blocked_by_missing_password',
+            workerConfigFingerprint: expect.any(String),
+            systemBalanceSnapshot: '50',
+            currency: 'USD'
+          })
+        })
+      })
+    );
     expect(prisma.automationTaskLog.create).toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({
-          level: 'success',
-          message: '余额查询已按系统当前余额快照完成'
+          level: 'warning',
+          message: 'Apple 余额 Worker 缺少账号密码，已转人工验证',
+          payload: expect.objectContaining({
+            source: 'apple_balance_worker',
+            workerStatus: 'blocked_by_missing_password',
+            workerConfigFingerprint: expect.any(String),
+            systemBalanceSnapshot: '50',
+            currency: 'USD'
+          })
+        })
+      })
+    );
+  });
+
+  it('moves check balance to manual verification when Apple balance worker is disabled', async () => {
+    const previousDisabled = process.env.APPLE_BALANCE_WORKER_DISABLED;
+    process.env.APPLE_BALANCE_WORKER_DISABLED = 'true';
+    const manualTask = {
+      ...taskBase,
+      status: 'waiting_manual_verify',
+      manualRequired: true,
+      errorCode: 'apple_balance_worker_required',
+      errorMessage:
+        'Apple ID 余额查询必须配置 Apple 余额 Worker 登录 Apple 官网读取，系统快照不能作为实时余额结果',
+      resultPayload: {
+        balanceSnapshot: '50',
+        systemBalanceSnapshot: '50',
+        currency: 'USD',
+        source: 'system_snapshot',
+        workerStatus: 'blocked_by_missing_worker',
+        requiredAction: 'configure_apple_balance_worker_or_manual_official_check'
+      },
+      finishedAt: now
+    };
+    const { service, prisma } = createService();
+    (prisma.automationTask.update as jest.Mock)
+      .mockResolvedValueOnce({ ...taskBase, status: 'running' })
+      .mockResolvedValueOnce(manualTask);
+
+    try {
+      const result = await service.runManualReview(taskId, operator);
+
+      expect(result.status).toBe('waiting_manual_verify');
+      expect(result.manualRequired).toBe(true);
+      expect(result.errorCode).toBe('apple_balance_worker_required');
+      expect(result.resultPayload).toEqual({
+        balanceSnapshot: '50',
+        systemBalanceSnapshot: '50',
+        currency: 'USD',
+        source: 'system_snapshot',
+        workerStatus: 'blocked_by_missing_worker',
+        requiredAction: 'configure_apple_balance_worker_or_manual_official_check'
+      });
+      expect(prisma.automationTaskLog.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            level: 'warning',
+            message: 'Apple 余额 Worker 未配置；已保留系统余额快照并转人工确认'
+          })
+        })
+      );
+    } finally {
+      restoreEnvValue('APPLE_BALANCE_WORKER_DISABLED', previousDisabled);
+    }
+  });
+
+  it('moves batch balance checks to manual verification when Apple balance worker is not configured', async () => {
+    const previousCommand = process.env.APPLE_BALANCE_WORKER_COMMAND;
+    const previousArgs = process.env.APPLE_BALANCE_WORKER_ARGS;
+    const previousDisabled = process.env.APPLE_BALANCE_WORKER_DISABLED;
+    delete process.env.APPLE_BALANCE_WORKER_COMMAND;
+    delete process.env.APPLE_BALANCE_WORKER_ARGS;
+    process.env.APPLE_BALANCE_WORKER_DISABLED = 'true';
+    const { service, tx, auditLogsService } = createService();
+    (tx.automationTask.create as jest.Mock).mockImplementation(({ data }) =>
+      Promise.resolve({
+        ...taskBase,
+        ...data,
+        resultPayload: data.resultPayload,
+        appleAccount: accountRelation
+      })
+    );
+
+    try {
+      await service.createBalanceCheckBatch(
+        {
+          appleAccountIds: [appleAccountId],
+          priority: 'high',
+          note: '官网余额核对'
+        },
+        operator
+      );
+
+      expect(tx.automationTaskBatch.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            status: 'waiting_manual_verify',
+            queuedCount: 0,
+            successCount: 0,
+            manualRequiredCount: 1,
+            finishedAt: null
+          })
+        })
+      );
+      expect(tx.automationTask.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            taskType: 'check_balance',
+            status: 'waiting_manual_verify',
+            manualRequired: true,
+            errorCode: 'apple_balance_worker_required',
+            resultPayload: expect.objectContaining({
+              source: 'system_snapshot',
+              workerStatus: 'blocked_by_missing_worker',
+              systemBalanceSnapshot: '50'
+            })
+          })
+        })
+      );
+      expect(tx.automationTaskLog.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            level: 'warning',
+            message: 'Apple 余额 Worker 未配置；已保留系统余额快照并转人工确认',
+            payload: expect.objectContaining({
+              source: 'system_snapshot',
+              workerStatus: 'blocked_by_missing_worker'
+            })
+          })
+        })
+      );
+      expect(auditLogsService.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          action: 'apple_automation_task.batch_balance_check',
+          afterData: expect.objectContaining({
+            source: 'system_snapshot',
+            queuedCount: 0,
+            manualRequiredCount: 1
+          })
+        })
+      );
+    } finally {
+      restoreEnvValue('APPLE_BALANCE_WORKER_COMMAND', previousCommand);
+      restoreEnvValue('APPLE_BALANCE_WORKER_ARGS', previousArgs);
+      restoreEnvValue('APPLE_BALANCE_WORKER_DISABLED', previousDisabled);
+    }
+  });
+
+  it('queues batch balance checks for the configured Apple balance worker instead of writing snapshot success', async () => {
+    const previousCommand = process.env.APPLE_BALANCE_WORKER_COMMAND;
+    const previousArgs = process.env.APPLE_BALANCE_WORKER_ARGS;
+    process.env.APPLE_BALANCE_WORKER_COMMAND = 'node';
+    process.env.APPLE_BALANCE_WORKER_ARGS = '[]';
+    const { service, tx, auditLogsService } = createService();
+    (tx.automationTask.create as jest.Mock).mockImplementation(({ data }) =>
+      Promise.resolve({
+        ...taskBase,
+        ...data,
+        resultPayload: data.resultPayload,
+        appleAccount: accountRelation
+      })
+    );
+
+    try {
+      await service.createBalanceCheckBatch(
+        {
+          appleAccountIds: [appleAccountId],
+          priority: 'high',
+          note: '官网余额核对'
+        },
+        operator
+      );
+
+      expect(tx.automationTaskBatch.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            status: 'queued',
+            queuedCount: 1,
+            successCount: 0,
+            finishedAt: null
+          })
+        })
+      );
+      expect(tx.automationTask.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            taskType: 'check_balance',
+            status: 'queued',
+            startedAt: null,
+            finishedAt: null,
+            resultPayload: expect.objectContaining({
+              source: 'apple_balance_worker',
+              workerStatus: 'queued',
+              systemBalanceSnapshot: '50'
+            })
+          })
+        })
+      );
+      expect(tx.automationTaskLog.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            level: 'info',
+            message: '批量余额查询已进入 Apple 余额 Worker 队列',
+            payload: expect.objectContaining({
+              source: 'apple_balance_worker'
+            })
+          })
+        })
+      );
+      expect(auditLogsService.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          action: 'apple_automation_task.batch_balance_check',
+          afterData: expect.objectContaining({
+            source: 'apple_balance_worker',
+            queuedCount: 1
+          })
+        })
+      );
+    } finally {
+      restoreEnvValue('APPLE_BALANCE_WORKER_COMMAND', previousCommand);
+      restoreEnvValue('APPLE_BALANCE_WORKER_ARGS', previousArgs);
+    }
+  });
+
+  it('runs configured Apple balance worker and redacts sensitive output before writing results', async () => {
+    const previousCommand = process.env.APPLE_BALANCE_WORKER_COMMAND;
+    const previousArgs = process.env.APPLE_BALANCE_WORKER_ARGS;
+    const previousTimeout = process.env.APPLE_BALANCE_WORKER_TIMEOUT_MS;
+    process.env.APPLE_BALANCE_WORKER_COMMAND = 'node';
+    process.env.APPLE_BALANCE_WORKER_ARGS = '["scripts/apple-balance-worker.mjs"]';
+    process.env.APPLE_BALANCE_WORKER_TIMEOUT_MS = '120000';
+
+    const { service, prisma, fieldEncryptionService } = createService({
+      taskType: 'check_balance',
+      inputPayloadEncrypted: 'encrypted-balance-input'
+    });
+    (fieldEncryptionService.decrypt as jest.Mock).mockImplementation((value: string) => {
+      if (value === 'encrypted-apple-password') return 'secret-password';
+      if (value === 'encrypted-balance-input') {
+        return JSON.stringify({ verificationCode: '654321' });
+      }
+      return null;
+    });
+    const balanceWorker = service as unknown as {
+      runAppleBalanceWorkerCommand: (...args: unknown[]) => Promise<unknown>;
+    };
+    const runSpy = jest.spyOn(balanceWorker, 'runAppleBalanceWorkerCommand').mockResolvedValue({
+      status: 'success',
+      message: 'balance ok apple.user@example.com secret-password 654321',
+      errorCode: null,
+      balance: '38.5',
+      currency: 'USD',
+      resultPayload: {
+        balance: '38.50',
+        currency: 'USD',
+        applePageEvidence: {
+          pageUrl: 'https://account.apple.com/billing?session=secret-token',
+          pageTitle: 'Apple Account Balance',
+          checkedAt: now.toISOString(),
+          pageSummary: 'apple.user@example.com secret-password 654321 balance page'
+        }
+      }
+    });
+
+    (prisma.automationTask.update as jest.Mock)
+      .mockResolvedValueOnce({ ...taskBase, taskType: 'check_balance', status: 'running' })
+      .mockResolvedValueOnce({
+        ...taskBase,
+        taskType: 'check_balance',
+        status: 'success',
+        manualRequired: false
+      });
+
+    try {
+      await service.runManualReview(taskId, operator);
+
+      expect(runSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          command: 'node',
+          args: ['scripts/apple-balance-worker.mjs'],
+          timeoutMs: 120000
+        }),
+        expect.objectContaining({
+          taskType: 'check_balance',
+          appleAccount: expect.objectContaining({
+            appleId: 'apple.user@example.com',
+            password: 'secret-password',
+            currentBalance: '50'
+          }),
+          inputPayload: {
+            verificationCode: '654321'
+          },
+          workerConfigFingerprint: expect.stringMatching(/^sha256:[0-9a-f]{64}$/)
+        })
+      );
+      const writeCall = (prisma.automationTask.update as jest.Mock).mock.calls.at(-1)?.[0];
+      expect(writeCall.data).toEqual(
+        expect.objectContaining({
+          status: 'success',
+          manualRequired: false,
+          errorCode: null,
+          errorMessage: null,
+          resultPayload: expect.objectContaining({
+            source: 'apple_balance_worker',
+            workerConfigFingerprint: expect.stringMatching(/^sha256:[0-9a-f]{64}$/),
+            workerStatus: 'success',
+            balanceSnapshot: '38.5',
+            realTimeBalance: '38.5',
+            systemBalanceSnapshot: '50',
+            currency: 'USD',
+            applePageEvidence: expect.objectContaining({
+              pageUrl: 'https://account.apple.com/billing',
+              checkedAt: now.toISOString()
+            })
+          })
+        })
+      );
+      const writtenPayload = JSON.stringify(writeCall.data.resultPayload);
+      expect(writtenPayload).toContain('[已脱敏]');
+      expect(writtenPayload).toContain('https://account.apple.com/billing');
+      expect(writtenPayload).not.toContain('secret-token');
+      expect(writtenPayload).not.toContain('apple.user@example.com');
+      expect(writtenPayload).not.toContain('secret-password');
+      expect(writtenPayload).not.toContain('654321');
+    } finally {
+      runSpy.mockRestore();
+      restoreEnvValue('APPLE_BALANCE_WORKER_COMMAND', previousCommand);
+      restoreEnvValue('APPLE_BALANCE_WORKER_ARGS', previousArgs);
+      restoreEnvValue('APPLE_BALANCE_WORKER_TIMEOUT_MS', previousTimeout);
+    }
+  });
+
+  it('does not complete Apple ID status checks from a system status snapshot', async () => {
+    const manualTask = {
+      ...taskBase,
+      taskType: 'check_status',
+      status: 'waiting_manual_verify',
+      manualRequired: true,
+      errorCode: 'apple_web_worker_required',
+      errorMessage: 'Apple ID 状态检测必须登录 Apple 官网判定，不能使用系统当前状态快照',
+      resultPayload: {
+        source: 'apple_web_worker_required',
+        requiredAction: 'login_apple_official_site'
+      },
+      finishedAt: now
+    };
+    const { service, prisma, tx } = createService({ taskType: 'check_status' });
+    (prisma.automationTask.update as jest.Mock)
+      .mockResolvedValueOnce({ ...taskBase, taskType: 'check_status', status: 'running' })
+      .mockResolvedValueOnce(manualTask);
+
+    const result = await service.runManualReview(taskId, operator);
+
+    expect(result.status).toBe('waiting_manual_verify');
+    expect(result.manualRequired).toBe(true);
+    expect(result.errorCode).toBe('apple_web_worker_required');
+    expect(prisma.appleAccountStatusCheck.create).not.toHaveBeenCalled();
+    expect(tx.appleAccountStatusCheck.create).not.toHaveBeenCalled();
+    expect(prisma.appleAccount.update).not.toHaveBeenCalled();
+    expect(prisma.automationTaskLog.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          level: 'warning',
+          message: '状态检测需要真实 Apple 官网 Worker 或人工登录 Apple 官网确认'
+        })
+      })
+    );
+  });
+
+  it('runs configured Apple action worker and redacts sensitive output before writing results', async () => {
+    const previousCommand = process.env.APPLE_ACTION_WORKER_COMMAND;
+    const previousArgs = process.env.APPLE_ACTION_WORKER_ARGS;
+    const previousTimeout = process.env.APPLE_ACTION_WORKER_TIMEOUT_MS;
+    process.env.APPLE_ACTION_WORKER_COMMAND = 'node';
+    process.env.APPLE_ACTION_WORKER_ARGS = '["scripts/apple-action-worker.mjs"]';
+    process.env.APPLE_ACTION_WORKER_TIMEOUT_MS = '120000';
+
+    const { service, prisma, fieldEncryptionService } = createService({
+      taskType: 'topup',
+      inputPayloadEncrypted: 'encrypted-topup-input'
+    });
+    (prisma.appleAccount.findFirst as jest.Mock).mockResolvedValue({
+      id: appleAccountId,
+      appleId: 'apple.user@example.com',
+      passwordEncrypted: 'encrypted-apple-password',
+      region: 'US',
+      currentBalance: new Prisma.Decimal('50'),
+      currency: 'USD',
+      status: 'normal'
+    });
+    (fieldEncryptionService.decrypt as jest.Mock).mockImplementation((value: string) => {
+      if (value === 'encrypted-apple-password') return 'secret-password';
+      if (value === 'encrypted-topup-input') {
+        return JSON.stringify({ amount: '10', verificationCode: '654321' });
+      }
+      return null;
+    });
+    const actionWorker = service as unknown as {
+      runAppleActionWorkerCommand: (...args: unknown[]) => Promise<unknown>;
+    };
+    const runSpy = jest.spyOn(actionWorker, 'runAppleActionWorkerCommand').mockResolvedValue({
+      status: 'success',
+      message: 'topup ok apple.user@example.com secret-password 654321',
+      errorCode: null,
+      resultPayload: {
+        receipt: 'apple.user@example.com secret-password 654321',
+        applePageEvidence: {
+          actionType: 'topup',
+          pageUrl: 'https://account.apple.com/billing/topup?session=secret-token',
+          pageTitle: 'Apple Account Balance',
+          completedAt: now.toISOString(),
+          evidenceSummary: 'Top up completed on Apple account page',
+          resultState: 'completed'
+        }
+      }
+    });
+
+    (prisma.automationTask.update as jest.Mock)
+      .mockResolvedValueOnce({ ...taskBase, taskType: 'topup', status: 'running' })
+      .mockResolvedValueOnce({
+        ...taskBase,
+        taskType: 'topup',
+        status: 'success',
+        manualRequired: false
+      });
+
+    try {
+      await service.runManualReview(taskId, operator);
+
+      expect(runSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          command: 'node',
+          args: ['scripts/apple-action-worker.mjs'],
+          timeoutMs: 120000
+        }),
+        expect.objectContaining({
+          taskType: 'topup',
+          appleAccount: expect.objectContaining({
+            appleId: 'apple.user@example.com',
+            password: 'secret-password'
+          }),
+          inputPayload: {
+            amount: '10',
+            verificationCode: '654321'
+          },
+          workerConfigFingerprint: expect.stringMatching(/^sha256:[0-9a-f]{64}$/)
+        })
+      );
+      const writeCall = (prisma.automationTask.update as jest.Mock).mock.calls.at(-1)?.[0];
+      expect(writeCall.data).toEqual(
+        expect.objectContaining({
+          status: 'success',
+          manualRequired: false,
+          errorCode: null,
+          errorMessage: null,
+          resultPayload: expect.objectContaining({
+            source: 'apple_action_worker',
+            workerConfigFingerprint: expect.stringMatching(/^sha256:[0-9a-f]{64}$/)
+          })
+        })
+      );
+      const writtenPayload = JSON.stringify(writeCall.data.resultPayload);
+      expect(writtenPayload).toContain('apple_action_worker');
+      expect(writtenPayload).toContain('https://account.apple.com/billing/topup');
+      expect(writtenPayload).not.toContain('secret-token');
+      expect(writtenPayload).toContain('[已脱敏]');
+      expect(writtenPayload).not.toContain('apple.user@example.com');
+      expect(writtenPayload).not.toContain('secret-password');
+      expect(writtenPayload).not.toContain('654321');
+    } finally {
+      runSpy.mockRestore();
+      restoreEnvValue('APPLE_ACTION_WORKER_COMMAND', previousCommand);
+      restoreEnvValue('APPLE_ACTION_WORKER_ARGS', previousArgs);
+      restoreEnvValue('APPLE_ACTION_WORKER_TIMEOUT_MS', previousTimeout);
+    }
+  });
+
+  it('does not mark Apple balance worker success without official page evidence as success', async () => {
+    const previousCommand = process.env.APPLE_BALANCE_WORKER_COMMAND;
+    const previousArgs = process.env.APPLE_BALANCE_WORKER_ARGS;
+    process.env.APPLE_BALANCE_WORKER_COMMAND = 'node';
+    process.env.APPLE_BALANCE_WORKER_ARGS = '[]';
+
+    const { service, prisma, fieldEncryptionService } = createService({
+      taskType: 'check_balance',
+      inputPayloadEncrypted: 'encrypted-balance-input'
+    });
+    (fieldEncryptionService.decrypt as jest.Mock).mockImplementation((value: string) => {
+      if (value === 'encrypted-apple-password') return 'secret-password';
+      if (value === 'encrypted-balance-input')
+        return JSON.stringify({ verificationCode: '654321' });
+      return null;
+    });
+    const balanceWorker = service as unknown as {
+      runAppleBalanceWorkerCommand: (...args: unknown[]) => Promise<unknown>;
+    };
+    const runSpy = jest.spyOn(balanceWorker, 'runAppleBalanceWorkerCommand').mockResolvedValue({
+      status: 'success',
+      message: 'balance ok',
+      errorCode: null,
+      balance: '38.5',
+      currency: 'USD',
+      resultPayload: {
+        balance: '38.50',
+        currency: 'USD'
+      }
+    });
+
+    (prisma.automationTask.update as jest.Mock)
+      .mockResolvedValueOnce({ ...taskBase, taskType: 'check_balance', status: 'running' })
+      .mockResolvedValueOnce({
+        ...taskBase,
+        taskType: 'check_balance',
+        status: 'failed',
+        manualRequired: false,
+        errorCode: 'apple_balance_worker_evidence_missing'
+      });
+
+    try {
+      await service.runManualReview(taskId, operator);
+
+      const writeCall = (prisma.automationTask.update as jest.Mock).mock.calls.at(-1)?.[0];
+      expect(writeCall.data).toEqual(
+        expect.objectContaining({
+          status: 'failed',
+          manualRequired: false,
+          errorCode: 'apple_balance_worker_evidence_missing',
+          errorMessage: 'Apple 余额 Worker 返回成功但缺少 Apple 官方页面余额证据 applePageEvidence'
+        })
+      );
+    } finally {
+      runSpy.mockRestore();
+      restoreEnvValue('APPLE_BALANCE_WORKER_COMMAND', previousCommand);
+      restoreEnvValue('APPLE_BALANCE_WORKER_ARGS', previousArgs);
+    }
+  });
+
+  it('does not mark Apple action worker success without official page evidence as success', async () => {
+    const previousCommand = process.env.APPLE_ACTION_WORKER_COMMAND;
+    process.env.APPLE_ACTION_WORKER_COMMAND = 'node';
+
+    const { service, prisma, fieldEncryptionService } = createService({
+      taskType: 'topup',
+      inputPayloadEncrypted: 'encrypted-topup-input'
+    });
+    (prisma.appleAccount.findFirst as jest.Mock).mockResolvedValue({
+      id: appleAccountId,
+      appleId: 'apple.user@example.com',
+      passwordEncrypted: 'encrypted-apple-password',
+      region: 'US',
+      currentBalance: new Prisma.Decimal('50'),
+      currency: 'USD',
+      status: 'normal'
+    });
+    (fieldEncryptionService.decrypt as jest.Mock).mockImplementation((value: string) => {
+      if (value === 'encrypted-apple-password') return 'secret-password';
+      if (value === 'encrypted-topup-input') return JSON.stringify({ amount: '10' });
+      return null;
+    });
+    const actionWorker = service as unknown as {
+      runAppleActionWorkerCommand: (...args: unknown[]) => Promise<unknown>;
+    };
+    const runSpy = jest.spyOn(actionWorker, 'runAppleActionWorkerCommand').mockResolvedValue({
+      status: 'success',
+      message: 'topup ok',
+      errorCode: null,
+      resultPayload: {
+        receipt: 'R-10001'
+      }
+    });
+
+    (prisma.automationTask.update as jest.Mock)
+      .mockResolvedValueOnce({ ...taskBase, taskType: 'topup', status: 'running' })
+      .mockResolvedValueOnce({
+        ...taskBase,
+        taskType: 'topup',
+        status: 'failed',
+        manualRequired: false,
+        errorCode: 'apple_action_worker_evidence_missing'
+      });
+
+    try {
+      await service.runManualReview(taskId, operator);
+
+      const writeCall = (prisma.automationTask.update as jest.Mock).mock.calls.at(-1)?.[0];
+      expect(writeCall.data).toEqual(
+        expect.objectContaining({
+          status: 'failed',
+          manualRequired: false,
+          errorCode: 'apple_action_worker_evidence_missing',
+          errorMessage: 'Apple 动作 Worker 返回成功但缺少 Apple 官方页面动作证据 applePageEvidence'
+        })
+      );
+    } finally {
+      runSpy.mockRestore();
+      restoreEnvValue('APPLE_ACTION_WORKER_COMMAND', previousCommand);
+    }
+  });
+
+  it('keeps high-risk Apple actions manual when the action worker command is not configured', async () => {
+    const previousCommand = process.env.APPLE_ACTION_WORKER_COMMAND;
+    const previousDisabled = process.env.APPLE_ACTION_WORKER_DISABLED;
+    delete process.env.APPLE_ACTION_WORKER_COMMAND;
+    process.env.APPLE_ACTION_WORKER_DISABLED = 'true';
+    const { service, prisma } = createService({ taskType: 'topup' });
+    (prisma.appleAccount.findFirst as jest.Mock).mockResolvedValue({
+      id: appleAccountId,
+      appleId: 'apple.user@example.com',
+      passwordEncrypted: 'encrypted-apple-password',
+      region: 'US',
+      currentBalance: new Prisma.Decimal('50'),
+      currency: 'USD',
+      status: 'normal'
+    });
+    (prisma.automationTask.update as jest.Mock)
+      .mockResolvedValueOnce({ ...taskBase, taskType: 'topup', status: 'running' })
+      .mockResolvedValueOnce({
+        ...taskBase,
+        taskType: 'topup',
+        status: 'waiting_manual_verify',
+        manualRequired: true
+      });
+
+    try {
+      await service.runManualReview(taskId, operator);
+      const writeCall = (prisma.automationTask.update as jest.Mock).mock.calls.at(-1)?.[0];
+      expect(writeCall.data).toEqual(
+        expect.objectContaining({
+          status: 'waiting_manual_verify',
+          manualRequired: true,
+          errorCode: 'apple_action_worker_required'
+        })
+      );
+    } finally {
+      restoreEnvValue('APPLE_ACTION_WORKER_COMMAND', previousCommand);
+      restoreEnvValue('APPLE_ACTION_WORKER_DISABLED', previousDisabled);
+    }
+  });
+
+  it('does not fallback unfinished status batch results to the account current status', async () => {
+    const { service, prisma } = createService({
+      taskType: 'check_status',
+      batchId,
+      status: 'queued',
+      resultPayload: null
+    });
+    (prisma.automationTaskBatch.findUnique as jest.Mock).mockResolvedValue({
+      id: batchId,
+      batchType: 'status_check',
+      status: 'queued',
+      totalCount: 1,
+      queuedCount: 1,
+      runningCount: 0,
+      successCount: 0,
+      failedCount: 0,
+      manualRequiredCount: 0,
+      note: null,
+      createdByUserId: userId,
+      startedAt: now,
+      finishedAt: null,
+      createdAt: now,
+      updatedAt: now,
+      createdBy: null
+    });
+    (prisma.automationTask.findMany as jest.Mock).mockResolvedValueOnce([
+      {
+        ...taskBase,
+        taskType: 'check_status',
+        batchId,
+        status: 'queued',
+        resultPayload: null
+      }
+    ]);
+
+    const result = await service.getBatchResults(batchId);
+
+    expect(result.items[0]).toEqual(
+      expect.objectContaining({
+        resultStatus: null,
+        suggestedAction: '等待 Apple 官网 Worker 登录检测'
+      })
+    );
+  });
+
+  it('writes Apple web verification-required results back to account status checks', async () => {
+    const { service, tx } = createService({
+      taskType: 'check_status',
+      status: 'running'
+    });
+
+    await service.writeResult(
+      taskId,
+      {
+        status: 'need_review',
+        resultPayload: {
+          resultStatus: 'need_verify',
+          source: 'apple_web_worker',
+          message: 'Apple 官网要求验证码',
+          checkedAt: now.toISOString(),
+          applePageEvidence: {
+            pageUrl: 'https://account.apple.com/account/manage?session=secret-token',
+            pageTitle: 'Apple Account',
+            pageSummary: 'Apple 官网要求验证码'
+          }
+        },
+        errorCode: 'apple_verification_required',
+        errorMessage: 'Apple 官网要求验证码'
+      },
+      operator
+    );
+
+    expect(tx.automationTask.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          status: 'need_review',
+          manualRequired: true,
+          errorCode: 'apple_verification_required',
+          errorMessage: 'Apple 官网要求验证码'
+        })
+      })
+    );
+    expect(tx.appleAccountStatusCheck.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          appleAccountId,
+          checkType: 'automation',
+          resultStatus: 'need_verify',
+          remark: expect.stringContaining('Apple 官网 Worker 回写')
+        })
+      })
+    );
+    expect(tx.appleAccount.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: appleAccountId },
+        data: expect.objectContaining({
+          status: 'need_verify',
+          updatedByUserId: userId
+        })
+      })
+    );
+  });
+
+  it('does not write failed Apple web status results back to account status checks', async () => {
+    const { service, tx } = createService({
+      taskType: 'check_status',
+      status: 'running'
+    });
+
+    await service.writeResult(
+      taskId,
+      {
+        status: 'failed',
+        resultPayload: {
+          resultStatus: 'normal',
+          source: 'apple_web_worker',
+          message: 'Apple 官网检测执行器失败，不能把夹带状态写成正常',
+          checkedAt: now.toISOString(),
+          applePageEvidence: {
+            pageUrl: 'https://account.apple.com/account/manage?session=secret-token',
+            pageTitle: 'Apple Account',
+            pageSummary: 'Apple 官网页面曾打开，但执行器失败'
+          }
+        },
+        errorCode: 'apple_web_worker_failed',
+        errorMessage: 'Apple 官网检测执行器失败'
+      },
+      operator
+    );
+
+    expect(tx.automationTask.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          status: 'failed',
+          manualRequired: true,
+          errorCode: 'apple_web_worker_failed',
+          errorMessage: 'Apple 官网检测执行器失败'
+        })
+      })
+    );
+    expect(tx.appleAccountStatusCheck.create).not.toHaveBeenCalled();
+    expect(tx.appleAccount.update).not.toHaveBeenCalled();
+  });
+
+  it('rejects result writeback without an explicit status instead of defaulting to success', async () => {
+    const { service, tx } = createService({
+      taskType: 'check_status',
+      status: 'running'
+    });
+
+    await expect(
+      service.writeResult(
+        taskId,
+        {
+          resultPayload: {
+            resultStatus: 'normal',
+            source: 'manual_apple_official_site'
+          }
+        } as never,
+        operator
+      )
+    ).rejects.toThrow('automation task result status is required');
+    expect(tx.automationTask.update).not.toHaveBeenCalled();
+  });
+
+  it('rejects manually writing check_status success without official page evidence', async () => {
+    const { service } = createService({
+      taskType: 'check_status',
+      status: 'running'
+    });
+
+    await expect(
+      service.writeResult(
+        taskId,
+        {
+          status: 'success',
+          resultPayload: {
+            resultStatus: 'normal',
+            source: 'manual_apple_official_site',
+            message: 'Apple ID 正常'
+          }
+        },
+        operator
+      )
+    ).rejects.toThrow('check_status result requires applePageEvidence from an Apple official page');
+  });
+
+  it('rejects manually writing check_status success with non-HTTPS Apple page evidence', async () => {
+    const { service } = createService({
+      taskType: 'check_status',
+      status: 'running'
+    });
+
+    await expect(
+      service.writeResult(
+        taskId,
+        {
+          status: 'success',
+          resultPayload: {
+            resultStatus: 'normal',
+            source: 'manual_apple_official_site',
+            applePageEvidence: {
+              pageUrl: 'http://account.apple.com/account/manage',
+              checkedAt: now.toISOString(),
+              pageSummary: 'not secure Apple page'
+            }
+          }
+        },
+        operator
+      )
+    ).rejects.toThrow('check_status result requires applePageEvidence from an Apple official page');
+  });
+
+  it('rejects manually writing check_status normal success with Apple sign-in page evidence', async () => {
+    const { service } = createService({
+      taskType: 'check_status',
+      status: 'running'
+    });
+
+    await expect(
+      service.writeResult(
+        taskId,
+        {
+          status: 'success',
+          resultPayload: {
+            resultStatus: 'normal',
+            source: 'manual_apple_official_site',
+            applePageEvidence: {
+              pageUrl: 'https://account.apple.com/sign-in?state=secret-token',
+              checkedAt: now.toISOString(),
+              pageSummary: 'still on Apple sign-in page'
+            }
+          }
+        },
+        operator
+      )
+    ).rejects.toThrow('check_status result requires applePageEvidence from an Apple official page');
+  });
+
+  it('rejects manually writing high-risk Apple action success without official page evidence', async () => {
+    const { service } = createService({
+      taskType: 'topup',
+      status: 'running'
+    });
+
+    await expect(
+      service.writeResult(
+        taskId,
+        {
+          status: 'success',
+          resultPayload: {
+            resultStatus: 'success'
+          }
+        },
+        operator
+      )
+    ).rejects.toThrow(
+      'Apple action success requires applePageEvidence from an Apple official page'
+    );
+  });
+
+  it('rejects manually writing high-risk Apple action success with Apple sign-in page evidence', async () => {
+    const { service } = createService({
+      taskType: 'topup',
+      status: 'running'
+    });
+
+    await expect(
+      service.writeResult(
+        taskId,
+        {
+          status: 'success',
+          resultPayload: {
+            source: 'manual_apple_official_site',
+            applePageEvidence: {
+              actionType: 'topup',
+              pageUrl: 'https://account.apple.com/sign-in',
+              completedAt: now.toISOString(),
+              evidenceSummary: 'still on Apple sign-in page'
+            }
+          }
+        },
+        operator
+      )
+    ).rejects.toThrow(
+      'Apple action success requires applePageEvidence from an Apple official page'
+    );
+  });
+
+  it('rejects manually writing check_balance success without a valid balance', async () => {
+    const { service } = createService({
+      taskType: 'check_balance',
+      status: 'running'
+    });
+
+    await expect(
+      service.writeResult(
+        taskId,
+        {
+          status: 'success',
+          resultPayload: {
+            source: 'manual_apple_official_site',
+            applePageEvidence: {
+              pageUrl: 'https://account.apple.com/billing',
+              pageTitle: 'Apple Account Balance',
+              pageSummary: 'Apple balance page',
+              checkedAt: now.toISOString()
+            }
+          }
+        },
+        operator
+      )
+    ).rejects.toThrow(
+      'check_balance success requires resultPayload.balance as a non-negative decimal'
+    );
+  });
+
+  it('rejects manually writing check_balance success without official page evidence', async () => {
+    const { service } = createService({
+      taskType: 'check_balance',
+      status: 'running'
+    });
+
+    await expect(
+      service.writeResult(
+        taskId,
+        {
+          status: 'success',
+          resultPayload: {
+            balance: '38.5',
+            source: 'manual_apple_official_site'
+          }
+        },
+        operator
+      )
+    ).rejects.toThrow(
+      'check_balance success requires applePageEvidence from an Apple official page'
+    );
+  });
+
+  it('rejects manually writing check_balance success with Apple sign-in page evidence', async () => {
+    const { service } = createService({
+      taskType: 'check_balance',
+      status: 'running'
+    });
+
+    await expect(
+      service.writeResult(
+        taskId,
+        {
+          status: 'success',
+          resultPayload: {
+            balance: '38.5',
+            source: 'manual_apple_official_site',
+            applePageEvidence: {
+              pageUrl: 'https://account.apple.com/sign-in',
+              pageTitle: 'Apple Sign In',
+              pageSummary: 'still on Apple sign-in page',
+              checkedAt: now.toISOString()
+            }
+          }
+        },
+        operator
+      )
+    ).rejects.toThrow(
+      'check_balance success requires applePageEvidence from an Apple official page'
+    );
+  });
+
+  it('allows manually writing check_balance success only with official page evidence', async () => {
+    const { service, tx } = createService({
+      taskType: 'check_balance',
+      status: 'running'
+    });
+
+    await service.writeResult(
+      taskId,
+      {
+        status: 'success',
+        resultPayload: {
+          balance: '38.5000',
+          currency: 'USD',
+          source: 'manual_apple_official_site',
+          checkedAt: now.toISOString(),
+          applePageEvidence: {
+            pageUrl: 'https://account.apple.com/billing?session=secret-token',
+            pageTitle: 'Apple Account Balance',
+            pageSummary: 'Apple balance page'
+          }
+        }
+      },
+      operator
+    );
+
+    expect(tx.automationTask.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          status: 'success',
+          manualRequired: false,
+          resultPayload: expect.objectContaining({
+            source: 'manual_apple_official_site',
+            balance: '38.5',
+            balanceSnapshot: '38.5',
+            realTimeBalance: '38.5',
+            currency: 'USD',
+            applePageEvidence: expect.objectContaining({
+              pageUrl: 'https://account.apple.com/billing',
+              checkedAt: now.toISOString(),
+              pageSummary: 'Apple balance page'
+            })
+          })
         })
       })
     );
   });
 
   it('moves manual-review tasks to manual verification when direct execution is unavailable', async () => {
+    const previousDisabled = process.env.APPLE_ACTION_WORKER_DISABLED;
+    process.env.APPLE_ACTION_WORKER_DISABLED = 'true';
     const manualTask = {
       ...taskBase,
       taskType: 'topup',
       status: 'waiting_manual_verify',
       manualRequired: true,
-      errorCode: 'worker_not_configured',
-      errorMessage: '该任务类型当前需要人工验证',
+      errorCode: 'apple_action_worker_required',
+      errorMessage: 'Apple 高风险动作必须配置 Apple 动作 Worker 执行，未配置时只能人工处理',
       resultPayload: {
-        source: 'manual_verification',
-        taskType: 'topup'
+        source: 'apple_action_worker_required',
+        taskType: 'topup',
+        workerStatus: 'blocked_by_missing_worker',
+        requiredAction: 'configure_apple_action_worker_or_manual_official_action'
       },
       finishedAt: now
     };
@@ -1359,19 +2735,23 @@ describe('AppleAutomationTasksService', () => {
       .mockResolvedValueOnce({ ...taskBase, taskType: 'topup', status: 'running' })
       .mockResolvedValueOnce(manualTask);
 
-    const result = await service.runManualReview(taskId, operator);
+    try {
+      const result = await service.runManualReview(taskId, operator);
 
-    expect(result.status).toBe('waiting_manual_verify');
-    expect(result.manualRequired).toBe(true);
-    expect(result.errorCode).toBe('worker_not_configured');
-    expect(prisma.automationTaskLog.create).toHaveBeenCalledWith(
-      expect.objectContaining({
-        data: expect.objectContaining({
-          level: 'warning',
-          message: '该任务类型当前已转人工验证'
+      expect(result.status).toBe('waiting_manual_verify');
+      expect(result.manualRequired).toBe(true);
+      expect(result.errorCode).toBe('apple_action_worker_required');
+      expect(prisma.automationTaskLog.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            level: 'warning',
+            message: 'Apple 动作 Worker 未配置；高风险动作已转人工验证'
+          })
         })
-      })
-    );
+      );
+    } finally {
+      restoreEnvValue('APPLE_ACTION_WORKER_DISABLED', previousDisabled);
+    }
   });
 
   it('requeues manual verification task on retry', async () => {
@@ -1404,7 +2784,7 @@ describe('AppleAutomationTasksService', () => {
     );
   });
 
-  it('submits encrypted manual input and requeues the task without logging the code', async () => {
+  it('submits one-time encrypted manual input with TTL and requeues without logging the code', async () => {
     const { service, prisma, auditLogsService, fieldEncryptionService } = createService({
       status: 'waiting_manual_verify',
       manualRequired: true,
@@ -1441,6 +2821,9 @@ describe('AppleAutomationTasksService', () => {
 
     expect(result.status).toBe('queued');
     expect(fieldEncryptionService.encrypt).toHaveBeenCalledWith(expect.stringContaining('123456'));
+    expect(fieldEncryptionService.encrypt).toHaveBeenCalledWith(
+      expect.stringContaining('expiresAt')
+    );
     expect(prisma.automationTask.update).toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({
@@ -1464,9 +2847,53 @@ describe('AppleAutomationTasksService', () => {
         action: 'apple_automation_task.manual_input.submit',
         afterData: expect.objectContaining({
           inputType: 'verification_code',
-          valueLength: 6
+          valueLength: 6,
+          expiresAt: expect.any(String)
         })
       })
+    );
+  });
+
+  it('clears one-time manual input after worker consumption without keeping the code', async () => {
+    const { service, prisma, fieldEncryptionService } = createService({
+      status: 'running',
+      inputPayloadEncrypted: 'encrypted-existing-input'
+    });
+    (fieldEncryptionService.decrypt as jest.Mock).mockReturnValue(
+      JSON.stringify({
+        executionPlan: {
+          countryCode: 'US'
+        },
+        manualInput: {
+          inputType: 'verification_code',
+          value: '123456',
+          note: 'Apple 要求验证码',
+          submittedAt: '2026-06-18T00:00:00.000Z',
+          expiresAt: '2026-06-18T00:05:00.000Z',
+          submittedByUserId: userId
+        }
+      })
+    );
+
+    const result = await service.clearManualInput(taskId, {
+      consumedBy: 'apple_web_worker',
+      reason: 'unit-test'
+    });
+
+    expect(result).toEqual({ cleared: true });
+    const encryptedPayload = (fieldEncryptionService.encrypt as jest.Mock).mock.calls.at(-1)?.[0];
+    expect(encryptedPayload).toContain('"valueCleared":true');
+    expect(encryptedPayload).toContain('"valueLength":6');
+    expect(encryptedPayload).not.toContain('123456');
+    expect(prisma.automationTask.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          inputPayloadEncrypted: 'encrypted-input-payload'
+        })
+      })
+    );
+    expect(JSON.stringify((prisma.automationTaskLog.create as jest.Mock).mock.calls)).not.toContain(
+      '123456'
     );
   });
 

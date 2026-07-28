@@ -615,8 +615,8 @@ describe('AppleOfficialPricesService', () => {
     );
   });
 
-  it('falls back to the official provider catalog when the public page blocks server fetch', async () => {
-    const { service, tx } = createService({
+  it('requires manual verification when the public page blocks server fetch instead of using catalog prices', async () => {
+    const { service, prisma, tx } = createService({
       source: {
         name: 'ChatGPT 官方价格 US/USD',
         provider: 'chatgpt',
@@ -637,22 +637,22 @@ describe('AppleOfficialPricesService', () => {
 
     expect(result.provider).toBe('chatgpt');
     expect(result.failedCount).toBe(0);
-    expect(tx.appleOfficialPriceSnapshot.create).toHaveBeenCalledWith(
+    expect(result.manualRequiredCount).toBe(1);
+    expect(result.snapshotCount).toBe(0);
+    expect(result.results[0]?.status).toBe('manual_required');
+    expect(tx.appleOfficialPriceSnapshot.create).not.toHaveBeenCalled();
+    expect(prisma.automationTask.update).toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({
-          planCode: 'chatgpt_plus_monthly',
-          serviceName: 'ChatGPT Plus 1个月',
-          officialPrice: '20',
-          rawPayload: expect.objectContaining({
-            parser: 'provider_catalog_fallback'
-          })
+          status: 'waiting_manual_verify',
+          manualRequired: true
         })
       })
     );
   });
 
-  it('uses localized provider catalog prices when the page is blocked', async () => {
-    const { service, tx } = createService({
+  it('requires manual verification when localized provider prices are only available from the catalog', async () => {
+    const { service, prisma, tx } = createService({
       source: {
         name: 'Gemini 官方价格 MY/MYR',
         provider: 'gemini',
@@ -676,18 +676,15 @@ describe('AppleOfficialPricesService', () => {
 
     expect(result.provider).toBe('gemini');
     expect(result.failedCount).toBe(0);
-    expect(tx.appleOfficialPriceSnapshot.create).toHaveBeenCalledWith(
+    expect(result.manualRequiredCount).toBe(1);
+    expect(result.snapshotCount).toBe(0);
+    expect(result.results[0]?.status).toBe('manual_required');
+    expect(tx.appleOfficialPriceSnapshot.create).not.toHaveBeenCalled();
+    expect(prisma.automationTask.update).toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({
-          planCode: 'google_ai_pro_monthly',
-          region: 'MY',
-          currency: 'MYR',
-          officialPrice: '97.99',
-          rawPayload: expect.objectContaining({
-            parser: 'provider_catalog_fallback',
-            requestedCurrency: 'MYR',
-            catalogCurrency: 'MYR'
-          })
+          status: 'waiting_manual_verify',
+          manualRequired: true
         })
       })
     );

@@ -6,19 +6,22 @@ import { createApp } from 'vue';
 import App from './App.vue';
 import { elementPlusPlugin } from './plugins/element-plus';
 import { router } from './router';
-import { setAppRuntimeError } from './runtime/appRuntimeError';
+import { setAppRuntimeError, shouldIgnoreRuntimeError } from './runtime/appRuntimeError';
 
 const app = createApp(App);
 
-app.config.errorHandler = () => {
+app.config.errorHandler = (error) => {
+  if (shouldIgnoreRuntimeError(error)) return;
   setAppRuntimeError('vue');
 };
 
-window.addEventListener('error', () => {
+window.addEventListener('error', (event) => {
+  if (shouldIgnoreRuntimeError(event)) return;
   setAppRuntimeError('window');
 });
 
-window.addEventListener('unhandledrejection', () => {
+window.addEventListener('unhandledrejection', (event) => {
+  if (shouldIgnoreRuntimeError(event.reason)) return;
   setAppRuntimeError('promise');
 });
 

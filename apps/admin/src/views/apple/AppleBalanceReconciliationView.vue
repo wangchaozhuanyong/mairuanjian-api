@@ -3,15 +3,15 @@
     title="Apple ID 余额对账"
     group="Apple ID 业务"
     phase="Phase 3"
-    description="处理人工或自动查询发现的余额差异，支持只修余额、按当前均价修正和手动总成本修正。"
+    description="处理人工登录 Apple 官网或 Apple 余额 Worker 证据确认后的账面差异；这里只修系统余额和成本，不会自动查询官网。"
   >
     <section class="content-panel apple-compact-list-panel">
       <div class="panel-title-row">
         <PanelTitleHelp
           title="余额对账工作台"
           :help="[
-            '这里不是给 ID 充值，而是实际查到的余额和系统里记的不一样时，用来把账改准。',
-            '会一起核对系统余额、实际余额和人民币总成本，每次修正都会留下记录，方便以后追查。'
+            '这里不是给 ID 充值，也不会自动登录 Apple 官网；官网余额必须来自人工登录 Apple 官网或 Apple 余额 Worker 成功证据。',
+            '系统余额快照不能当作官网实时余额。确认差异后，这里只负责把系统余额、人民币总成本和移动均价改准，并留下修正记录。'
           ]"
         />
         <div class="inline-actions">
@@ -138,7 +138,7 @@
             <span class="help-label">
               系统余额
               <FeatureHelp
-                text="系统目前认为这个 Apple ID 还剩多少余额。和你人工查到的不一样时，再走修正。"
+                text="系统账面认为这个 Apple ID 还剩多少余额，不是 Apple 官网实时余额；只有人工登录官网或余额 Worker 证据确认差异后才修正。"
               />
             </span>
           </template>
@@ -313,7 +313,7 @@
     <AppDrawer
       v-model="actionDrawerVisible"
       title="余额对账操作"
-      description="先确认账号和成本口径，再选择下一步处理。"
+      description="先确认账号、成本口径和官网证据来源，再选择下一步处理。"
       eyebrow="余额对账"
       size="560px"
       :show-confirm="false"
@@ -364,7 +364,7 @@
         <section class="account-action-section" aria-label="对账处理">
           <div class="account-action-section__head">
             <strong>对账处理</strong>
-            <p>修正余额会更新账号余额和成本；查看记录只读，不会改账。</p>
+            <p>修正余额只更新系统账面余额和成本；查看记录只读，不会查询 Apple 官网。</p>
           </div>
 
           <button
@@ -378,7 +378,7 @@
             </span>
             <span>
               <strong>修正余额</strong>
-              <small>按实际查到的余额改准系统记录，同时处理人民币总成本。</small>
+              <small>按人工官网核对或余额 Worker 证据改准系统记录，同时处理人民币总成本。</small>
             </span>
           </button>
 
@@ -410,7 +410,7 @@
 
         <div class="account-action-note">
           <StatusChip tone="blue">提示</StatusChip>
-          <p>建议先核对实际余额，再修正系统记录；需要追查历史时先看修正记录。</p>
+          <p>建议先拿到 Apple 官方页面余额证据，再修正系统记录；需要追查历史时先看修正记录。</p>
         </div>
       </div>
     </AppDrawer>
@@ -549,7 +549,7 @@
             </span>
             <span>
               <strong>修正余额</strong>
-              <small>按实际余额更新系统余额和人民币成本。</small>
+              <small>按已确认的官网余额证据更新系统余额和人民币成本。</small>
             </span>
           </button>
           <button
@@ -571,11 +571,11 @@
 
     <AppDrawer
       v-model="adjustDialogVisible"
-      :title="`修正余额 · ${selectedAccount?.appleIdMasked ?? ''}`"
-      description="确认实际余额、成本处理方式和修正原因，保存后会留下操作记录。"
+      :title="`修正系统余额 · ${selectedAccount?.appleIdMasked ?? ''}`"
+      description="只更新系统余额和成本快照；不会自动登录 Apple 官网查询或验证余额。"
       eyebrow="余额修正"
       size="620px"
-      confirm-text="保存修正"
+      confirm-text="保存系统修正"
       :confirm-loading="saving"
       :show-confirm="canAdjustAppleBalance"
       @confirm="saveAdjustment"
@@ -583,10 +583,10 @@
       <div class="apple-core-alert apple-core-alert--orange">
         <StatusChip tone="orange">记录</StatusChip>
         <div>
-          <strong>余额修正会留下操作记录</strong>
+          <strong>系统余额修正会留下操作记录</strong>
           <p>
-            该操作会更新 Apple ID
-            当前余额、人民币总成本和移动平均成本，请只在人工或自动查询确认后使用。
+            该操作会更新 Apple ID 当前余额、人民币总成本和移动平均成本。本入口不会自动登录 Apple
+            官网，也不会生成官网实时余额证据；请只在人工登录或余额 Worker 成功证据确认后使用。
           </p>
         </div>
       </div>
@@ -618,11 +618,11 @@
             <template #label>
               <FieldHelpLabel
                 label="新余额"
-                purpose="人工核对后确认的 Apple ID 实际余额，用来修正系统余额。"
+                purpose="人工登录 Apple 官网或余额 Worker 证据确认后的实际余额，用来修正系统余额；本字段不会触发官网查询。"
                 example="登录看到余额 122 USD，就填 122。"
               />
             </template>
-            <el-input v-model.trim="form.newBalance" placeholder="实际查询到的余额" />
+            <el-input v-model.trim="form.newBalance" placeholder="已确认的系统修正余额" />
           </el-form-item>
           <el-form-item prop="costAdjustMethod">
             <template #label>
@@ -654,14 +654,14 @@
             <FieldHelpLabel
               label="修正原因"
               purpose="说明为什么要改余额或成本，系统会保存到对账记录。"
-              example="可以写自动查询余额与系统不一致、人工核对发现差异。"
+              example="可以写系统余额快照与账面不一致、人工核对发现差异。"
             />
           </template>
           <el-input
             v-model.trim="form.reason"
             type="textarea"
             :rows="3"
-            placeholder="例如 自动查询余额与系统不一致 / 人工核对发现差异"
+            placeholder="例如 系统余额快照与账面不一致 / 人工核对发现差异"
           />
         </el-form-item>
       </el-form>
@@ -1351,7 +1351,7 @@ async function saveAdjustment() {
         form.costAdjustMethod === 'manual' || shouldNormalizeLegacyCost ? newCostRmb : null,
       reason: form.reason
     });
-    ElMessage.success('余额修正已保存');
+    ElMessage.info('系统余额修正已保存；未自动登录 Apple 官网查询或验证余额');
     adjustDialogVisible.value = false;
     await loadAccounts();
     await loadAdjustmentRecords();

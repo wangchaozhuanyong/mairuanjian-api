@@ -1,17 +1,17 @@
 <template>
   <PageScaffold
     title="兑换码订单"
-    group="兑换码自动发货"
+    group="兑换码半自动发货"
     phase="Phase 6"
-    description="处理手工订单导入、平台映射识别、锁定未售兑换码和生成半自动发货内容。"
+    description="处理手工订单导入、平台映射识别、锁定未售兑换码和生成半自动发货内容；外部发货需平台成功回执。"
   >
     <section class="content-panel code-compact-list-panel">
       <div class="panel-title-row">
         <PanelTitleHelp
           title="兑换码发货列表"
           :help="[
-            '这里处理买家下单后的发货。先匹配业务，再锁住兑换码，最后生成内容并确认发货。',
-            '系统会尽量防止重复发货和库存误消耗，失败的订单可以在这里重试或转人工。'
+            '这里处理买家下单后的发货。先匹配业务，再锁住兑换码，最后生成内容并由人工确认或调用外部发货接口。',
+            '人工确认不会调用外部平台；外部发货只有平台返回成功回执后才会写已发货。'
           ]"
         />
         <div class="inline-actions">
@@ -214,7 +214,7 @@
         >
           <template #default="{ row }">{{ formatDate(row.createdAt) }}</template>
         </el-table-column>
-        <el-table-column label="操作" width="300" fixed="right">
+        <el-table-column label="操作" width="390" fixed="right">
           <template #default="{ row }">
             <div class="table-action-group table-action-group--wrap">
               <AppButton variant="ghost" @click="openDetail(row)">详情</AppButton>
@@ -223,6 +223,15 @@
               </AppButton>
               <AppButton v-if="canDeliverCodeOrders" variant="ghost" @click="openGenerate(row)">
                 生成发货
+              </AppButton>
+              <AppButton
+                v-if="canDeliverCodeOrders"
+                variant="soft"
+                :disabled="row.deliveryStatus === 'delivered' || row.lockedCodeCount === 0"
+                :loading="externalDeliveringOrderId === row.id"
+                @click="deliverExternal(row)"
+              >
+                外部发货
               </AppButton>
               <AppButton
                 v-if="canDeliverCodeOrders"
@@ -296,6 +305,16 @@
               @click="openGenerate(order)"
             >
               生成发货
+            </AppButton>
+            <AppButton
+              v-if="canDeliverCodeOrders"
+              size="small"
+              variant="soft"
+              :disabled="order.deliveryStatus === 'delivered' || order.lockedCodeCount === 0"
+              :loading="externalDeliveringOrderId === order.id"
+              @click="deliverExternal(order)"
+            >
+              外部发货
             </AppButton>
             <AppButton
               v-if="canDeliverCodeOrders"
@@ -595,6 +614,15 @@
       title="生成发货内容"
       width="min(620px, calc(100vw - 24px))"
     >
+      <div class="apple-core-alert apple-core-alert--blue">
+        <StatusChip tone="blue">仅生成内容</StatusChip>
+        <div>
+          <strong>生成内容不会自动发给客户</strong>
+          <p>
+            这里只会生成发货文本并保存查看记录；需要人工实际发出后再确认发货，或走外部平台回执入口。
+          </p>
+        </div>
+      </div>
       <el-form
         ref="generateFormRef"
         :model="generateForm"
@@ -795,6 +823,7 @@ const loading = ref(false);
 const saving = ref(false);
 const generating = ref(false);
 const delivering = ref(false);
+const externalDeliveringOrderId = ref('');
 const dialogVisible = ref(false);
 const detailVisible = ref(false);
 const generateDialogVisible = ref(false);
@@ -1479,7 +1508,7 @@ async function generateDelivery() {
     generatedOrderId.value = selectedOrder.value.id;
     generateForm.content = data.deliveryContent;
     deliverForm.deliveryContent = data.deliveryContent;
-    ElMessage.success('发货内容已生成，查看记录已保存');
+    ElMessage.info('发货内容已生成并保存查看记录；未调用外部平台，也未确认发货');
   } catch (error) {
     ElMessage.error(error instanceof Error ? error.message : '生成发货内容失败');
   } finally {
@@ -1518,10 +1547,10 @@ async function confirmDelivery() {
 
   try {
     await ElMessageBox.confirm(
-      '确认后该订单会变为已发货，锁定兑换码也会变为已发货，不能重复发货。',
+      '系统不会在这里调用外部平台。请确认发货内容已经人工发送给买家，或电子凭证渠道已实际发出；确认后订单和锁定兑换码会变为已发货，不能重复发货。',
       '确认发货',
       {
-        confirmButtonText: '确认发货',
+        confirmButtonText: '确认已人工发出',
         cancelButtonText: '取消',
         type: 'warning'
       }
@@ -1534,9 +1563,11 @@ async function confirmDelivery() {
   try {
     const data = await codeOrdersApi.confirmDelivery(selectedOrder.value.id, {
       deliveryMethod: deliverForm.deliveryMethod,
-      deliveryContent: deliverForm.deliveryContent
+      deliveryContent: deliverForm.deliveryContent,
+      confirmManualDelivery: true,
+      deliveryEvidenceNote: '后台人工确认：发货内容已线下发送或电子凭证渠道已实际发出'
     });
-    ElMessage.success('已确认发货并保存发货记录');
+    ElMessage.success('已人工确认发货并保存记录；未调用外部平台');
     selectedOrder.value = data;
     deliverDialogVisible.value = false;
     generateDialogVisible.value = false;
@@ -1545,6 +1576,52 @@ async function confirmDelivery() {
     ElMessage.error(error instanceof Error ? error.message : '确认发货失败');
   } finally {
     delivering.value = false;
+  }
+}
+
+async function deliverExternal(order: CodePlatformOrder) {
+  if (!canDeliverCodeOrders.value) {
+    ElMessage.warning('当前账号没有外部发货权限');
+    return;
+  }
+
+  if (order.deliveryStatus === 'delivered') {
+    ElMessage.warning('该订单已发货，不能重复外部发货');
+    return;
+  }
+
+  if (order.lockedCodeCount === 0) {
+    ElMessage.warning('请先匹配并锁定兑换码');
+    return;
+  }
+
+  try {
+    await ElMessageBox.confirm(
+      '系统会真实调用该来源平台配置的外部发货接口。只有接口返回成功后，订单和兑换码才会标记为已发货；示例域名会在请求前被拦截。',
+      '外部平台发货',
+      {
+        confirmButtonText: '调用接口发货',
+        cancelButtonText: '取消',
+        type: 'warning'
+      }
+    );
+  } catch {
+    return;
+  }
+
+  externalDeliveringOrderId.value = order.id;
+  try {
+    const data = await codeOrdersApi.deliverExternal(order.id, {
+      reason: 'code_order_external_delivery'
+    });
+    ElMessage.success('外部平台返回成功回执，订单已写入已发货');
+    selectedOrder.value = data;
+    await Promise.all([loadOrders({ force: true }), loadDeliveryLogs(data.id)]);
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : '外部平台发货失败');
+    await loadOrders({ force: true });
+  } finally {
+    externalDeliveringOrderId.value = '';
   }
 }
 

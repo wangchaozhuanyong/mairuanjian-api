@@ -241,12 +241,16 @@
             <StatusChip tone="green">可用</StatusChip>
           </div>
           <div class="mini-row">
-            <span>兑换码自动发货</span>
-            <StatusChip tone="green">可用</StatusChip>
+            <span>兑换码发货</span>
+            <StatusChip tone="blue">半自动可用</StatusChip>
           </div>
           <div class="mini-row">
-            <span>高风险自动化</span>
-            <StatusChip tone="orange">人工验证</StatusChip>
+            <span>外部自动发货</span>
+            <StatusChip tone="orange">需平台证据</StatusChip>
+          </div>
+          <div class="mini-row">
+            <span>高风险 Apple 自动化</span>
+            <StatusChip tone="orange">待 Worker 证据</StatusChip>
           </div>
           <div class="mini-row">
             <span>敏感信息查看</span>
@@ -731,8 +735,8 @@ const attentionStatus = computed<DashboardNotice[]>(() => {
 
   if (canViewCodeOrders.value && codeOrderDataReady.value && failedDeliveryCount.value) {
     notices.push({
-      title: `${failedDeliveryCount.value} 单自动发货失败`,
-      description: '失败订单需要人工补发，建议先核对平台订单和兑换码锁定状态。',
+      title: `${failedDeliveryCount.value} 单发货失败`,
+      description: '失败订单需要核对平台订单、兑换码锁定状态和外部回执，必要时人工补发。',
       type: 'warning'
     });
   }
@@ -1236,7 +1240,7 @@ function getDeliveryStatusTone(status: CodePlatformOrder['deliveryStatus']): Sta
 
 function getDeliveryImpactText(order: CodePlatformOrder) {
   if (order.deliveryStatus === 'failed') {
-    return '自动发货失败，需人工补发';
+    return '发货失败，需核对外部回执或人工补发';
   }
 
   if (order.deliveryStatus === 'manual') {

@@ -277,7 +277,7 @@
                 :disabled="isFinalStatus(row.status)"
                 @click="completeTask(row)"
               >
-                完成
+                人工确认
               </AppButton>
               <AppButton
                 v-if="canUpdateRenewalTasks"
@@ -352,7 +352,7 @@
               :disabled="isFinalStatus(task.status)"
               @click="completeTask(task)"
             >
-              完成
+              人工确认
             </AppButton>
             <AppButton
               v-if="canUpdateRenewalTasks"
@@ -454,7 +454,7 @@
                 <FieldHelpLabel
                   label="状态"
                   purpose="更新续费任务当前处理阶段，方便看还有哪些待办。"
-                  example="已联系客户但等回复选等待客户；已经处理完选完成。"
+                  example="已联系客户但等回复选等待客户；人工核实并处理完选人工确认完成。"
                 />
               </template>
               <el-select v-model="form.status" class="full-width">
@@ -520,7 +520,7 @@
             <template #label>
               <FieldHelpLabel
                 label="处理结果"
-                purpose="任务完成、取消或延期时记录最终处理结果。"
+                purpose="人工确认完成、取消或延期时记录最终处理结果。"
                 example="可以写客户已续费、已取消订阅、延期到下周一再跟进。"
               />
             </template>
@@ -528,7 +528,7 @@
               v-model="form.resultNote"
               type="textarea"
               :rows="3"
-              placeholder="完成、取消或延期时记录处理结果"
+              placeholder="人工确认完成、取消或延期时记录处理结果"
             />
           </el-form-item>
           <el-form-item>
@@ -581,7 +581,7 @@
             :disabled="!selectedTask || isFinalStatus(selectedTask.status)"
             @click="completeSelectedTask"
           >
-            标记完成
+            人工确认完成
           </AppButton>
           <AppButton
             v-if="canUpdateRenewalTasks"
@@ -679,8 +679,8 @@ const renewalTaskViews: RenewalTaskViewOption[] = [
     switchHint: '完整列表',
     taskType: '',
     panelTitle: '续费任务列表',
-    panelDescription: '把客户确认、收款、取消订阅、充值和自动续费任务集中在一个列表里处理。',
-    description: '集中处理到期联系、客户确认、收款、取消订阅、充值续费和自动续费任务。',
+    panelDescription: '把客户确认、收款、取消订阅、充值和等待 Apple 扣费任务集中在一个列表里处理。',
+    description: '集中处理到期联系、客户确认、收款、取消订阅、充值续费和 Apple 扣费核实任务。',
     badge: '全部',
     tone: 'blue'
   },
@@ -708,13 +708,14 @@ const renewalTaskViews: RenewalTaskViewOption[] = [
   },
   {
     key: 'auto',
-    label: '等待自动续费',
+    label: '等待 Apple 扣费',
     switchHint: '等待扣费',
     taskType: 'wait_auto_renewal',
-    panelTitle: '等待自动续费任务',
-    panelDescription: '跟踪余额已满足扣费条件的业务，自动续费后再回填结果。',
+    panelTitle: '等待 Apple 扣费任务',
+    panelDescription:
+      '跟踪余额已满足扣费条件的业务，等待 Apple 自动扣费后再人工或 Worker 核实结果。',
     description: '集中跟踪余额已足够、等待 Apple 自动扣费并检查结果的任务。',
-    badge: '自动续费',
+    badge: '待扣费',
     tone: 'green'
   }
 ];
@@ -784,9 +785,9 @@ const statusOptions: Array<{ label: string; value: RenewalTask['status'] }> = [
   { label: '处理中', value: 'processing' },
   { label: '等待客户', value: 'waiting_customer' },
   { label: '等待收款', value: 'waiting_payment' },
-  { label: '等待自动续费', value: 'waiting_auto_renewal' },
+  { label: '等待 Apple 扣费', value: 'waiting_auto_renewal' },
   { label: '等待人工验证', value: 'waiting_manual_verify' },
-  { label: '已完成', value: 'completed' },
+  { label: '人工确认完成', value: 'completed' },
   { label: '已取消', value: 'cancelled' },
   { label: '失败', value: 'failed' },
   { label: '异常', value: 'abnormal' },
@@ -801,7 +802,7 @@ const taskTypeOptions: Array<{ label: string; value: RenewalTask['taskType'] }> 
   { label: '待充值续费', value: 'topup_apple_balance' },
   { label: '取消订阅', value: 'cancel_subscription' },
   { label: '修改套餐', value: 'change_plan' },
-  { label: '等待自动续费', value: 'wait_auto_renewal' },
+  { label: '等待 Apple 扣费', value: 'wait_auto_renewal' },
   { label: '检查续费结果', value: 'check_renewal_result' },
   { label: '处理异常', value: 'handle_abnormal' }
 ];
@@ -823,7 +824,7 @@ const customerDecisionOptions: Array<{ label: string; value: RenewalTask['custom
   { label: '已收款', value: 'paid' },
   { label: '未收款', value: 'unpaid' },
   { label: '已取消', value: 'cancelled' },
-  { label: '已续费成功', value: 'renewed_success' },
+  { label: '续费已核实', value: 'renewed_success' },
   { label: '异常处理', value: 'abnormal' }
 ];
 
@@ -1307,8 +1308,8 @@ async function generateDueTasks() {
   generating.value = true;
   try {
     const result = await appleRenewalTasksApi.generateDueTasks({ daysAhead: 3 });
-    ElMessage.success(
-      `扫描 ${result.scannedActivations} 条开通记录，新增 ${result.createdCount} 条，更新 ${result.updatedCount} 条`
+    ElMessage.info(
+      `续费工作台任务已生成：扫描 ${result.scannedActivations} 条开通记录，新增 ${result.createdCount} 条，更新 ${result.updatedCount} 条；只创建或更新本系统待办，未自动登录 Apple 官网续费、取消订阅或验证扣费`
     );
     await loadTasks();
   } catch (error) {
@@ -1336,9 +1337,23 @@ async function saveTask() {
   }
 
   try {
+    const confirmManualCompletion =
+      form.status === 'completed' && selectedTask.value.status !== 'completed';
+    if (confirmManualCompletion) {
+      await ElMessageBox.confirm(
+        '这个操作只记录你已经实际处理并人工核实完成，不会自动登录 Apple 官网、不会自动取消订阅，也不会自动验证扣费结果。',
+        '人工确认续费任务完成',
+        {
+          type: 'warning',
+          confirmButtonText: '确认已人工处理',
+          cancelButtonText: '取消'
+        }
+      );
+    }
     const evidenceAttachmentId = await ensureEvidenceAttachmentId();
     selectedTask.value = await appleRenewalTasksApi.update(selectedTask.value.id, {
       status: form.status,
+      confirmManualCompletion: confirmManualCompletion || undefined,
       priority: form.priority,
       customerDecision: form.customerDecision,
       note: form.note || null,
@@ -1346,7 +1361,11 @@ async function saveTask() {
       evidenceAttachmentId
     });
     resetForm(selectedTask.value);
-    ElMessage.success('续费任务已保存');
+    ElMessage.info(
+      confirmManualCompletion
+        ? '续费任务已人工确认完成；未自动登录 Apple 官网执行或验证扣费'
+        : '续费任务已保存；只是更新工作台记录，未自动执行 Apple 官网动作'
+    );
     await loadTasks();
   } catch (error) {
     ElMessage.error(error instanceof Error ? error.message : '保存续费任务失败');
@@ -1355,7 +1374,7 @@ async function saveTask() {
 
 async function completeTask(task: RenewalTask) {
   if (!canUpdateRenewalTasks.value) {
-    ElMessage.warning('当前账号没有完成续费任务权限');
+    ElMessage.warning('当前账号没有人工确认续费任务权限');
     return;
   }
 
@@ -1366,29 +1385,34 @@ async function completeTask(task: RenewalTask) {
 async function completeSelectedTask() {
   if (!selectedTask.value) return;
   if (!canUpdateRenewalTasks.value) {
-    ElMessage.warning('当前账号没有完成续费任务权限');
+    ElMessage.warning('当前账号没有人工确认续费任务权限');
     return;
   }
 
   try {
-    const { value } = await ElMessageBox.prompt('请输入处理结果', '标记完成', {
-      inputType: 'textarea',
-      inputValue: form.resultNote,
-      confirmButtonText: '完成',
-      cancelButtonText: '取消'
-    });
+    const { value } = await ElMessageBox.prompt(
+      '请填写人工确认结果。这个操作只记录你已经实际处理并核实，不会自动登录 Apple 官网、不会自动取消订阅，也不会自动验证扣费结果。',
+      '人工确认续费任务完成',
+      {
+        inputType: 'textarea',
+        inputValue: form.resultNote,
+        confirmButtonText: '确认已人工处理',
+        cancelButtonText: '取消'
+      }
+    );
     const evidenceAttachmentId = await ensureEvidenceAttachmentId();
     selectedTask.value = await appleRenewalTasksApi.complete(selectedTask.value.id, {
+      confirmManualCompletion: true,
       resultNote: value || form.resultNote || null,
       customerDecision: form.customerDecision,
       evidenceAttachmentId
     });
     resetForm(selectedTask.value);
-    ElMessage.success('任务已完成');
+    ElMessage.info('续费任务已人工确认完成；未自动登录 Apple 官网执行或验证扣费');
     await loadTasks();
   } catch (error) {
     if (error !== 'cancel') {
-      ElMessage.error(error instanceof Error ? error.message : '完成任务失败');
+      ElMessage.error(error instanceof Error ? error.message : '人工确认任务失败');
     }
   }
 }
@@ -1418,7 +1442,7 @@ async function postponeSelectedTask() {
       note: form.note || selectedTask.value.note || null
     });
     resetForm(selectedTask.value);
-    ElMessage.success('任务已延期1天');
+    ElMessage.info('续费工作台记录已延期1天；未自动登录 Apple 官网续费或验证扣费');
     await loadTasks();
   } catch (error) {
     ElMessage.error(error instanceof Error ? error.message : '延期任务失败');
@@ -1433,16 +1457,20 @@ async function cancelSelectedTask() {
   }
 
   try {
-    await ElMessageBox.confirm('取消后该任务不会再作为待办展示，确认取消吗？', '取消续费任务', {
-      type: 'warning',
-      confirmButtonText: '确认取消',
-      cancelButtonText: '返回'
-    });
+    await ElMessageBox.confirm(
+      '取消后该任务不会再作为待办展示；这不会自动登录 Apple 官网取消订阅，确认取消吗？',
+      '取消续费任务',
+      {
+        type: 'warning',
+        confirmButtonText: '确认取消记录',
+        cancelButtonText: '返回'
+      }
+    );
     selectedTask.value = await appleRenewalTasksApi.cancel(selectedTask.value.id, {
       resultNote: form.resultNote || null
     });
     resetForm(selectedTask.value);
-    ElMessage.success('任务已取消');
+    ElMessage.info('续费工作台记录已取消；未自动登录 Apple 官网取消订阅');
     await loadTasks();
   } catch (error) {
     if (error !== 'cancel') {

@@ -7,6 +7,7 @@ const rootDir = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 process.chdir(rootDir);
 
 const strict = process.argv.includes('--strict');
+const warnings = [];
 
 const checks = [
   {
@@ -14,6 +15,13 @@ const checks = [
     command: process.execPath,
     args: ['scripts/launch-status.mjs'],
     required: true
+  },
+  {
+    title: 'Release Blockers',
+    command: process.execPath,
+    args: ['scripts/release-blockers.mjs'],
+    required: true,
+    failOnBlockingItems: true
   },
   {
     title: 'Manual Gates',
@@ -51,6 +59,12 @@ const checks = [
     required: false
   },
   {
+    title: 'Automation Evidence Status',
+    command: process.execPath,
+    args: ['scripts/automation-evidence-status.mjs'],
+    required: true
+  },
+  {
     title: 'Git Readiness Verbose',
     command: process.execPath,
     args: ['scripts/git-readiness.mjs', '--verbose'],
@@ -70,6 +84,13 @@ function printHeader() {
   console.log('- docs/ROADMAP_TO_LAUNCH.md');
   console.log('- docs/DEPLOYMENT.md');
   console.log();
+}
+
+function readBlockingItemCount(output) {
+  const match = output.match(/Blocking items:\s*(\d+)/);
+  if (match) return Number(match[1]);
+  if (output.includes('No blocking item detected by this report.')) return 0;
+  return null;
 }
 
 function runCheck(check) {
@@ -93,9 +114,36 @@ function runCheck(check) {
     return false;
   }
 
+  if (
+    check.title === 'Automation Evidence Status' &&
+    (result.stdout || '').includes('Overall: not passed')
+  ) {
+    warnings.push(
+      strict
+        ? 'Automation evidence did not pass. In semi_auto mode this can remain post-launch work, but release:ready does not prove Apple status/action/balance, historical normal Apple ID, or platform full automation is production-ready.'
+        : 'Automation evidence did not pass. This review cannot be used to claim Apple status/action/balance, historical normal Apple ID, or platform full automation is production-ready.'
+    );
+  }
+
   if (result.status !== 0) {
     console.error(`${check.title} exited with code ${result.status}.`);
     return !check.required;
+  }
+
+  if (check.failOnBlockingItems) {
+    const blockingItemCount = readBlockingItemCount(result.stdout || '');
+    if (blockingItemCount === null) {
+      console.error(
+        'Release blockers output did not include a clear blocking status; release:ready cannot treat it as passed.'
+      );
+      return false;
+    }
+    if (blockingItemCount > 0) {
+      console.error(
+        `Release blockers reported ${blockingItemCount} blocking item(s); release:ready cannot pass while blockers remain.`
+      );
+      return false;
+    }
   }
 
   return true;
@@ -105,6 +153,13 @@ function printFooter(ok) {
   console.log();
   console.log('Review summary');
   console.log('--------------');
+  if (warnings.length) {
+    console.log('Warnings:');
+    for (const warning of warnings) {
+      console.log(`- ${warning}`);
+    }
+    console.log();
+  }
   if (!ok) {
     console.log(
       strict
@@ -115,8 +170,15 @@ function printFooter(ok) {
   }
 
   if (strict) {
-    console.log('Release readiness gate passed.');
-    console.log('Production release can continue to the deployment and smoke-test steps.');
+    if (warnings.length) {
+      console.log('Semi-auto release readiness gate passed with warnings.');
+      console.log(
+        'Production release can continue only as a semi-auto release; do not claim full automation until Apple, historical normal Apple ID, and platform automation evidence passes.'
+      );
+    } else {
+      console.log('Release readiness gate passed.');
+      console.log('Production release can continue to the deployment and smoke-test steps.');
+    }
   } else {
     console.log('Release review command completed.');
     console.log('This does not mean production is ready if Manual Gates still says blocked.');

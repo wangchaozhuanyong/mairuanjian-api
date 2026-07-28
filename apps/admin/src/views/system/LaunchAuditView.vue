@@ -7,6 +7,9 @@
   >
     <template #actions>
       <StatusChip tone="blue" dot>真实验收清单</StatusChip>
+      <AppButton :loading="releaseBlockersRunning" @click="runReleaseBlockers">
+        实时阻塞报告
+      </AppButton>
       <AppButton @click="() => loadChecklist()">刷新</AppButton>
       <AppButton variant="primary" :loading="saving" :disabled="!dirty" @click="saveChecklist">
         保存清单
@@ -89,6 +92,136 @@
         </div>
       </AppCard>
     </div>
+
+    <section class="content-panel release-blockers-panel">
+      <div class="panel-title-row">
+        <PanelTitleHelp
+          title="实时发布阻塞报告"
+          help="只读运行 release:blockers，直接展示当前生产证据、Git 基线和全自动证据缺口；它不会写数据库、不会发送通知、不会改发布模式。"
+        />
+        <div class="inline-actions">
+          <StatusChip :tone="releaseBlockersTone" dot>
+            {{ releaseBlockersLabel }}
+          </StatusChip>
+          <AppButton :loading="releaseBlockersRunning" @click="runReleaseBlockers">
+            运行报告
+          </AppButton>
+        </div>
+      </div>
+
+      <ListRequestError
+        v-if="releaseBlockersLoadError"
+        title="发布阻塞报告运行失败"
+        :message="releaseBlockersLoadError"
+        @retry="runReleaseBlockers"
+      />
+
+      <div v-if="releaseBlockersResult" class="release-blockers-summary">
+        <div class="release-blockers-stat">
+          <span>发布模式</span>
+          <strong>{{ releaseBlockersResult.releaseMode }}</strong>
+        </div>
+        <div class="release-blockers-stat">
+          <span>阻塞</span>
+          <strong>{{ releaseBlockersResult.counts.blockers }}</strong>
+        </div>
+        <div class="release-blockers-stat">
+          <span>可后补</span>
+          <strong>{{ releaseBlockersResult.counts.deferred }}</strong>
+        </div>
+        <div class="release-blockers-stat">
+          <span>证据警告</span>
+          <strong>{{ releaseBlockersResult.counts.evidenceWarnings }}</strong>
+        </div>
+        <div class="release-blockers-stat">
+          <span>最终门禁</span>
+          <strong>{{ releaseBlockersResult.finalGate || 'npm run release:ready' }}</strong>
+        </div>
+      </div>
+
+      <div v-if="releaseBlockersResult" class="release-blockers-meta">
+        <span
+          >命令：{{ releaseBlockersResult.command }}
+          {{ releaseBlockersResult.args.join(' ') }}</span
+        >
+        <span>生成：{{ formatDate(releaseBlockersResult.generatedAt) }}</span>
+        <span>耗时：{{ releaseBlockersResult.latencyMs }} ms</span>
+      </div>
+
+      <div
+        v-if="releaseBlockersResult?.nextActions?.length"
+        class="release-blockers-action-list"
+        aria-label="发布阻塞下一步"
+      >
+        <div class="release-blockers-section__title">
+          <StatusChip tone="blue" dot>下一步</StatusChip>
+          <strong>{{ releaseBlockersResult.nextActions.length }} 项</strong>
+        </div>
+        <ol>
+          <li v-for="item in releaseBlockersResult.nextActions" :key="item">
+            <span>{{ item }}</span>
+          </li>
+        </ol>
+      </div>
+
+      <div
+        v-if="releaseBlockersResult?.repairSteps?.length"
+        class="release-blockers-action-list"
+        aria-label="发布阻塞修复顺序"
+      >
+        <div class="release-blockers-section__title">
+          <StatusChip tone="orange" dot>修复顺序</StatusChip>
+          <strong>{{ releaseBlockersResult.repairSteps.length }} 步</strong>
+        </div>
+        <ol>
+          <li
+            v-for="item in releaseBlockersResult.repairSteps"
+            :key="`${item.status}-${item.title}`"
+          >
+            <StatusChip :tone="getReleaseRepairStepTone(item.status)" dot>
+              {{ item.status }}
+            </StatusChip>
+            <div>
+              <strong>{{ item.title }}</strong>
+              <span>{{ item.action }}</span>
+            </div>
+          </li>
+        </ol>
+      </div>
+
+      <div v-if="releaseBlockerSections.length" class="release-blockers-list">
+        <section
+          v-for="section in releaseBlockerSections"
+          :key="section.key"
+          class="release-blockers-section"
+        >
+          <div class="release-blockers-section__title">
+            <StatusChip :tone="section.tone" dot>{{ section.title }}</StatusChip>
+            <strong>{{ section.items.length }} 项</strong>
+          </div>
+          <article v-for="item in section.items" :key="`${section.key}-${item.title}`">
+            <div class="release-blockers-item__head">
+              <strong>{{ item.title }}</strong>
+              <span>{{ item.owner || '未分配负责人' }}</span>
+            </div>
+            <p>{{ item.status }}</p>
+            <div class="release-blockers-item__detail">
+              <span>处理：{{ item.action }}</span>
+              <span>验证：{{ item.verify }}</span>
+              <span v-if="item.evidence">证据：{{ item.evidence }}</span>
+            </div>
+          </article>
+        </section>
+      </div>
+
+      <div
+        v-else-if="!releaseBlockersRunning && !releaseBlockersLoadError"
+        class="apple-core-empty-state"
+      >
+        <strong>还没有运行实时发布阻塞报告</strong>
+        <span>点击“运行报告”后，会显示 release:blockers 返回的真实阻塞、后补项和证据警告。</span>
+      </div>
+    </section>
 
     <section class="content-panel">
       <div class="panel-title-row">
@@ -214,7 +347,13 @@
         <el-table-column label="操作" width="190" fixed="right">
           <template #default="{ row }">
             <div class="table-action-group table-action-group--wrap">
-              <AppButton size="small" variant="success" @click="setStatus(row, 'passed')">
+              <AppButton
+                size="small"
+                variant="success"
+                :disabled="!canMarkPassed(row)"
+                :title="getPassedActionTitle(row)"
+                @click="setStatus(row, 'passed')"
+              >
                 通过
               </AppButton>
               <AppButton size="small" variant="danger" @click="setStatus(row, 'blocked')">
@@ -288,7 +427,13 @@
             </div>
           </div>
           <div class="mobile-record-card__actions">
-            <AppButton size="small" variant="success" @click="setStatus(item, 'passed')">
+            <AppButton
+              size="small"
+              variant="success"
+              :disabled="!canMarkPassed(item)"
+              :title="getPassedActionTitle(item)"
+              @click="setStatus(item, 'passed')"
+            >
               通过
             </AppButton>
             <AppButton size="small" variant="danger" @click="setStatus(item, 'blocked')">
@@ -329,7 +474,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { ElMessage } from 'element-plus';
-import { maintenanceApi } from '@/api/system';
+import { maintenanceApi, opsApi } from '@/api/system';
 import AppButton from '@/components/ui/AppButton.vue';
 import AppCard from '@/components/ui/AppCard.vue';
 import ListRequestError from '@/components/ui/ListRequestError.vue';
@@ -338,23 +483,38 @@ import PanelTitleHelp from '@/components/ui/PanelTitleHelp.vue';
 import StatusChip from '@/components/ui/StatusChip.vue';
 import { usePageRefresh } from '@/composables/pageRefresh';
 import { onRealtimeQueryInvalidated } from '@/realtime/realtimeQueryEvents';
-import type { LaunchChecklistItem, LaunchChecklistStatus } from '@/types/system';
+import type {
+  LaunchChecklistItem,
+  LaunchChecklistStatus,
+  ReleaseBlockerReportItem,
+  ReleaseBlockersRunResult
+} from '@/types/system';
 import { getLoadErrorMessage } from '@/utils/loadErrorMessage';
 import { createSmartQueryKey, invalidateSmartQueries, refreshSmartQuery } from '@/utils/smartQuery';
 
 const LAUNCH_AUDIT_SCOPE = 'launch-audit';
 const loading = ref(false);
 const saving = ref(false);
+const releaseBlockersRunning = ref(false);
 const dirty = ref(false);
 const items = ref<LaunchChecklistItem[]>([]);
+const releaseBlockersResult = ref<ReleaseBlockersRunResult | null>(null);
 const launchAuditLoadError = ref('');
+const releaseBlockersLoadError = ref('');
 const keyword = ref('');
 const statusFilter = ref('');
 const categoryFilter = ref('');
 const requiredManualGateIds = new Set(['prod_env', 'git_baseline']);
 const deferredManualGateIds = new Set(['telegram_test']);
-const nonWaivableManualGateIds = new Set(['telegram_test', 'prod_env', 'git_baseline']);
+const cliVerifiedManualGateIds = new Set(['telegram_test', 'prod_env', 'git_baseline']);
+const nonWaivableManualGateIds = cliVerifiedManualGateIds;
 type ChipTone = 'blue' | 'green' | 'orange' | 'red' | 'purple' | 'cyan' | 'neutral';
+type ReleaseBlockerSection = {
+  key: string;
+  title: string;
+  tone: ChipTone;
+  items: ReleaseBlockerReportItem[];
+};
 
 const statusOptions: Array<{ label: string; value: LaunchChecklistStatus }> = [
   { label: '待处理', value: 'pending' },
@@ -456,6 +616,44 @@ const filteredItems = computed(() => {
     );
   });
 });
+const releaseBlockersTone = computed<ChipTone>(() => {
+  if (releaseBlockersRunning.value) return 'blue';
+  if (releaseBlockersLoadError.value) return 'red';
+  if (!releaseBlockersResult.value) return 'neutral';
+  return releaseBlockersResult.value.ok ? 'green' : 'red';
+});
+const releaseBlockersLabel = computed(() => {
+  if (releaseBlockersRunning.value) return '运行中';
+  if (releaseBlockersLoadError.value) return '运行失败';
+  if (!releaseBlockersResult.value) return '未运行';
+  if (releaseBlockersResult.value.ok) return '无阻塞';
+  return `阻塞 ${releaseBlockersResult.value.counts.blockers}`;
+});
+const releaseBlockerSections = computed<ReleaseBlockerSection[]>(() => {
+  const result = releaseBlockersResult.value;
+  if (!result) return [];
+  const sections: ReleaseBlockerSection[] = [
+    {
+      key: 'blockers',
+      title: '必须先处理',
+      tone: 'red',
+      items: result.blockers
+    },
+    {
+      key: 'deferred',
+      title: '半自动可后补',
+      tone: 'blue',
+      items: result.deferredItems
+    },
+    {
+      key: 'warnings',
+      title: '证据警告',
+      tone: 'orange',
+      items: result.evidenceWarnings
+    }
+  ];
+  return sections.filter((section) => section.items.length > 0);
+});
 
 const stopRealtimeRefresh = onRealtimeQueryInvalidated([LAUNCH_AUDIT_SCOPE], () => {
   void loadChecklist({ silent: true, dedupeMs: 0 });
@@ -508,7 +706,7 @@ async function saveChecklist() {
     items.value = result.items;
     invalidateSmartQueries(LAUNCH_AUDIT_SCOPE);
     dirty.value = false;
-    ElMessage.success('上线检查清单已保存');
+    ElMessage.info('上线检查清单已保存；首版手工门禁通过仍必须由真实校验脚本写入');
   } catch (error) {
     ElMessage.error(error instanceof Error ? error.message : '保存上线检查清单失败');
   } finally {
@@ -516,7 +714,33 @@ async function saveChecklist() {
   }
 }
 
+async function runReleaseBlockers() {
+  if (releaseBlockersRunning.value) return;
+  releaseBlockersRunning.value = true;
+  releaseBlockersLoadError.value = '';
+  try {
+    const result = await opsApi.runReleaseBlockers();
+    releaseBlockersResult.value = result;
+    if (result.ok) {
+      ElMessage.success('发布阻塞报告未发现阻塞；仍需执行最终 release:ready');
+    } else {
+      ElMessage.warning('发布阻塞报告发现未完成项，请按报告处理');
+    }
+  } catch (error) {
+    releaseBlockersLoadError.value = getLoadErrorMessage(error, '运行发布阻塞报告失败');
+    ElMessage.error(releaseBlockersLoadError.value);
+  } finally {
+    releaseBlockersRunning.value = false;
+  }
+}
+
 function setStatus(item: LaunchChecklistItem, status: LaunchChecklistStatus) {
+  if (status === 'passed' && !canMarkPassed(item)) {
+    ElMessage.warning(
+      '首版手工门禁不能在页面直接标记通过；请完成真实校验后使用 npm run launch:checklist 写入证据'
+    );
+    return;
+  }
   if (status === 'waived' && !canWaive(item)) {
     ElMessage.warning('首版手工门禁不能豁免；Telegram 半自动首发可保持待处理');
     return;
@@ -529,14 +753,26 @@ function canWaive(item: LaunchChecklistItem) {
   return !nonWaivableManualGateIds.has(item.id);
 }
 
+function canMarkPassed(item: LaunchChecklistItem) {
+  return !cliVerifiedManualGateIds.has(item.id) || item.status === 'passed';
+}
+
+function getPassedActionTitle(item: LaunchChecklistItem) {
+  return canMarkPassed(item)
+    ? '标记为通过'
+    : '首版手工门禁必须由 npm run launch:checklist 真实校验后写入';
+}
+
 function isDeferredManualGate(item: LaunchChecklistItem) {
   return deferredManualGateIds.has(item.id) && item.status !== 'passed';
 }
 
 function getStatusOptions(item: LaunchChecklistItem) {
-  return canWaive(item)
-    ? statusOptions
-    : statusOptions.filter((option) => option.value !== 'waived');
+  return statusOptions.filter((option) => {
+    if (option.value === 'waived' && !canWaive(item)) return false;
+    if (option.value === 'passed' && !canMarkPassed(item)) return false;
+    return true;
+  });
 }
 
 function markItemUpdated(item: LaunchChecklistItem) {
@@ -594,6 +830,16 @@ function getEffectiveStatusTone(item: LaunchChecklistItem) {
 function getEffectiveStatusMark(item: LaunchChecklistItem) {
   if (isDeferredManualGate(item)) return '-';
   return getStatusMark(item.status);
+}
+
+function getReleaseRepairStepTone(status: string): ChipTone {
+  const normalized = status.trim().toUpperCase();
+  if (normalized === 'OK') return 'green';
+  if (normalized === 'FIX') return 'red';
+  if (normalized === 'RUN') return 'blue';
+  if (normalized === 'DEFER') return 'purple';
+  if (normalized === 'WARN') return 'orange';
+  return 'neutral';
 }
 
 function getLaunchItemRank(item: LaunchChecklistItem) {
@@ -842,10 +1088,141 @@ function formatDate(value?: string | null) {
   gap: var(--v3-gap);
 }
 
+.release-blockers-panel {
+  display: grid;
+  gap: 16px;
+}
+
+.release-blockers-summary {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.release-blockers-stat {
+  display: grid;
+  min-width: 0;
+  gap: 6px;
+  padding: 12px;
+  border: 1px solid var(--v3-border);
+  border-radius: 12px;
+  background: var(--v3-surface-2);
+}
+
+.release-blockers-stat span,
+.release-blockers-meta,
+.release-blockers-item__head span,
+.release-blockers-item__detail {
+  color: var(--v3-text-soft);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.release-blockers-stat strong {
+  overflow-wrap: anywhere;
+  color: var(--v3-text);
+  font-size: 16px;
+  font-weight: 900;
+}
+
+.release-blockers-meta,
+.release-blockers-item__detail {
+  display: grid;
+  gap: 5px;
+  overflow-wrap: anywhere;
+}
+
+.release-blockers-list,
+.release-blockers-section,
+.release-blockers-action-list {
+  display: grid;
+  gap: 12px;
+}
+
+.release-blockers-section {
+  padding-top: 12px;
+  border-top: 1px solid var(--v3-border);
+}
+
+.release-blockers-section__title,
+.release-blockers-item__head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.release-blockers-section article {
+  display: grid;
+  gap: 8px;
+  padding: 13px;
+  border: 1px solid var(--v3-border);
+  border-radius: 12px;
+  background: var(--v3-surface-2);
+}
+
+.release-blockers-section article p {
+  margin: 0;
+  color: var(--v3-text);
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.release-blockers-action-list {
+  padding: 13px;
+  border: 1px solid var(--v3-border);
+  border-radius: 12px;
+  background: var(--v3-surface-2);
+}
+
+.release-blockers-action-list ol {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.release-blockers-action-list li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 10px;
+  align-items: start;
+  min-width: 0;
+  padding-top: 10px;
+  border-top: 1px solid var(--v3-border);
+  color: var(--v3-text-soft);
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.release-blockers-action-list li > span {
+  grid-column: 1 / -1;
+  color: var(--v3-text);
+}
+
+.release-blockers-action-list li div {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+.release-blockers-action-list li strong {
+  color: var(--v3-text);
+  overflow-wrap: anywhere;
+}
+
+.release-blockers-action-list li div span {
+  color: var(--v3-text-soft);
+  overflow-wrap: anywhere;
+}
+
 @media (max-width: 840px) {
   .launch-audit-hero,
   .launch-audit-grid,
   .launch-audit-meters,
+  .release-blockers-summary,
   .launch-check-item {
     grid-template-columns: 1fr;
   }

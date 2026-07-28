@@ -20,6 +20,7 @@ export interface AppModuleItem {
   phase: string;
   status: ModuleStatus;
   permission?: string | string[];
+  featureFlagKey?: string;
   description: string;
   help?: string[];
   metrics?: Array<{
@@ -41,6 +42,39 @@ export interface MenuSection {
   items: AppModuleItem[];
   defaultOpen?: boolean;
   adminOnly?: boolean;
+}
+
+export const LEGACY_ARCHIVE_MODULE_KEYS = new Set([
+  'dashboard',
+  'renewal',
+  'renewal-cancel',
+  'renewal-topup',
+  'renewal-waiting-auto',
+  'action-plans',
+  'customers',
+  'source-platforms',
+  'apple-list',
+  'apple-detail',
+  'apple-source-channels',
+  'apple-settings',
+  'apple-orders',
+  'order-entry',
+  'apple-activations',
+  'balance-reconciliation',
+  'finance-center',
+  'apple-automation',
+  'apple-reports',
+  'code-inventory',
+  'code-settings',
+  'code-orders',
+  'delivery-templates',
+  'delivery-exceptions',
+  'after-sales',
+  'code-reports'
+]);
+
+export function isLegacyArchiveModuleKey(key: string) {
+  return LEGACY_ARCHIVE_MODULE_KEYS.has(key);
 }
 
 const modulePermissionByKey: Record<string, string> = {
@@ -84,6 +118,7 @@ const modulePermissionByKey: Record<string, string> = {
   'data-dictionaries': 'data.dictionary.manage',
   'recycle-bin': 'data.recycle_bin.view',
   'ops-monitor': 'ops.overview.view',
+  'capability-matrix': 'ops.overview.view',
   maintenance: 'maintenance.announcement.view',
   'feature-flags': 'maintenance.feature_flag.view',
   versions: 'maintenance.version.view',
@@ -304,7 +339,7 @@ const appleModules: AppModuleItem[] = [
       '系统里记的余额和你实际查到的不一样时，在这里修正。每次修正都会留下记录，方便以后对账。',
     features: ['余额差异列表', '成本影响预览', '修正原因', '修正记录', '流水核对'],
     primaryAction: '处理差异',
-    tableColumns: ['Apple ID', '系统余额', '查询余额', '差异', '影响', '状态']
+    tableColumns: ['Apple ID', '系统余额', '快照余额', '差异', '影响', '状态']
   },
   {
     key: 'finance-center',
@@ -321,29 +356,30 @@ const appleModules: AppModuleItem[] = [
   },
   {
     key: 'apple-automation',
-    title: 'ID 自动化工作台',
+    title: 'ID 自动化与人工工作台',
     route: '/apple/automation',
     mark: 'AT',
     group: 'Apple ID 业务',
     phase: 'Phase 8',
     status: 'ready',
+    featureFlagKey: 'apple_automation_worker',
     description:
-      'Apple ID 自动化 Worker 打开后的操作入口：按场景查 ID 状态、余额、礼品卡余额和官方价格套餐，失败或高风险任务在本页转人工处理。',
+      'Apple ID 官网状态检测、系统余额快照、礼品卡余额和官方价格套餐的处理入口；缺 Apple 官网/动作/余额 Worker 证据时只创建人工任务，不能写成功。',
     features: [
-      'Apple ID 自动化 Worker',
-      'ID 自动化工作台',
-      'ID 状态检测',
-      'ID 余额查询',
-      '礼品卡余额查询',
+      'Apple 官网 Worker 状态',
+      'ID 自动化与人工工作台',
+      'ID 官网状态检测',
+      'ID 系统余额快照（非官网实时）',
+      '礼品卡余额查询证据',
       '官方价格巡检',
-      '自动充值 / 续费',
-      '取消订阅',
-      '账号资料维护',
-      '人工处理',
+      '充值 / 续费处理（需动作 Worker）',
+      '取消订阅（需动作 Worker）',
+      '账号资料维护（需动作 Worker）',
+      '人工处理确认',
       '执行记录'
     ],
-    primaryAction: '开始自动化操作',
-    secondaryAction: '上传礼品卡图片查询余额',
+    primaryAction: '创建处理/人工任务',
+    secondaryAction: '上传礼品卡图片创建余额查询',
     tableColumns: ['操作', 'Apple ID / 礼品卡 / 套餐', '状态', '来源', '结果', '处理建议']
   },
   {
@@ -367,7 +403,7 @@ const codeModules: AppModuleItem[] = [
     title: '兑换码库存',
     route: '/codes/inventory',
     mark: 'CI',
-    group: '兑换码自动发货',
+    group: '兑换码半自动发货',
     phase: 'Phase 6',
     status: 'ready',
     description:
@@ -381,11 +417,12 @@ const codeModules: AppModuleItem[] = [
     title: '兑换码业务设置',
     route: '/codes/settings',
     mark: 'CS',
-    group: '兑换码自动发货',
+    group: '兑换码半自动发货',
     phase: 'Phase 6',
     status: 'ready',
-    description: '配置面值、成本、售价、平台映射、发货模板和缺货处理策略。',
-    features: ['面值配置', '平台商品映射', '发货模板', '缺货策略', '组合发货规则'],
+    description:
+      '配置面值、成本、售价、平台映射、半自动发货模板和缺货处理策略；auto 只有外部平台 Adapter 与 HTTP 2xx 证据满足后才启用。',
+    features: ['面值配置', '平台商品映射', '半自动发货模板', 'auto 证据门禁', '缺货策略'],
     primaryAction: '新增兑换码业务',
     tableColumns: ['业务', '面值', '成本', '售价', '发货方式', '状态']
   },
@@ -394,12 +431,12 @@ const codeModules: AppModuleItem[] = [
     title: '兑换码订单',
     route: '/codes/orders',
     mark: 'CO',
-    group: '兑换码自动发货',
+    group: '兑换码半自动发货',
     phase: 'Phase 6',
     status: 'ready',
     description:
-      '这里处理兑换码订单。系统会尽量帮你匹配业务、锁住可用兑换码，再生成可以发给买家的内容。',
-    features: ['手工订单导入', '自动匹配面值', '锁定库存', '生成发货内容', '成本利润预估'],
+      '这里处理兑换码订单。系统会匹配业务、锁住可用兑换码并生成发货内容；外部自动发货只有平台 Adapter 返回真实成功回执后才会确认。',
+    features: ['手工订单导入', '自动匹配面值', '锁定库存', '生成发货内容', '外部发货证据'],
     primaryAction: '手工导入订单',
     tableColumns: ['订单号', '平台', '商品/SKU', '业务', '锁码', '发货状态']
   },
@@ -408,7 +445,7 @@ const codeModules: AppModuleItem[] = [
     title: '发货模板',
     route: '/codes/delivery-templates',
     mark: 'DT',
-    group: '兑换码自动发货',
+    group: '兑换码半自动发货',
     phase: 'Phase 6',
     status: 'ready',
     description: '设置兑换码订单发货时发给买家的回复内容，只用于兑换码发货和售后补发。',
@@ -421,7 +458,7 @@ const codeModules: AppModuleItem[] = [
     title: '发货异常',
     route: '/codes/delivery-exceptions',
     mark: 'DE',
-    group: '兑换码自动发货',
+    group: '兑换码半自动发货',
     phase: 'Phase 7',
     status: 'ready',
     description: '集中查看缺货、发货失败、转人工和待确认发货订单，并跳转到订单页处理。',
@@ -434,11 +471,12 @@ const codeModules: AppModuleItem[] = [
     title: '售后补发',
     route: '/codes/after-sales',
     mark: 'AS',
-    group: '兑换码自动发货',
+    group: '兑换码半自动发货',
     phase: 'Phase 6',
     status: 'ready',
-    description: '处理兑换码售后补发，关联原订单、原码、新码和损耗成本。',
-    features: ['售后单', '补发流程', '损耗成本', '补发内容记录', '完成确认'],
+    description:
+      '处理兑换码售后补发，可走外部补发 Adapter；只有真实成功回执才算外部补发，人工确认是兜底。',
+    features: ['售后单', '补发流程', '损耗成本', '外部补发证据', '人工完成确认'],
     primaryAction: '新增售后单',
     tableColumns: ['售后单', '原订单', '面值', '损耗', '负责人', '状态']
   },
@@ -447,7 +485,7 @@ const codeModules: AppModuleItem[] = [
     title: '兑换码报表',
     route: '/codes/reports',
     mark: 'CR',
-    group: '兑换码自动发货',
+    group: '兑换码半自动发货',
     phase: 'Phase 6',
     status: 'ready',
     description: '独立统计兑换码销售额、发货码数、成本、退款、售后补发和净利润。',
@@ -661,10 +699,30 @@ const systemModules: AppModuleItem[] = [
     group: '内部维护',
     phase: 'Phase 12',
     status: 'ready',
-    description: '监控 API、数据库、Redis、队列、定时任务、自动化服务、文件存储和磁盘。',
-    features: ['健康状态', '队列积压', '定时任务', '自动化服务状态', '最近错误'],
+    description: '监控 API、数据库、Redis、队列、定时任务、Worker 配置与证据状态、文件存储和磁盘。',
+    features: ['健康状态', '队列积压', '定时任务', 'Worker 配置状态', '证据门禁'],
     primaryAction: '刷新监控',
     tableColumns: ['服务', '状态', '延迟', '错误率', '最近检查']
+  },
+  {
+    key: 'capability-matrix',
+    title: '真实能力矩阵',
+    route: '/system/capabilities',
+    mark: 'CM',
+    group: '内部维护',
+    phase: 'Phase 17',
+    status: 'ready',
+    description:
+      '集中查看后台入口当前是真执行、半自动、系统快照、流程外壳还是人工标记，并显示 Apple Worker 和节点状态。',
+    features: [
+      '真实执行边界',
+      'Apple Worker 状态',
+      'Apple 节点状态',
+      '待接 Adapter',
+      '防假成功口径'
+    ],
+    primaryAction: '刷新状态',
+    tableColumns: ['业务区', '入口', '当前状态', '真实边界', '后续完善']
   },
   {
     key: 'maintenance',
@@ -674,23 +732,23 @@ const systemModules: AppModuleItem[] = [
     group: '系统配置',
     phase: 'Phase 13',
     status: 'ready',
-    description: '集中管理系统公告、维护模式、功能开关、版本信息、更新日志和系统参数。',
-    features: ['维护总览', '系统公告', '维护模式', '功能开关', '版本信息', '更新日志', '系统参数'],
+    description: '集中管理系统公告、维护模式、配置库、版本信息、更新日志和系统参数。',
+    features: ['维护总览', '系统公告', '维护模式', '配置库', '版本信息', '更新日志', '系统参数'],
     primaryAction: '发布公告',
     tableColumns: ['配置项', '状态', '影响范围', '更新时间', '操作']
   },
   {
     key: 'feature-flags',
-    title: '功能开关',
+    title: '功能开关配置',
     route: '/system/feature-flags',
     mark: 'FF',
     group: '系统配置',
     phase: 'Phase 13',
     status: 'ready',
-    description: '按角色或模块控制新功能开关，支持灰度和快速回滚。',
-    features: ['开关列表', '角色范围', '灰度比例', '风险提示', '操作记录'],
-    primaryAction: '新增功能开关',
-    tableColumns: ['开关', '模块', '范围', '状态', '更新时间']
+    description: '保存可审计的功能开关配置；只有已接入对应 key 的业务代码才会读取生效。',
+    features: ['开关列表', '配置 JSON', '启用状态', '风险备注', '操作记录'],
+    primaryAction: '新增开关配置',
+    tableColumns: ['开关', '配置', '状态', '更新时间']
   },
   {
     key: 'versions',
@@ -752,9 +810,10 @@ const systemModules: AppModuleItem[] = [
     group: '平台连接',
     phase: 'Phase 14',
     status: 'ready',
-    description: '查看 Telegram、文件存储、自动化服务等外部连接有没有连上、有没有报错。',
-    features: ['连接状态', '授权状态', '最近同步', '失败原因', '测试连接'],
-    primaryAction: '测试连接',
+    description:
+      '查看 Telegram、文件存储、Worker 和平台授权配置状态；未接入 Adapter 的平台不代表订单、发货或退款 API 已通。',
+    features: ['配置状态', '授权状态', '最近日志', '失败原因', '配置检查'],
+    primaryAction: '检查配置',
     tableColumns: ['平台', '授权', 'Token 有效期', '最近同步', '错误率']
   },
   {
@@ -765,7 +824,8 @@ const systemModules: AppModuleItem[] = [
     group: '平台连接',
     phase: 'Phase 14',
     status: 'ready',
-    description: '查看系统和 Telegram、文件存储、自动化服务等外部连接沟通时留下的成功和失败记录。',
+    description:
+      '查看 Telegram、文件存储、平台 Adapter 和 Worker 相关请求或执行留下的成功和失败记录。',
     features: ['请求记录', '返回结果', '失败原因', '重试记录', '关联对象'],
     tableColumns: ['平台', '接口', '状态', '耗时', '错误', '时间']
   },
@@ -777,8 +837,8 @@ const systemModules: AppModuleItem[] = [
     group: '内部维护',
     phase: 'Phase 14',
     status: 'ready',
-    description: '查看自动化服务执行日志、截图凭证和失败原因。',
-    features: ['任务日志', '截图凭证', '失败原因', '转人工记录', '重试'],
+    description: '查看 Worker/人工任务执行日志、截图凭证和失败原因；入队/转人工不等于成功。',
+    features: ['任务日志', '截图凭证', '失败原因', '转人工记录', '证据状态'],
     tableColumns: ['任务', '执行器', '状态', '结果', '耗时', '时间']
   },
   {
@@ -908,6 +968,10 @@ export function getModulePermission(item: AppModuleItem) {
   return item.permission ?? getModuleRequiredPermissions(item.key);
 }
 
+export function getModuleFeatureFlagKey(item: AppModuleItem) {
+  return item.featureFlagKey;
+}
+
 export function getModuleRequiredPermissions(key: string) {
   const multiPermissionByKey: Record<string, string[]> = {
     'balance-reconciliation': ['apple.account.view', 'apple.balance.view'],
@@ -1028,7 +1092,7 @@ export const menuSections: MenuSection[] = [
     title: '运维/系统',
     icon: 'ops',
     adminOnly: true,
-    items: selectModules(systemModules, ['ops-monitor', 'platform-status'])
+    items: selectModules(systemModules, ['ops-monitor', 'capability-matrix', 'platform-status'])
   }
 ];
 
@@ -1048,7 +1112,7 @@ export function getModuleByKey(key: string) {
 
 export function getStatusText(status: ModuleStatus) {
   const statusMap: Record<ModuleStatus, string> = {
-    ready: '可用',
+    ready: '入口可用',
     'design-ready': '未开放',
     planned: '未开放',
     later: '未开放'

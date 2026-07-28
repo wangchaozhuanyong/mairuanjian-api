@@ -3,7 +3,9 @@ dist/
 coverage/
 package-lock.json
 apps/*/dist/
+apps/*/dist-v2/
 packages/*/dist/
+design-prototypes/
 .env.production.example
 Dockerfile
 apps/*/Dockerfile

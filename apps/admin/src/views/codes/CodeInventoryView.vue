@@ -1,7 +1,7 @@
 <template>
   <PageScaffold
     title="兑换码库存"
-    group="兑换码自动发货"
+    group="兑换码半自动发货"
     phase="Phase 6"
     description="管理兑换码批次、尾号、面值、成本和库存状态。完整兑换码已加密保存，列表只显示尾号。"
   >
@@ -532,6 +532,16 @@
             placeholder="例如：售后核对、人工发货给客户"
           />
         </el-form-item>
+        <el-form-item>
+          <template #label>
+            <FieldHelpLabel
+              label="审批单 ID（可选）"
+              purpose="如安全中心已批准同一模块、字段和对象的审批单，可填写审批单 ID，后端会校验后记录为已审批访问。"
+              example="未填写时仍会记录敏感查看，但不会标记为已审批。"
+            />
+          </template>
+          <el-input v-model.trim="revealForm.approvalId" placeholder="可选" />
+        </el-form-item>
         <el-form-item v-if="revealForm.code">
           <template #label>
             <FieldHelpLabel
@@ -658,6 +668,7 @@ const importForm = reactive({
 
 const revealForm = reactive({
   reason: '',
+  approvalId: '',
   code: ''
 });
 
@@ -1054,6 +1065,7 @@ function openRevealDialog(code: RedeemCodeInventoryItem) {
 
   selectedRevealCode.value = code;
   revealForm.reason = '';
+  revealForm.approvalId = '';
   revealForm.code = '';
   revealDialogVisible.value = true;
 }
@@ -1061,6 +1073,7 @@ function openRevealDialog(code: RedeemCodeInventoryItem) {
 function resetRevealDialog() {
   selectedRevealCode.value = null;
   revealForm.reason = '';
+  revealForm.approvalId = '';
   revealForm.code = '';
 }
 
@@ -1124,10 +1137,15 @@ async function revealCode() {
   revealing.value = true;
   try {
     const data = await redeemCodesApi.reveal(selectedRevealCode.value.id, {
-      reason: revealForm.reason
+      reason: revealForm.reason,
+      approvalId: revealForm.approvalId || null
     });
     revealForm.code = data.redeemCode;
-    ElMessage.success('完整兑换码已显示，查看记录已保存');
+    if (revealForm.approvalId) {
+      ElMessage.success('完整兑换码已显示，并已校验审批单');
+    } else {
+      ElMessage.info('完整兑换码已显示；未填写审批单，本次记录为未审批直接访问');
+    }
   } catch (error) {
     ElMessage.error(error instanceof Error ? error.message : '查看完整兑换码失败');
   } finally {

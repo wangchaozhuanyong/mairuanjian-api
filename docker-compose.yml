@@ -4,7 +4,7 @@ services:
     container_name: apple-business-postgres
     restart: unless-stopped
     environment:
-      POSTGRES_DB: apple_business
+      POSTGRES_DB: id_business_v2
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: postgres
     ports:
@@ -12,7 +12,7 @@ services:
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
-      test: ['CMD-SHELL', 'pg_isready -U postgres -d apple_business']
+      test: ['CMD-SHELL', 'pg_isready -U postgres -d id_business_v2']
       interval: 10s
       timeout: 5s
       retries: 5

@@ -5,7 +5,7 @@ import {
   NotFoundException
 } from '@nestjs/common';
 import { execFile, spawn } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { resolve, sep } from 'node:path';
 import { promisify } from 'node:util';
@@ -81,6 +81,14 @@ const GIFT_CARD_BALANCE_CHECK_ATTACHMENT_LIMIT = 50;
 const GIFT_CARD_BALANCE_CHECK_RUN_HISTORY_LIMIT = 20;
 const GIFT_CARD_OCR_DEFAULT_TIMEOUT_MS = 15_000;
 const GIFT_CARD_BALANCE_QUERY_DEFAULT_TIMEOUT_MS = 180_000;
+const APPLE_WEB_MANUAL_INPUT_DEFAULT_TTL_MS = 5 * 60 * 1000;
+const APPLE_ACTION_WORKER_DEFAULT_TIMEOUT_MS = 180_000;
+const APPLE_BALANCE_WORKER_DEFAULT_TIMEOUT_MS = 180_000;
+const APPLE_ACTION_WORKER_DEFAULT_COMMAND = 'node';
+const APPLE_ACTION_WORKER_DEFAULT_ARGS = ['scripts/apple-action-worker.mjs'];
+const APPLE_BALANCE_WORKER_DEFAULT_COMMAND = 'node';
+const APPLE_BALANCE_WORKER_DEFAULT_ARGS = ['scripts/apple-account-balance-worker.mjs'];
+const APPLE_WORKER_DISABLED_VALUES = new Set(['1', 'true', 'yes', 'on']);
 const WORKBENCH_STATUS_CACHE_TTL_MS = 10_000;
 
 interface AppleWebCheckRegionProfile {
@@ -117,6 +125,23 @@ interface AppleWebGatewayStoredNode extends AppleWebGatewayNodeCandidate {
   latencyMs: number | null;
   lastCheckedAt: string | null;
   failureReason: string | null;
+}
+
+type AppleActionWorkerTaskType = Extract<
+  AutomationTaskType,
+  'topup' | 'cancel_subscription' | 'change_phone' | 'change_security' | 'check_renewal'
+>;
+
+interface AppleActionWorkerCommandResult {
+  status: 'success' | 'manual_required' | 'failed';
+  message: string;
+  errorCode: string | null;
+  resultPayload: Record<string, unknown> | null;
+}
+
+interface AppleBalanceWorkerCommandResult extends AppleActionWorkerCommandResult {
+  balance: string | null;
+  currency: string | null;
 }
 
 interface GiftCardQueryAccountStored {
@@ -167,6 +192,7 @@ interface GiftCardBalanceCheckRowStored {
   balance: string;
   currency: string;
   message: string;
+  applePageEvidence?: Record<string, string> | null;
 }
 
 interface GiftCardCodeFields {
@@ -204,11 +230,12 @@ interface GiftCardBalanceQueryCommandResultRow {
   balance: string;
   currency: string;
   message: string;
+  applePageEvidence: Record<string, unknown> | null;
 }
 
 interface GiftCardBalanceCheckRunStored {
   id: string;
-  status: 'waiting_worker' | 'manual_required' | 'completed';
+  status: 'waiting_worker' | 'manual_required' | 'completed' | 'failed';
   accountCount: number;
   imageCount: number;
   rows: GiftCardBalanceCheckRowStored[];
@@ -226,6 +253,7 @@ export interface GiftCardBalanceCheckRowResponse {
   balance: string;
   currency: string;
   message: string;
+  applePageEvidence?: Record<string, string> | null;
 }
 
 export interface GiftCardBalanceCheckRunResponse {
@@ -759,7 +787,48 @@ export class AppleAutomationTasksService {
               status: 'failed',
               balance: '-',
               currency: '-',
+              applePageEvidence: null,
               message: '礼品卡余额查询执行器未返回该图片结果'
+            } satisfies GiftCardBalanceCheckRowStored;
+          }
+
+          if (resultRow.status === 'success') {
+            const normalizedBalance = this.normalizeAppleBalanceWorkerBalance(resultRow.balance);
+            if (!normalizedBalance) {
+              return {
+                ...row,
+                status: 'failed',
+                balance: '-',
+                currency: '-',
+                applePageEvidence: null,
+                message: '礼品卡余额查询执行器返回成功但缺少有效余额'
+              } satisfies GiftCardBalanceCheckRowStored;
+            }
+
+            const applePageEvidence = this.getAppleBalancePageEvidence({
+              applePageEvidence: resultRow.applePageEvidence
+            });
+            if (!applePageEvidence) {
+              return {
+                ...row,
+                status: 'failed',
+                balance: '-',
+                currency: '-',
+                applePageEvidence: null,
+                message: '礼品卡余额查询执行器返回成功但缺少 Apple 官方页面证据'
+              } satisfies GiftCardBalanceCheckRowStored;
+            }
+
+            return {
+              ...row,
+              status: 'success',
+              balance: normalizedBalance,
+              currency: resultRow.currency,
+              applePageEvidence: this.sanitizeAppleActionWorkerPayload(
+                applePageEvidence,
+                sensitiveValues
+              ) as Record<string, string>,
+              message: this.sanitizeGiftCardBalanceQueryMessage(resultRow.message, sensitiveValues)
             } satisfies GiftCardBalanceCheckRowStored;
           }
 
@@ -768,6 +837,7 @@ export class AppleAutomationTasksService {
             status: resultRow.status,
             balance: resultRow.balance,
             currency: resultRow.currency,
+            applePageEvidence: null,
             message: this.sanitizeGiftCardBalanceQueryMessage(resultRow.message, sensitiveValues)
           } satisfies GiftCardBalanceCheckRowStored;
         });
@@ -897,19 +967,63 @@ export class AppleAutomationTasksService {
     const priority = this.parsePriority(dto.priority ?? 'medium', true);
     const inputPayloadEncrypted = this.encryptPayload(dto.inputPayload);
     const queueJobId = this.createQueueJobId(taskType);
+    const now = new Date();
+    const appleBalanceWorkerConfigured =
+      taskType === 'check_balance' && Boolean(this.getAppleBalanceWorkerCommandConfig());
+    const appleActionWorkerConfigured =
+      this.isAppleActionWorkerTaskType(taskType) &&
+      Boolean(this.getAppleActionWorkerCommandConfig());
+    const shouldBlockByMissingBalanceWorker =
+      taskType === 'check_balance' && !appleBalanceWorkerConfigured;
+    const shouldBlockByMissingActionWorker =
+      this.isAppleActionWorkerTaskType(taskType) && !appleActionWorkerConfigured;
+    const initialStatus: AutomationTaskStatus =
+      shouldBlockByMissingBalanceWorker || shouldBlockByMissingActionWorker
+        ? 'waiting_manual_verify'
+        : 'queued';
+    const initialErrorCode = shouldBlockByMissingBalanceWorker
+      ? 'apple_balance_worker_required'
+      : shouldBlockByMissingActionWorker
+        ? 'apple_action_worker_required'
+        : null;
+    const initialErrorMessage = shouldBlockByMissingBalanceWorker
+      ? 'Apple ID 余额查询必须配置 Apple 余额 Worker 登录 Apple 官网读取，系统快照不能作为实时余额结果'
+      : shouldBlockByMissingActionWorker
+        ? 'Apple 高风险动作必须配置 Apple 动作 Worker 执行，未配置时只能人工处理'
+        : null;
 
     const created = await this.prisma.$transaction(async (tx) => {
+      let accountSnapshot: Pick<AppleAccount, 'id' | 'currentBalance' | 'currency'> | null = null;
       if (appleAccountId) {
         const appleAccount = await tx.appleAccount.findFirst({
           where: { id: appleAccountId, deletedAt: null },
-          select: { id: true }
+          select: { id: true, currentBalance: true, currency: true }
         });
 
         if (!appleAccount) {
           throw new NotFoundException('Apple account not found');
         }
+        accountSnapshot = appleAccount;
       }
 
+      const resultPayload =
+        shouldBlockByMissingBalanceWorker && accountSnapshot
+          ? this.toAuditJson({
+              balanceSnapshot: accountSnapshot.currentBalance.toString(),
+              systemBalanceSnapshot: accountSnapshot.currentBalance.toString(),
+              currency: accountSnapshot.currency,
+              source: 'system_snapshot',
+              workerStatus: 'blocked_by_missing_worker',
+              requiredAction: 'configure_apple_balance_worker_or_manual_official_check'
+            })
+          : shouldBlockByMissingActionWorker
+            ? this.toAuditJson({
+                source: 'apple_action_worker_required',
+                taskType,
+                workerStatus: 'blocked_by_missing_worker',
+                requiredAction: 'configure_apple_action_worker_or_manual_official_action'
+              })
+            : null;
       const task = await tx.automationTask.create({
         data: {
           taskType,
@@ -918,18 +1032,35 @@ export class AppleAutomationTasksService {
           serviceId: this.normalizeOptionalUuid(dto.serviceId ?? undefined, 'serviceId'),
           activationId: this.normalizeOptionalUuid(dto.activationId ?? undefined, 'activationId'),
           priority,
-          status: 'queued',
+          status: initialStatus,
           inputPayloadEncrypted,
+          resultPayload: resultPayload ?? undefined,
+          errorCode: initialErrorCode,
+          errorMessage: initialErrorMessage,
+          manualRequired: initialStatus === 'waiting_manual_verify',
           queueJobId,
-          createdByUserId: operator?.id
+          createdByUserId: operator?.id,
+          startedAt: initialStatus === 'waiting_manual_verify' ? now : null
         },
         include: this.getInclude(false)
       });
 
-      await this.createLog(tx, task.id, 'info', '自动化任务已创建并进入队列', {
-        queueJobId,
-        taskType
-      });
+      await this.createLog(
+        tx,
+        task.id,
+        initialStatus === 'queued' ? 'info' : 'warning',
+        initialStatus === 'queued'
+          ? '自动化任务已创建并进入队列'
+          : shouldBlockByMissingBalanceWorker
+            ? 'Apple 余额 Worker 未配置；已保留系统余额快照并转人工确认'
+            : 'Apple 动作 Worker 未配置；高风险动作已转人工确认',
+        {
+          queueJobId,
+          taskType,
+          status: initialStatus,
+          errorCode: initialErrorCode
+        }
+      );
 
       return task;
     });
@@ -946,6 +1077,8 @@ export class AppleAutomationTasksService {
         appleAccountId,
         priority,
         queueJobId,
+        initialStatus,
+        errorCode: initialErrorCode,
         hasInputPayload: Boolean(inputPayloadEncrypted)
       }),
       remark: `Created Apple automation task ${created.id}`
@@ -1167,17 +1300,23 @@ export class AppleAutomationTasksService {
     }
 
     const now = new Date();
+    const balanceWorkerConfigured = Boolean(this.getAppleBalanceWorkerCommandConfig());
+    const batchStatus: AutomationTaskStatus = balanceWorkerConfigured
+      ? 'queued'
+      : 'waiting_manual_verify';
     const batch = await this.prisma.$transaction(async (tx) => {
       const createdBatch = await tx.automationTaskBatch.create({
         data: {
           batchType: 'balance_check',
-          status: 'success',
+          status: batchStatus,
           totalCount: appleAccountIds.length,
-          successCount: appleAccountIds.length,
+          queuedCount: balanceWorkerConfigured ? appleAccountIds.length : 0,
+          successCount: 0,
+          manualRequiredCount: balanceWorkerConfigured ? 0 : appleAccountIds.length,
           note,
           createdByUserId: operator?.id,
           startedAt: now,
-          finishedAt: now
+          finishedAt: null
         },
         include: this.getBatchInclude()
       });
@@ -1185,38 +1324,72 @@ export class AppleAutomationTasksService {
       for (const appleAccountId of appleAccountIds) {
         const account = accountsById.get(appleAccountId)!;
         const queueJobId = this.createQueueJobId('check_balance');
-        const payload = this.toAuditJson({
-          balanceSnapshot: account.currentBalance.toString(),
-          currency: account.currency,
-          source: 'system_snapshot'
-        });
+        const payload = balanceWorkerConfigured
+          ? this.toAuditJson({
+              source: 'apple_balance_worker',
+              workerStatus: 'queued',
+              systemBalanceSnapshot: account.currentBalance.toString(),
+              currency: account.currency
+            })
+          : this.toAuditJson({
+              balanceSnapshot: account.currentBalance.toString(),
+              systemBalanceSnapshot: account.currentBalance.toString(),
+              currency: account.currency,
+              source: 'system_snapshot',
+              workerStatus: 'blocked_by_missing_worker',
+              requiredAction: 'configure_apple_balance_worker_or_manual_official_check'
+            });
         const task = await tx.automationTask.create({
           data: {
             batchId: createdBatch.id,
             taskType: 'check_balance',
             appleAccountId,
             priority,
-            status: 'success',
+            status: balanceWorkerConfigured ? 'queued' : 'waiting_manual_verify',
             inputPayloadEncrypted: this.encryptPayload({
-              automationIntent: 'apple_balance_snapshot',
+              automationIntent: balanceWorkerConfigured
+                ? 'apple_balance_worker'
+                : 'apple_balance_worker_required',
               operatorNote: note
             }),
             resultPayload: payload,
-            manualRequired: false,
+            manualRequired: !balanceWorkerConfigured,
             queueJobId,
             createdByUserId: operator?.id,
-            startedAt: now,
-            finishedAt: now
+            startedAt: balanceWorkerConfigured ? null : now,
+            finishedAt: null,
+            errorCode: balanceWorkerConfigured ? null : 'apple_balance_worker_required',
+            errorMessage: balanceWorkerConfigured
+              ? null
+              : 'Apple ID 余额查询必须配置 Apple 余额 Worker 登录 Apple 官网读取，系统快照不能作为实时余额结果'
           },
           include: this.getInclude(false)
         });
 
-        await this.createLog(tx, task.id, 'success', '批量余额查询已使用系统当前余额快照完成', {
-          queueJobId,
-          balanceSnapshot: account.currentBalance.toString(),
-          currency: account.currency,
-          source: 'system_snapshot'
-        });
+        await this.createLog(
+          tx,
+          task.id,
+          balanceWorkerConfigured ? 'info' : 'warning',
+          balanceWorkerConfigured
+            ? '批量余额查询已进入 Apple 余额 Worker 队列'
+            : 'Apple 余额 Worker 未配置；已保留系统余额快照并转人工确认',
+          balanceWorkerConfigured
+            ? {
+                queueJobId,
+                systemBalanceSnapshot: account.currentBalance.toString(),
+                currency: account.currency,
+                source: 'apple_balance_worker'
+              }
+            : {
+                queueJobId,
+                balanceSnapshot: account.currentBalance.toString(),
+                systemBalanceSnapshot: account.currentBalance.toString(),
+                currency: account.currency,
+                source: 'system_snapshot',
+                workerStatus: 'blocked_by_missing_worker',
+                requiredAction: 'configure_apple_balance_worker_or_manual_official_check'
+              }
+        );
       }
 
       return createdBatch;
@@ -1231,7 +1404,9 @@ export class AppleAutomationTasksService {
       afterData: this.toAuditJson({
         batchId: batch.id,
         createdCount: appleAccountIds.length,
-        source: 'system_snapshot',
+        queuedCount: balanceWorkerConfigured ? appleAccountIds.length : 0,
+        manualRequiredCount: balanceWorkerConfigured ? 0 : appleAccountIds.length,
+        source: balanceWorkerConfigured ? 'apple_balance_worker' : 'system_snapshot',
         hasOperatorNote: Boolean(note)
       }),
       remark: `Created ${appleAccountIds.length} Apple balance check tasks`
@@ -1298,9 +1473,10 @@ export class AppleAutomationTasksService {
     const gatewayCountries = Array.from(
       new Set([...configuredRegions, ...availableGatewayCountries])
     ).sort();
-    const statusWorkerEnabled = process.env.APPLE_WEB_CHECK_WORKER_ENABLED === 'true';
+    const statusWorkerEnabled = this.isAppleWebCheckWorkerEnabled();
     const gatewayConfigured = gatewayCountries.length > 0;
     const statusReady = statusWorkerEnabled && gatewayConfigured;
+    const balanceWorkerConfigured = Boolean(this.getAppleBalanceWorkerCommandConfig());
     const statusCounts = this.getTaskCountSnapshot(taskCounts, 'check_status');
     const balanceCounts = this.getTaskCountSnapshot(taskCounts, 'check_balance');
     const officialCounts = this.getTaskCountSnapshot(taskCounts, 'official_price_check');
@@ -1327,14 +1503,16 @@ export class AppleAutomationTasksService {
             : '真实 Worker 未开启；状态查询会进入队列或人工处理'
       },
       balanceCheck: {
-        mode: 'system_snapshot',
-        enabled: true,
-        ready: true,
+        mode: balanceWorkerConfigured ? 'apple_balance_worker' : 'system_snapshot',
+        enabled: balanceWorkerConfigured,
+        ready: balanceWorkerConfigured,
         queuedCount: balanceCounts.queuedCount,
         runningCount: balanceCounts.runningCount,
         manualRequiredCount: balanceCounts.manualRequiredCount,
         failedCount: balanceCounts.failedCount,
-        message: '余额查询当前返回系统记录的余额快照，不伪装成 Apple 官网实时余额'
+        message: balanceWorkerConfigured
+          ? 'Apple 余额 Worker 已配置；余额查询会等待执行器读取官网页面结果'
+          : 'Apple 余额 Worker 未配置；余额查询会转人工，系统快照仅作参考'
       },
       officialPriceCheck: {
         mode: 'official_price_sources',
@@ -1424,6 +1602,9 @@ export class AppleAutomationTasksService {
       where: { id: task.appleAccountId, deletedAt: null },
       select: {
         id: true,
+        appleId: true,
+        passwordEncrypted: true,
+        region: true,
         currentBalance: true,
         currency: true,
         status: true
@@ -1434,7 +1615,12 @@ export class AppleAutomationTasksService {
       throw new NotFoundException('Apple account not found');
     }
 
-    const result = await this.buildPlaceholderResult(task.taskType, account, operator);
+    const result =
+      task.taskType === 'check_balance'
+        ? await this.buildAppleBalanceWorkerResult(task, account, operator)
+        : this.isAppleActionWorkerTaskType(task.taskType)
+          ? await this.buildAppleActionWorkerResult(task, task.taskType, account, operator)
+          : await this.buildPlaceholderResult(task.taskType, account);
     const updated = await this.prisma.automationTask.update({
       where: { id: task.id },
       data: {
@@ -1595,6 +1781,7 @@ export class AppleAutomationTasksService {
     const inputType = this.parseManualInputType(dto.inputType);
     const note = this.normalizeNullableString(dto.note);
     const submittedAt = new Date();
+    const expiresAt = new Date(submittedAt.getTime() + this.getAppleWebManualInputTtlMs());
     const currentPayload = this.decryptTaskInputPayload(task.inputPayloadEncrypted) ?? {};
     const queueJobId = this.createQueueJobId(task.taskType);
     const inputPayloadEncrypted = this.encryptPayload({
@@ -1604,6 +1791,7 @@ export class AppleAutomationTasksService {
         value,
         note,
         submittedAt: submittedAt.toISOString(),
+        expiresAt: expiresAt.toISOString(),
         submittedByUserId: operator?.id ?? null
       }
     });
@@ -1630,6 +1818,7 @@ export class AppleAutomationTasksService {
       note,
       queueJobId,
       submittedAt: submittedAt.toISOString(),
+      expiresAt: expiresAt.toISOString(),
       operatorId: operator?.id ?? null
     };
 
@@ -1637,7 +1826,7 @@ export class AppleAutomationTasksService {
       data: {
         taskId: task.id,
         level: 'info',
-        message: '已提交人工输入，任务重新进入队列',
+        message: '已提交人工输入，任务重新入队等待 Worker 续跑；完成前不代表官网动作成功',
         payload: this.toAuditJson(sanitizedPayload)
       }
     });
@@ -1657,16 +1846,89 @@ export class AppleAutomationTasksService {
     return this.toResponse(updated);
   }
 
+  async clearManualInput(
+    id: string,
+    input?: { consumedBy?: string; reason?: string },
+    operator?: AuthenticatedUser
+  ) {
+    const task = await this.findTaskOrThrow(id, false);
+    const currentPayload = this.decryptTaskInputPayload(task.inputPayloadEncrypted);
+    const manualInput = this.toObject(currentPayload?.manualInput);
+    const value = this.getObjectString(manualInput, 'value');
+
+    if (!currentPayload || !manualInput || !value) {
+      return { cleared: false };
+    }
+
+    const consumedAt = new Date();
+    const clearedManualInput = {
+      inputType: this.getObjectString(manualInput, 'inputType') ?? 'verification_code',
+      note: this.getObjectString(manualInput, 'note'),
+      submittedAt: this.getObjectString(manualInput, 'submittedAt'),
+      expiresAt: this.getObjectString(manualInput, 'expiresAt'),
+      submittedByUserId: manualInput.submittedByUserId ?? null,
+      valueCleared: true,
+      valueLength: value.length,
+      consumedAt: consumedAt.toISOString(),
+      consumedBy: input?.consumedBy ?? 'apple_web_worker',
+      clearReason: input?.reason ?? 'consumed'
+    };
+    const inputPayloadEncrypted = this.encryptPayload({
+      ...currentPayload,
+      manualInput: clearedManualInput
+    });
+
+    await this.prisma.automationTask.update({
+      where: { id: task.id },
+      data: { inputPayloadEncrypted }
+    });
+
+    await this.prisma.automationTaskLog.create({
+      data: {
+        taskId: task.id,
+        level: 'info',
+        message: '人工输入已消费并清除明文值',
+        payload: this.toAuditJson({
+          inputType: clearedManualInput.inputType,
+          valueLength: clearedManualInput.valueLength,
+          consumedAt: clearedManualInput.consumedAt,
+          consumedBy: clearedManualInput.consumedBy,
+          clearReason: clearedManualInput.clearReason,
+          operatorId: operator?.id ?? null
+        })
+      }
+    });
+
+    return { cleared: true };
+  }
+
   async writeResult(id: string, dto: AutomationTaskResultDto, operator?: AuthenticatedUser) {
     const task = await this.findTaskOrThrow(id, false);
-    const status = this.parseWritableStatus(dto.status ?? 'success');
-    const resultPayload = dto.resultPayload ? this.toAuditJson(dto.resultPayload) : null;
+    const requestedStatus = dto.status as unknown;
+    if (requestedStatus === undefined || requestedStatus === null || requestedStatus === '') {
+      throw new BadRequestException('automation task result status is required');
+    }
+
+    const status = this.parseWritableStatus(requestedStatus);
+    const normalizedResultPayload = this.normalizeWritableResultPayload(
+      task.taskType,
+      status,
+      dto.resultPayload
+    );
+    const resultPayload = normalizedResultPayload
+      ? this.toAuditJson(normalizedResultPayload)
+      : null;
+    const resultStatus = this.getResultStatus(normalizedResultPayload ?? dto.resultPayload);
     const screenshotAttachmentId = this.normalizeOptionalUuid(
       dto.screenshotAttachmentId ?? undefined,
       'screenshotAttachmentId'
     );
     const errorCode = this.normalizeNullableString(dto.errorCode);
     const errorMessage = this.normalizeNullableString(dto.errorMessage);
+
+    if (task.taskType === 'check_status' && status === 'success' && !resultStatus) {
+      throw new BadRequestException('check_status resultStatus is required');
+    }
 
     await this.prisma.$transaction(async (tx) => {
       await tx.automationTask.update({
@@ -1696,27 +1958,29 @@ export class AppleAutomationTasksService {
         screenshotAttachmentId
       );
 
-      if (status === 'success' && task.taskType === 'check_status' && task.appleAccountId) {
-        const resultStatus = this.getResultStatus(dto.resultPayload);
-        if (resultStatus) {
-          await tx.appleAccountStatusCheck.create({
-            data: {
-              appleAccountId: task.appleAccountId,
-              checkType: 'automation',
-              resultStatus,
-              remark: '自动化任务结果回写',
-              evidenceAttachmentId: screenshotAttachmentId ?? undefined,
-              operatorId: operator?.id
-            }
-          });
-          await tx.appleAccount.update({
-            where: { id: task.appleAccountId },
-            data: {
-              status: resultStatus,
-              updatedByUserId: operator?.id
-            }
-          });
-        }
+      if (
+        task.taskType === 'check_status' &&
+        task.appleAccountId &&
+        resultStatus &&
+        this.shouldWriteAppleAccountStatusFromAutomationResult(status)
+      ) {
+        await tx.appleAccountStatusCheck.create({
+          data: {
+            appleAccountId: task.appleAccountId,
+            checkType: 'automation',
+            resultStatus,
+            remark: this.buildStatusCheckRemark(dto.resultPayload),
+            evidenceAttachmentId: screenshotAttachmentId ?? undefined,
+            operatorId: operator?.id
+          }
+        });
+        await tx.appleAccount.update({
+          where: { id: task.appleAccountId },
+          data: {
+            status: resultStatus,
+            updatedByUserId: operator?.id
+          }
+        });
       }
     });
 
@@ -1941,6 +2205,10 @@ export class AppleAutomationTasksService {
     return 'pending';
   }
 
+  private isAppleWebCheckWorkerEnabled() {
+    return process.env.APPLE_WEB_CHECK_WORKER_ENABLED !== 'false';
+  }
+
   private getTaskCountSnapshot(
     items: Array<{
       taskType: AutomationTaskType;
@@ -1961,48 +2229,914 @@ export class AppleAutomationTasksService {
     };
   }
 
+  private isAppleActionWorkerTaskType(
+    taskType: AutomationTaskType
+  ): taskType is AppleActionWorkerTaskType {
+    return (
+      taskType === 'topup' ||
+      taskType === 'cancel_subscription' ||
+      taskType === 'change_phone' ||
+      taskType === 'change_security' ||
+      taskType === 'check_renewal'
+    );
+  }
+
+  private async buildAppleBalanceWorkerResult(
+    task: AutomationTaskWithRelations,
+    account: Pick<
+      AppleAccount,
+      'id' | 'appleId' | 'passwordEncrypted' | 'region' | 'currentBalance' | 'currency' | 'status'
+    >,
+    operator?: AuthenticatedUser
+  ) {
+    const commandConfig = this.getAppleBalanceWorkerCommandConfig();
+    if (!commandConfig) {
+      return this.buildPlaceholderResult('check_balance', account);
+    }
+    const workerConfigFingerprint = this.getAppleWorkerCommandConfigFingerprint(commandConfig);
+
+    const password = this.fieldEncryptionService.decrypt(account.passwordEncrypted);
+    if (!password) {
+      return {
+        status: 'waiting_manual_verify' as const,
+        manualRequired: true,
+        errorCode: 'apple_balance_worker_password_missing',
+        errorMessage: 'Apple ID 未保存密码，无法执行真实 Apple 官网余额查询',
+        message: 'Apple 余额 Worker 缺少账号密码，已转人工验证',
+        payload: this.toAuditJson({
+          source: 'apple_balance_worker',
+          taskType: 'check_balance',
+          workerConfigFingerprint,
+          workerStatus: 'blocked_by_missing_password',
+          systemBalanceSnapshot: account.currentBalance.toString(),
+          currency: account.currency
+        })
+      };
+    }
+
+    const inputPayload = this.decryptTaskInputPayload(task.inputPayloadEncrypted) ?? {};
+    const sensitiveValues = this.getAppleActionWorkerSensitiveValues(
+      account,
+      password,
+      inputPayload
+    );
+
+    try {
+      const workerResult = await this.runAppleBalanceWorkerCommand(commandConfig, {
+        taskId: task.id,
+        taskType: 'check_balance',
+        queueJobId: task.queueJobId,
+        appleAccount: {
+          id: account.id,
+          appleId: account.appleId,
+          password,
+          region: account.region,
+          currency: account.currency,
+          currentBalance: account.currentBalance.toString(),
+          status: account.status
+        },
+        inputPayload,
+        workerConfigFingerprint,
+        operator: operator
+          ? {
+              id: operator.id,
+              username: operator.username,
+              displayName: operator.displayName
+            }
+          : null,
+        requestedAt: new Date().toISOString()
+      });
+      const message = this.sanitizeAppleActionWorkerText(workerResult.message, sensitiveValues);
+      const workerPayload = this.sanitizeAppleActionWorkerPayload(
+        workerResult.resultPayload ?? {},
+        sensitiveValues
+      );
+      const applePageEvidence = this.getAppleBalancePageEvidence(workerResult.resultPayload);
+      const currency = workerResult.currency ?? account.currency;
+      const payload = this.toAuditJson({
+        source: 'apple_balance_worker',
+        taskType: 'check_balance',
+        workerConfigFingerprint,
+        workerStatus: workerResult.status,
+        balanceSnapshot: workerResult.balance,
+        realTimeBalance: workerResult.balance,
+        systemBalanceSnapshot: account.currentBalance.toString(),
+        currency,
+        message,
+        applePageEvidence: applePageEvidence
+          ? this.sanitizeAppleActionWorkerPayload(applePageEvidence, sensitiveValues)
+          : null,
+        workerPayload
+      });
+
+      if (workerResult.status === 'success') {
+        if (!workerResult.balance) {
+          return {
+            status: 'failed' as const,
+            manualRequired: false,
+            errorCode: 'apple_balance_worker_balance_missing',
+            errorMessage: 'Apple 余额 Worker 返回成功但缺少 resultPayload.balance',
+            message: 'Apple 余额 Worker 返回成功但缺少官网余额值',
+            payload
+          };
+        }
+        if (!applePageEvidence) {
+          return {
+            status: 'failed' as const,
+            manualRequired: false,
+            errorCode: 'apple_balance_worker_evidence_missing',
+            errorMessage:
+              'Apple 余额 Worker 返回成功但缺少 Apple 官方页面余额证据 applePageEvidence',
+            message: 'Apple 余额 Worker 返回成功但缺少 Apple 官方页面余额证据',
+            payload
+          };
+        }
+
+        return {
+          status: 'success' as const,
+          manualRequired: false,
+          errorCode: null,
+          errorMessage: null,
+          message,
+          payload
+        };
+      }
+
+      if (workerResult.status === 'manual_required') {
+        return {
+          status: 'waiting_manual_verify' as const,
+          manualRequired: true,
+          errorCode: workerResult.errorCode ?? 'apple_balance_worker_manual_required',
+          errorMessage: message,
+          message,
+          payload
+        };
+      }
+
+      return {
+        status: 'failed' as const,
+        manualRequired: false,
+        errorCode: workerResult.errorCode ?? 'apple_balance_worker_failed',
+        errorMessage: message,
+        message,
+        payload
+      };
+    } catch (error) {
+      const message = this.sanitizeAppleActionWorkerText(
+        error instanceof Error ? error.message : 'Apple 余额 Worker 执行失败',
+        sensitiveValues
+      );
+      return {
+        status: 'failed' as const,
+        manualRequired: false,
+        errorCode: 'apple_balance_worker_failed',
+        errorMessage: message,
+        message: `Apple 余额 Worker 执行失败：${message}`,
+        payload: this.toAuditJson({
+          source: 'apple_balance_worker',
+          taskType: 'check_balance',
+          workerConfigFingerprint,
+          workerStatus: 'failed',
+          systemBalanceSnapshot: account.currentBalance.toString(),
+          currency: account.currency
+        })
+      };
+    }
+  }
+
+  private async buildAppleActionWorkerResult(
+    task: AutomationTaskWithRelations,
+    taskType: AppleActionWorkerTaskType,
+    account: Pick<
+      AppleAccount,
+      'id' | 'appleId' | 'passwordEncrypted' | 'region' | 'currentBalance' | 'currency' | 'status'
+    >,
+    operator?: AuthenticatedUser
+  ) {
+    const commandConfig = this.getAppleActionWorkerCommandConfig();
+    if (!commandConfig) {
+      return this.buildPlaceholderResult(taskType, account);
+    }
+    const workerConfigFingerprint = this.getAppleWorkerCommandConfigFingerprint(commandConfig);
+
+    const password = this.fieldEncryptionService.decrypt(account.passwordEncrypted);
+    if (!password) {
+      return {
+        status: 'waiting_manual_verify' as const,
+        manualRequired: true,
+        errorCode: 'apple_action_worker_password_missing',
+        errorMessage: 'Apple ID 未保存密码，无法执行真实 Apple 自动化动作',
+        message: 'Apple 自动化动作执行器缺少账号密码，已转人工验证',
+        payload: this.toAuditJson({
+          source: 'apple_action_worker',
+          taskType,
+          workerStatus: 'blocked_by_missing_password'
+        })
+      };
+    }
+
+    const inputPayload = this.decryptTaskInputPayload(task.inputPayloadEncrypted) ?? {};
+    const sensitiveValues = this.getAppleActionWorkerSensitiveValues(
+      account,
+      password,
+      inputPayload
+    );
+
+    try {
+      const workerResult = await this.runAppleActionWorkerCommand(commandConfig, {
+        taskId: task.id,
+        taskType,
+        queueJobId: task.queueJobId,
+        appleAccount: {
+          id: account.id,
+          appleId: account.appleId,
+          password,
+          region: account.region,
+          currency: account.currency,
+          currentBalance: account.currentBalance.toString(),
+          status: account.status
+        },
+        refs: {
+          customerId: task.customerId,
+          serviceId: task.serviceId,
+          activationId: task.activationId
+        },
+        inputPayload,
+        workerConfigFingerprint,
+        operator: operator
+          ? {
+              id: operator.id,
+              username: operator.username,
+              displayName: operator.displayName
+            }
+          : null,
+        requestedAt: new Date().toISOString()
+      });
+      const message = this.sanitizeAppleActionWorkerText(workerResult.message, sensitiveValues);
+      const workerPayload = this.sanitizeAppleActionWorkerPayload(
+        workerResult.resultPayload ?? {},
+        sensitiveValues
+      );
+      const applePageEvidence = this.getAppleActionPageEvidence(
+        workerResult.resultPayload,
+        taskType
+      );
+      const payload = this.toAuditJson({
+        source: 'apple_action_worker',
+        taskType,
+        workerConfigFingerprint,
+        workerStatus: workerResult.status,
+        message,
+        applePageEvidence: applePageEvidence
+          ? this.sanitizeAppleActionWorkerPayload(applePageEvidence, sensitiveValues)
+          : null,
+        workerPayload
+      });
+
+      if (workerResult.status === 'success') {
+        if (!applePageEvidence) {
+          return {
+            status: 'failed' as const,
+            manualRequired: false,
+            errorCode: 'apple_action_worker_evidence_missing',
+            errorMessage:
+              'Apple 动作 Worker 返回成功但缺少 Apple 官方页面动作证据 applePageEvidence',
+            message: 'Apple 动作 Worker 返回成功但缺少 Apple 官方页面动作证据',
+            payload
+          };
+        }
+
+        return {
+          status: 'success' as const,
+          manualRequired: false,
+          errorCode: null,
+          errorMessage: null,
+          message,
+          payload
+        };
+      }
+
+      if (workerResult.status === 'manual_required') {
+        return {
+          status: 'waiting_manual_verify' as const,
+          manualRequired: true,
+          errorCode: workerResult.errorCode ?? 'apple_action_worker_manual_required',
+          errorMessage: message,
+          message,
+          payload
+        };
+      }
+
+      return {
+        status: 'failed' as const,
+        manualRequired: false,
+        errorCode: workerResult.errorCode ?? 'apple_action_worker_failed',
+        errorMessage: message,
+        message,
+        payload
+      };
+    } catch (error) {
+      const message = this.sanitizeAppleActionWorkerText(
+        error instanceof Error ? error.message : 'Apple 自动化动作执行器失败',
+        sensitiveValues
+      );
+      return {
+        status: 'failed' as const,
+        manualRequired: false,
+        errorCode: 'apple_action_worker_failed',
+        errorMessage: message,
+        message: `Apple 自动化动作执行器失败：${message}`,
+        payload: this.toAuditJson({
+          source: 'apple_action_worker',
+          taskType,
+          workerStatus: 'failed'
+        })
+      };
+    }
+  }
+
+  private getAppleActionWorkerCommandConfig() {
+    if (this.isEnvFlagEnabled(process.env.APPLE_ACTION_WORKER_DISABLED)) return null;
+    const command =
+      process.env.APPLE_ACTION_WORKER_COMMAND?.trim() || APPLE_ACTION_WORKER_DEFAULT_COMMAND;
+
+    return {
+      command,
+      args: this.parseJsonStringArrayEnv(
+        'APPLE_ACTION_WORKER_ARGS',
+        APPLE_ACTION_WORKER_DEFAULT_ARGS
+      ),
+      timeoutMs: this.getNumberFromEnv(
+        'APPLE_ACTION_WORKER_TIMEOUT_MS',
+        APPLE_ACTION_WORKER_DEFAULT_TIMEOUT_MS
+      ),
+      fingerprintSource: this.getAppleActionWorkerFingerprintSource()
+    };
+  }
+
+  private getAppleWorkerCommandConfigFingerprint(config: {
+    command: string;
+    args: string[];
+    timeoutMs: number;
+    fingerprintSource?: unknown;
+  }) {
+    const canonical = JSON.stringify({
+      command: config.command,
+      args: config.args,
+      timeoutMs: config.timeoutMs,
+      fingerprintSource: config.fingerprintSource ?? null
+    });
+    return `sha256:${createHash('sha256').update(canonical).digest('hex')}`;
+  }
+
+  private getAppleBalanceWorkerCommandConfig() {
+    if (this.isEnvFlagEnabled(process.env.APPLE_BALANCE_WORKER_DISABLED)) return null;
+    const command =
+      process.env.APPLE_BALANCE_WORKER_COMMAND?.trim() || APPLE_BALANCE_WORKER_DEFAULT_COMMAND;
+
+    return {
+      command,
+      args: this.parseJsonStringArrayEnv(
+        'APPLE_BALANCE_WORKER_ARGS',
+        APPLE_BALANCE_WORKER_DEFAULT_ARGS
+      ),
+      timeoutMs: this.getNumberFromEnv(
+        'APPLE_BALANCE_WORKER_TIMEOUT_MS',
+        APPLE_BALANCE_WORKER_DEFAULT_TIMEOUT_MS
+      ),
+      fingerprintSource: this.getAppleBalanceWorkerFingerprintSource()
+    };
+  }
+
+  private getAppleActionWorkerFingerprintSource() {
+    return {
+      signInUrlHash: this.hashEnvValue(
+        process.env.APPLE_ACTION_WORKER_SIGN_IN_URL ??
+          process.env.APPLE_WEB_CHECK_SIGN_IN_URL ??
+          'https://account.apple.com/sign-in'
+      ),
+      checkRenewalUrlHash: this.hashEnvValue(
+        process.env.APPLE_ACTION_WORKER_CHECK_RENEWAL_URL ??
+          'https://account.apple.com/account/manage'
+      ),
+      checkRenewalSuccessSelectorHash: this.hashEnvValue(
+        process.env.APPLE_ACTION_WORKER_CHECK_RENEWAL_SUCCESS_SELECTOR
+      ),
+      sessionDirHash: this.hashEnvValue(
+        process.env.APPLE_ACTION_WORKER_SESSION_DIR ?? '.runtime/apple-action-sessions'
+      ),
+      proxyServerHash: this.hashEnvValue(
+        process.env.APPLE_ACTION_WORKER_PROXY_SERVER ?? process.env.APPLE_WEB_CHECK_PROXY_SERVER
+      ),
+      headless: process.env.APPLE_ACTION_WORKER_HEADLESS !== 'false',
+      allowDestructiveRecipes: this.isEnvFlagEnabled(
+        process.env.APPLE_ACTION_WORKER_ALLOW_DESTRUCTIVE_RECIPES
+      ),
+      recipeHashes: {
+        topup: this.hashEnvValue(process.env.APPLE_ACTION_WORKER_TOPUP_RECIPE_JSON),
+        openSubscription: this.hashEnvValue(
+          process.env.APPLE_ACTION_WORKER_OPEN_SUBSCRIPTION_RECIPE_JSON
+        ),
+        cancelSubscription: this.hashEnvValue(
+          process.env.APPLE_ACTION_WORKER_CANCEL_SUBSCRIPTION_RECIPE_JSON
+        ),
+        changePhone: this.hashEnvValue(process.env.APPLE_ACTION_WORKER_CHANGE_PHONE_RECIPE_JSON),
+        changeSecurity: this.hashEnvValue(
+          process.env.APPLE_ACTION_WORKER_CHANGE_SECURITY_RECIPE_JSON
+        )
+      }
+    };
+  }
+
+  private getAppleBalanceWorkerFingerprintSource() {
+    return {
+      signInUrlHash: this.hashEnvValue(
+        process.env.APPLE_BALANCE_WORKER_SIGN_IN_URL ??
+          process.env.APPLE_WEB_CHECK_SIGN_IN_URL ??
+          'https://account.apple.com/sign-in'
+      ),
+      balanceUrlHash: this.hashEnvValue(
+        process.env.APPLE_BALANCE_WORKER_BALANCE_URL ?? 'https://account.apple.com/account/manage'
+      ),
+      balanceSelectorHash: this.hashEnvValue(process.env.APPLE_BALANCE_WORKER_BALANCE_SELECTOR),
+      sessionDirHash: this.hashEnvValue(
+        process.env.APPLE_BALANCE_WORKER_SESSION_DIR ?? '.runtime/apple-account-balance-sessions'
+      ),
+      proxyServerHash: this.hashEnvValue(
+        process.env.APPLE_BALANCE_WORKER_PROXY_SERVER ?? process.env.APPLE_WEB_CHECK_PROXY_SERVER
+      ),
+      headless: process.env.APPLE_BALANCE_WORKER_HEADLESS !== 'false'
+    };
+  }
+
+  private hashEnvValue(value: string | undefined) {
+    const normalized = value?.trim();
+    return normalized ? `sha256:${createHash('sha256').update(normalized).digest('hex')}` : null;
+  }
+
+  private async runAppleBalanceWorkerCommand(
+    config: { command: string; args: string[]; timeoutMs: number; fingerprintSource?: unknown },
+    payload: Record<string, unknown>
+  ): Promise<AppleBalanceWorkerCommandResult> {
+    return new Promise((resolve, reject) => {
+      const child = spawn(config.command, config.args, {
+        stdio: ['pipe', 'pipe', 'pipe'],
+        env: process.env
+      });
+      let settled = false;
+      let stdout = '';
+      let stderr = '';
+      const timer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        child.kill('SIGKILL');
+        reject(new Error('timeout'));
+      }, config.timeoutMs);
+
+      child.stdout.setEncoding('utf8');
+      child.stderr.setEncoding('utf8');
+      child.stdout.on('data', (chunk) => {
+        stdout += chunk;
+      });
+      child.stderr.on('data', (chunk) => {
+        stderr += chunk;
+      });
+      child.on('error', (error) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        reject(error);
+      });
+      child.on('close', (code) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+
+        if (code !== 0) {
+          reject(new Error(`exit:${code ?? 'unknown'}:${stderr.length}`));
+          return;
+        }
+
+        try {
+          resolve(this.readAppleBalanceWorkerCommandResult(stdout));
+        } catch (error) {
+          reject(error);
+        }
+      });
+
+      child.stdin.end(JSON.stringify(payload));
+    });
+  }
+
+  private readAppleBalanceWorkerCommandResult(value: string): AppleBalanceWorkerCommandResult {
+    const actionResult = this.readAppleActionWorkerCommandResult(value);
+    const resultPayload = actionResult.resultPayload ?? {};
+    const balance = this.normalizeAppleBalanceWorkerBalance(
+      this.getObjectString(resultPayload, 'balance') ??
+        this.getObjectString(resultPayload, 'realTimeBalance')
+    );
+    const currency =
+      this.getObjectString(resultPayload, 'currency') ??
+      this.getObjectString(resultPayload, 'balanceCurrency');
+
+    if (actionResult.status === 'success' && !balance) {
+      throw new Error('APPLE_BALANCE_WORKER resultPayload.balance must be a non-negative decimal');
+    }
+
+    return {
+      ...actionResult,
+      resultPayload,
+      balance,
+      currency
+    };
+  }
+
+  private async runAppleActionWorkerCommand(
+    config: { command: string; args: string[]; timeoutMs: number; fingerprintSource?: unknown },
+    payload: Record<string, unknown>
+  ): Promise<AppleActionWorkerCommandResult> {
+    return new Promise((resolve, reject) => {
+      const child = spawn(config.command, config.args, {
+        stdio: ['pipe', 'pipe', 'pipe'],
+        env: process.env
+      });
+      let settled = false;
+      let stdout = '';
+      let stderr = '';
+      const timer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        child.kill('SIGKILL');
+        reject(new Error('timeout'));
+      }, config.timeoutMs);
+
+      child.stdout.setEncoding('utf8');
+      child.stderr.setEncoding('utf8');
+      child.stdout.on('data', (chunk) => {
+        stdout += chunk;
+      });
+      child.stderr.on('data', (chunk) => {
+        stderr += chunk;
+      });
+      child.on('error', (error) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        reject(error);
+      });
+      child.on('close', (code) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+
+        if (code !== 0) {
+          reject(new Error(`exit:${code ?? 'unknown'}:${stderr.length}`));
+          return;
+        }
+
+        try {
+          resolve(this.readAppleActionWorkerCommandResult(stdout));
+        } catch (error) {
+          reject(error);
+        }
+      });
+
+      child.stdin.end(JSON.stringify(payload));
+    });
+  }
+
+  private readAppleActionWorkerCommandResult(value: string): AppleActionWorkerCommandResult {
+    const data = this.toObject(JSON.parse(value));
+    const status = data?.status;
+    if (status !== 'success' && status !== 'manual_required' && status !== 'failed') {
+      throw new Error('APPLE_ACTION_WORKER result status is invalid');
+    }
+
+    return {
+      status,
+      message:
+        this.getObjectString(data, 'message') ?? this.getAppleActionWorkerDefaultMessage(status),
+      errorCode: this.getObjectString(data, 'errorCode'),
+      resultPayload: this.toObject(data?.resultPayload)
+    };
+  }
+
+  private getAppleActionWorkerDefaultMessage(status: AppleActionWorkerCommandResult['status']) {
+    if (status === 'success') return 'Apple 动作 Worker 返回成功并已通过官网证据校验';
+    if (status === 'manual_required') return 'Apple 自动化动作执行器要求人工验证';
+    return 'Apple 自动化动作执行器执行失败';
+  }
+
+  private normalizeWritableResultPayload(
+    taskType: AutomationTaskType,
+    status: ReturnType<AppleAutomationTasksService['parseWritableStatus']>,
+    payload: Record<string, unknown> | null | undefined
+  ) {
+    if (taskType === 'check_status' && this.getResultStatus(payload)) {
+      const resultStatus = this.getResultStatus(payload);
+      const evidence = this.getAppleWebStatusPageEvidence(payload, {
+        requireAccountPage: resultStatus === 'normal'
+      });
+      if (!evidence) {
+        throw new BadRequestException(
+          'check_status result requires applePageEvidence from an Apple official page'
+        );
+      }
+
+      return {
+        ...(payload ?? {}),
+        applePageEvidence: evidence
+      };
+    }
+
+    if (taskType === 'check_balance' && status === 'success') {
+      const data = this.toObject(payload);
+      const balance = this.normalizeAppleBalanceWorkerBalance(
+        this.getObjectString(data, 'balance') ??
+          this.getObjectString(data, 'realTimeBalance') ??
+          this.getObjectString(data, 'balanceSnapshot')
+      );
+      if (!balance) {
+        throw new BadRequestException(
+          'check_balance success requires resultPayload.balance as a non-negative decimal'
+        );
+      }
+
+      const evidence = this.getAppleBalancePageEvidence(data);
+      if (!evidence) {
+        throw new BadRequestException(
+          'check_balance success requires applePageEvidence from an Apple official page'
+        );
+      }
+
+      return {
+        ...(data ?? {}),
+        source: this.getObjectString(data, 'source') ?? 'manual_apple_official_site',
+        balance,
+        balanceSnapshot: balance,
+        realTimeBalance: balance,
+        applePageEvidence: evidence
+      };
+    }
+
+    if (status !== 'success' || !this.isAppleActionWorkerTaskType(taskType)) {
+      return payload ?? null;
+    }
+
+    const evidence = this.getAppleActionPageEvidence(payload, taskType);
+    if (!evidence) {
+      throw new BadRequestException(
+        'Apple action success requires applePageEvidence from an Apple official page'
+      );
+    }
+
+    return {
+      ...(payload ?? {}),
+      applePageEvidence: evidence
+    };
+  }
+
+  private getAppleWebStatusPageEvidence(
+    payload: unknown,
+    options: { requireAccountPage?: boolean } = {}
+  ): Record<string, string> | null {
+    const data = this.toObject(payload);
+    const evidence = this.toObject(data?.applePageEvidence);
+    if (!evidence) return null;
+
+    const pageUrl = this.normalizeAppleOfficialEvidenceUrl(
+      this.getObjectString(evidence, 'pageUrl') ?? this.getObjectString(evidence, 'url'),
+      { rejectCredentialPage: options.requireAccountPage === true }
+    );
+    if (!pageUrl) return null;
+
+    const checkedAt = this.normalizeEvidenceTimestamp(
+      this.getObjectString(evidence, 'checkedAt') ??
+        this.getObjectString(evidence, 'completedAt') ??
+        this.getObjectString(evidence, 'finishedAt') ??
+        this.getObjectString(data, 'checkedAt')
+    );
+    if (!checkedAt) return null;
+
+    const pageTitle = this.getObjectString(evidence, 'pageTitle') ?? '';
+    const pageSummary =
+      this.getObjectString(evidence, 'pageSummary') ??
+      this.getObjectString(evidence, 'evidenceSummary') ??
+      this.getObjectString(evidence, 'summary') ??
+      pageTitle;
+    if (!pageSummary) return null;
+
+    return {
+      pageUrl,
+      pageTitle,
+      pageSummary,
+      checkedAt
+    };
+  }
+
+  private getAppleBalancePageEvidence(payload: unknown): Record<string, string> | null {
+    return this.getAppleWebStatusPageEvidence(payload, { requireAccountPage: true });
+  }
+
+  private getAppleActionPageEvidence(
+    payload: unknown,
+    taskType: AppleActionWorkerTaskType
+  ): Record<string, string> | null {
+    const data = this.toObject(payload);
+    const evidence = this.toObject(data?.applePageEvidence);
+    if (!evidence) return null;
+
+    const actionType =
+      this.getObjectString(evidence, 'actionType') ??
+      this.getObjectString(evidence, 'taskType') ??
+      this.getObjectString(evidence, 'action');
+    if (actionType !== taskType) return null;
+
+    const pageUrl = this.normalizeAppleOfficialEvidenceUrl(
+      this.getObjectString(evidence, 'pageUrl') ?? this.getObjectString(evidence, 'url'),
+      { rejectCredentialPage: true }
+    );
+    if (!pageUrl) return null;
+
+    const completedAt = this.normalizeEvidenceTimestamp(
+      this.getObjectString(evidence, 'completedAt') ??
+        this.getObjectString(evidence, 'checkedAt') ??
+        this.getObjectString(evidence, 'finishedAt')
+    );
+    if (!completedAt) return null;
+
+    const pageTitle = this.getObjectString(evidence, 'pageTitle') ?? '';
+    const evidenceSummary =
+      this.getObjectString(evidence, 'evidenceSummary') ??
+      this.getObjectString(evidence, 'summary') ??
+      pageTitle;
+    if (!evidenceSummary) return null;
+
+    const resultState =
+      this.getObjectString(evidence, 'resultState') ??
+      this.getObjectString(evidence, 'status') ??
+      'completed';
+
+    return {
+      actionType: taskType,
+      pageUrl,
+      pageTitle,
+      completedAt,
+      evidenceSummary,
+      resultState
+    };
+  }
+
+  private normalizeAppleOfficialEvidenceUrl(
+    value: string | null,
+    options: { rejectCredentialPage?: boolean } = {}
+  ) {
+    if (!value) return null;
+    try {
+      const url = new URL(value);
+      const hostname = url.hostname.toLowerCase();
+      if (
+        url.protocol !== 'https:' ||
+        (hostname !== 'apple.com' && !hostname.endsWith('.apple.com'))
+      ) {
+        return null;
+      }
+      if (options.rejectCredentialPage && this.isAppleCredentialPageUrl(url)) {
+        return null;
+      }
+      return `${url.origin}${url.pathname}`;
+    } catch {
+      return null;
+    }
+  }
+
+  private isAppleCredentialPageUrl(url: URL) {
+    return /\/(sign-?in|auth|authorize)\b/i.test(url.pathname);
+  }
+
+  private normalizeEvidenceTimestamp(value: string | null) {
+    if (!value) return null;
+    const date = new Date(value);
+    return Number.isNaN(date.getTime()) ? null : date.toISOString();
+  }
+
+  private normalizeAppleBalanceWorkerBalance(value: string | null) {
+    if (!value || !/^\d+(\.\d+)?$/.test(value)) return null;
+    try {
+      const decimal = new PrismaNamespace.Decimal(value);
+      if (decimal.isNegative()) return null;
+      return decimal.toDecimalPlaces(4).toString();
+    } catch {
+      return null;
+    }
+  }
+
+  private getAppleActionWorkerSensitiveValues(
+    account: Pick<AppleAccount, 'appleId'>,
+    password: string,
+    inputPayload: Record<string, unknown>
+  ) {
+    return [
+      account.appleId,
+      password,
+      ...this.collectStringValues(inputPayload).filter((value) => value.length >= 4)
+    ].filter(Boolean);
+  }
+
+  private sanitizeAppleActionWorkerText(value: string, sensitiveValues: string[]) {
+    let text = this.redactAppleActionWorkerUrls(value.trim()).slice(0, 500);
+    for (const sensitiveValue of sensitiveValues) {
+      text = text.split(sensitiveValue).join('[已脱敏]');
+    }
+    return text || 'Apple 自动化动作执行器已返回结果';
+  }
+
+  private redactAppleActionWorkerUrls(value: string) {
+    return value.replace(/https?:\/\/[^\s"'<>]+/gi, (match) => {
+      try {
+        const url = new URL(match);
+        return `${url.origin}${url.pathname}`;
+      } catch {
+        return match;
+      }
+    });
+  }
+
+  private sanitizeAppleActionWorkerPayload(value: unknown, sensitiveValues: string[]): unknown {
+    if (typeof value === 'string') {
+      return this.sanitizeAppleActionWorkerText(value, sensitiveValues);
+    }
+    if (Array.isArray(value)) {
+      return value.map((item) => this.sanitizeAppleActionWorkerPayload(item, sensitiveValues));
+    }
+    const object = this.toObject(value);
+    if (object) {
+      return Object.fromEntries(
+        Object.entries(object).map(([key, item]) => [
+          key,
+          this.sanitizeAppleActionWorkerPayload(item, sensitiveValues)
+        ])
+      );
+    }
+    return value;
+  }
+
+  private collectStringValues(value: unknown): string[] {
+    if (typeof value === 'string') return [value];
+    if (Array.isArray(value)) return value.flatMap((item) => this.collectStringValues(item));
+    const object = this.toObject(value);
+    return object ? Object.values(object).flatMap((item) => this.collectStringValues(item)) : [];
+  }
+
   private async buildPlaceholderResult(
     taskType: AutomationTaskType,
-    account: Pick<AppleAccount, 'id' | 'currentBalance' | 'currency' | 'status'>,
-    operator?: AuthenticatedUser
+    account: Pick<AppleAccount, 'id' | 'currentBalance' | 'currency' | 'status'>
   ) {
     if (taskType === 'check_balance') {
       return {
-        status: 'success' as const,
-        manualRequired: false,
-        errorCode: null,
-        errorMessage: null,
-        message: '余额查询已按系统当前余额快照完成',
+        status: 'waiting_manual_verify' as const,
+        manualRequired: true,
+        errorCode: 'apple_balance_worker_required',
+        errorMessage:
+          'Apple ID 余额查询必须配置 Apple 余额 Worker 登录 Apple 官网读取，系统快照不能作为实时余额结果',
+        message: 'Apple 余额 Worker 未配置；已保留系统余额快照并转人工确认',
         payload: this.toAuditJson({
           balanceSnapshot: account.currentBalance.toString(),
+          systemBalanceSnapshot: account.currentBalance.toString(),
           currency: account.currency,
-          source: 'system_snapshot'
+          source: 'system_snapshot',
+          workerStatus: 'blocked_by_missing_worker',
+          requiredAction: 'configure_apple_balance_worker_or_manual_official_check'
         })
       };
     }
 
     if (taskType === 'check_status') {
-      await this.prisma.appleAccountStatusCheck.create({
-        data: {
-          appleAccountId: account.id,
-          checkType: 'automation',
-          resultStatus: account.status,
-          balanceSnapshot: account.currentBalance,
-          remark: '自动化状态检测使用系统当前状态快照',
-          operatorId: operator?.id
-        }
-      });
-
       return {
-        status: 'success' as const,
-        manualRequired: false,
-        errorCode: null,
-        errorMessage: null,
-        message: '状态检测已按系统当前状态快照完成',
+        status: 'waiting_manual_verify' as const,
+        manualRequired: true,
+        errorCode: 'apple_web_worker_required',
+        errorMessage: 'Apple ID 状态检测必须登录 Apple 官网判定，不能使用系统当前状态快照',
+        message: '状态检测需要真实 Apple 官网 Worker 或人工登录 Apple 官网确认',
         payload: this.toAuditJson({
-          resultStatus: account.status,
-          balanceSnapshot: account.currentBalance.toString(),
-          source: 'system_snapshot'
+          source: 'apple_web_worker_required',
+          requiredAction: 'login_apple_official_site'
+        })
+      };
+    }
+
+    if (this.isAppleActionWorkerTaskType(taskType)) {
+      return {
+        status: 'waiting_manual_verify' as const,
+        manualRequired: true,
+        errorCode: 'apple_action_worker_required',
+        errorMessage: 'Apple 高风险动作必须配置 Apple 动作 Worker 执行，未配置时只能人工处理',
+        message: 'Apple 动作 Worker 未配置；高风险动作已转人工验证',
+        payload: this.toAuditJson({
+          source: 'apple_action_worker_required',
+          taskType,
+          workerStatus: 'blocked_by_missing_worker',
+          requiredAction: 'configure_apple_action_worker_or_manual_official_action'
         })
       };
     }
@@ -2234,6 +3368,12 @@ export class AppleAutomationTasksService {
     throw new BadRequestException('status is invalid');
   }
 
+  private shouldWriteAppleAccountStatusFromAutomationResult(
+    status: ReturnType<AppleAutomationTasksService['parseWritableStatus']>
+  ) {
+    return status === 'success' || status === 'need_review';
+  }
+
   private parsePriority(value: unknown, strict: true): AutomationTaskPriority;
   private parsePriority(value: unknown, strict: false): AutomationTaskPriority | undefined;
   private parsePriority(value: unknown, strict: boolean) {
@@ -2441,6 +3581,14 @@ export class AppleAutomationTasksService {
     return this.fieldEncryptionService.encrypt(JSON.stringify(value));
   }
 
+  private getAppleWebManualInputTtlMs() {
+    const value = Number(process.env.APPLE_WEB_CHECK_MANUAL_INPUT_TTL_MS);
+    if (!Number.isInteger(value) || value < 30_000 || value > 15 * 60 * 1000) {
+      return APPLE_WEB_MANUAL_INPUT_DEFAULT_TTL_MS;
+    }
+    return value;
+  }
+
   private createQueueJobId(taskType: AutomationTaskType) {
     return `apple-${taskType}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
   }
@@ -2494,6 +3642,10 @@ export class AppleAutomationTasksService {
   private getNumberFromEnv(key: string, fallback: number) {
     const value = Number(process.env[key]);
     return Number.isFinite(value) ? value : fallback;
+  }
+
+  private isEnvFlagEnabled(value: string | null | undefined) {
+    return APPLE_WORKER_DISABLED_VALUES.has((value ?? '').trim().toLowerCase());
   }
 
   private async getAppleWebGatewayNodeCandidatesByCountry() {
@@ -2811,6 +3963,19 @@ export class AppleAutomationTasksService {
     return null;
   }
 
+  private buildStatusCheckRemark(payload: Record<string, unknown> | null | undefined) {
+    const source = typeof payload?.source === 'string' ? payload.source : 'task_result';
+    const message = typeof payload?.message === 'string' ? payload.message.trim() : '';
+    const checkedAt = typeof payload?.checkedAt === 'string' ? payload.checkedAt : null;
+    const parts = [
+      source === 'apple_web_worker' ? 'Apple 官网 Worker 回写' : '自动化任务结果回写',
+      message,
+      checkedAt ? `检测时间 ${checkedAt}` : null
+    ].filter(Boolean);
+
+    return parts.join('；');
+  }
+
   private toGiftCardQueryAccountsResponse(
     parameter:
       | {
@@ -2853,7 +4018,8 @@ export class AppleAutomationTasksService {
         status: row.status,
         balance: row.balance,
         currency: row.currency,
-        message: row.message
+        message: row.message,
+        applePageEvidence: row.applePageEvidence ?? null
       }))
     };
   }
@@ -2982,12 +4148,16 @@ export class AppleAutomationTasksService {
   }
 
   private parseGiftCardBalanceQueryCommandArgs() {
-    const raw = process.env.APPLE_GIFT_CARD_BALANCE_QUERY_ARGS?.trim();
-    if (!raw) return [];
+    return this.parseJsonStringArrayEnv('APPLE_GIFT_CARD_BALANCE_QUERY_ARGS');
+  }
+
+  private parseJsonStringArrayEnv(key: string, fallback: string[] = []) {
+    const raw = process.env[key]?.trim();
+    if (!raw) return [...fallback];
 
     const parsed = JSON.parse(raw) as unknown;
     if (!Array.isArray(parsed) || parsed.some((item) => typeof item !== 'string')) {
-      throw new Error('APPLE_GIFT_CARD_BALANCE_QUERY_ARGS must be a JSON string array');
+      throw new Error(`${key} must be a JSON string array`);
     }
 
     return parsed;
@@ -3070,7 +4240,8 @@ export class AppleAutomationTasksService {
           currency: (this.getObjectString(row, 'currency') ?? '-').toUpperCase(),
           message:
             this.getObjectString(row, 'message') ??
-            this.getGiftCardBalanceQueryDefaultMessage(status)
+            this.getGiftCardBalanceQueryDefaultMessage(status),
+          applePageEvidence: this.toObject(row.applePageEvidence)
         } satisfies GiftCardBalanceQueryCommandResultRow;
       })
       .filter((row): row is GiftCardBalanceQueryCommandResultRow => Boolean(row));
@@ -3123,7 +4294,15 @@ export class AppleAutomationTasksService {
       return 'manual_required';
     }
 
-    return 'completed';
+    if (rows.length > 0 && rows.every((row) => row.status === 'success')) {
+      return 'completed';
+    }
+
+    if (rows.some((row) => row.status === 'failed')) {
+      return 'failed';
+    }
+
+    return 'manual_required';
   }
 
   private readStoredGiftCardBalanceCheckRuns(value: unknown): GiftCardBalanceCheckRunStored[] {
@@ -3135,14 +4314,16 @@ export class AppleAutomationTasksService {
         const run = this.toObject(item);
         if (!run) return null;
         const rows = Array.isArray(run.rows) ? run.rows : [];
+        const storedRows = rows
+          .map((row) => this.readStoredGiftCardBalanceCheckRow(row))
+          .filter((row): row is GiftCardBalanceCheckRowStored => Boolean(row));
+        const storedStatus = this.readStoredGiftCardBalanceCheckRunStatus(run.status);
         return {
           id: this.getObjectString(run, 'id') ?? randomUUID(),
-          status: this.readStoredGiftCardBalanceCheckRunStatus(run.status),
+          status: this.normalizeStoredGiftCardBalanceCheckRunStatus(storedStatus, storedRows),
           accountCount: this.getNumberOrNull(run.accountCount) ?? 0,
           imageCount: this.getNumberOrNull(run.imageCount) ?? rows.length,
-          rows: rows
-            .map((row) => this.readStoredGiftCardBalanceCheckRow(row))
-            .filter((row): row is GiftCardBalanceCheckRowStored => Boolean(row)),
+          rows: storedRows,
           createdAt: this.getObjectString(run, 'createdAt') ?? new Date(0).toISOString(),
           createdByUserId: this.getObjectString(run, 'createdByUserId')
         } satisfies GiftCardBalanceCheckRunStored;
@@ -3167,18 +4348,37 @@ export class AppleAutomationTasksService {
       status: this.readStoredGiftCardBalanceCheckRowStatus(row.status),
       balance: this.getObjectString(row, 'balance') ?? '-',
       currency: this.getObjectString(row, 'currency') ?? '-',
-      message: this.getObjectString(row, 'message') ?? '等待处理'
+      message: this.getObjectString(row, 'message') ?? '等待处理',
+      applePageEvidence: this.getAppleBalancePageEvidence({
+        applePageEvidence: this.toObject(row.applePageEvidence)
+      })
     };
   }
 
   private readStoredGiftCardBalanceCheckRunStatus(
     value: unknown
   ): GiftCardBalanceCheckRunStored['status'] {
-    if (value === 'completed' || value === 'manual_required' || value === 'waiting_worker') {
+    if (
+      value === 'completed' ||
+      value === 'manual_required' ||
+      value === 'waiting_worker' ||
+      value === 'failed'
+    ) {
       return value;
     }
 
     return 'manual_required';
+  }
+
+  private normalizeStoredGiftCardBalanceCheckRunStatus(
+    storedStatus: GiftCardBalanceCheckRunStored['status'],
+    rows: GiftCardBalanceCheckRowStored[]
+  ): GiftCardBalanceCheckRunStored['status'] {
+    if (storedStatus === 'waiting_worker' && rows.some((row) => row.status === 'waiting_worker')) {
+      return 'waiting_worker';
+    }
+
+    return this.resolveGiftCardBalanceCheckRunStatus(rows);
   }
 
   private readStoredGiftCardBalanceCheckRowStatus(value: unknown): GiftCardBalanceCheckRowStatus {
@@ -3475,7 +4675,11 @@ export class AppleAutomationTasksService {
     const resultPayload = this.toObject(task.resultPayload);
     const resultStatus = this.getObjectString(resultPayload, 'resultStatus');
     const balanceSnapshot = this.getObjectString(resultPayload, 'balanceSnapshot');
+    const checkedBalance =
+      task.taskType === 'check_balance' && task.status === 'success' ? balanceSnapshot : null;
     const resultSource = this.getObjectString(resultPayload, 'source') ?? 'task_result';
+    const effectiveResultStatus =
+      task.taskType === 'check_status' ? resultStatus : (resultStatus ?? task.appleAccount?.status);
     const accountBalance = task.appleAccount?.currentBalance.toString() ?? null;
     const currency =
       this.getObjectString(resultPayload, 'currency') ?? task.appleAccount?.currency ?? null;
@@ -3497,9 +4701,9 @@ export class AppleAutomationTasksService {
         : null,
       status: task.status,
       manualRequired: task.manualRequired,
-      resultStatus: resultStatus ?? task.appleAccount?.status ?? null,
+      resultStatus: effectiveResultStatus ?? null,
       systemBalance: accountBalance,
-      checkedBalance: balanceSnapshot,
+      checkedBalance,
       currency,
       resultSource,
       errorCode: task.errorCode,
@@ -3530,9 +4734,20 @@ export class AppleAutomationTasksService {
       return '查看失败原因';
     }
     if (task.taskType === 'check_status') {
+      if (['pending', 'queued', 'running'].includes(task.status)) {
+        return '等待 Apple 官网 Worker 登录检测';
+      }
+      if (!result.resultStatus) {
+        return '未获得 Apple 官网状态结果，请重试或人工登录官网确认';
+      }
       return result.resultStatus && result.resultStatus !== 'normal' ? '处理账号异常' : '无需处理';
     }
     if (task.taskType === 'check_balance') {
+      if (['pending', 'queued', 'running'].includes(task.status)) {
+        return result.resultSource === 'apple_balance_worker'
+          ? '等待 Apple 余额 Worker 官网查询'
+          : '等待余额查询任务执行';
+      }
       return result.resultSource === 'system_snapshot' ? '仅作系统余额快照参考' : '核对余额差异';
     }
     return '查看任务详情';

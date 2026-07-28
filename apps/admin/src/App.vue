@@ -22,7 +22,7 @@
               刷新页面
             </button>
             <button class="app-route-error__button" @click="dismissRuntimeError">继续查看</button>
-            <button class="app-route-error__button" @click="goDashboard">回到首页</button>
+            <button class="app-route-error__button" @click="goHome">回到首页</button>
           </div>
         </section>
       </div>
@@ -42,7 +42,7 @@
             >
               刷新页面
             </button>
-            <button class="app-route-error__button" @click="goDashboard">回到首页</button>
+            <button class="app-route-error__button" @click="goHome">回到首页</button>
           </div>
         </section>
       </div>
@@ -146,12 +146,12 @@ function reloadApp() {
   window.location.reload();
 }
 
-function goDashboard() {
+function goHome() {
   clearRouteLoadError();
   clearAppRuntimeError();
 
-  void router.push('/dashboard').catch(() => {
-    window.location.assign('/dashboard');
+  void router.push('/v2').catch(() => {
+    window.location.assign('/v2');
   });
 }
 

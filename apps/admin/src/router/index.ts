@@ -9,12 +9,16 @@ import {
   getModuleDisplayDescription,
   getModuleDisplayGroup,
   getModuleDisplayHelp,
+  getModuleFeatureFlagKey,
   getModulePermission,
   getModuleDisplayTitle,
+  isLegacyArchiveModuleKey,
   menuSections
 } from '@/config/modules';
 import { buildHelpText } from '@/utils/helpText';
 import { canAccessManagementSections, hasUserRoutePermission } from '@/utils/permissions';
+import { useFeatureFlagStore } from '@/stores/featureFlags';
+import { v2Routes } from '@/v2/router/routes';
 
 const AdminLayout = () => import('@/layouts/AdminLayout.vue');
 const LoginView = () => import('@/views/auth/LoginView.vue');
@@ -49,6 +53,7 @@ const NotificationsView = () => import('@/views/system/NotificationsView.vue');
 const SecurityView = () => import('@/views/system/SecurityView.vue');
 const DataCenterView = () => import('@/views/system/DataCenterView.vue');
 const OpsMonitorView = () => import('@/views/system/OpsMonitorView.vue');
+const CapabilityMatrixView = () => import('@/views/system/CapabilityMatrixView.vue');
 const MaintenanceView = () => import('@/views/system/MaintenanceView.vue');
 const UsersView = () => import('@/views/system/UsersView.vue');
 const RolesView = () => import('@/views/system/RolesView.vue');
@@ -109,6 +114,7 @@ const readyPageComponents = {
   'data-dictionaries': DataCenterView,
   'recycle-bin': DataCenterView,
   'ops-monitor': OpsMonitorView,
+  'capability-matrix': CapabilityMatrixView,
   maintenance: MaintenanceView,
   'feature-flags': MaintenanceView,
   versions: MaintenanceView,
@@ -299,7 +305,7 @@ function rememberRouteLoadError(error: unknown, targetPath: string) {
   routeLoadError.value = {
     message: getRouteLoadErrorMessage(error),
     occurredAt: Date.now(),
-    targetPath: targetPath || router.currentRoute.value.fullPath || '/dashboard'
+    targetPath: targetPath || router.currentRoute.value.fullPath || '/v2'
   };
 }
 
@@ -425,7 +431,9 @@ const moduleRoutes = allModules.filter(isRoutableModule).map((module) => {
     help: getModuleDisplayHelp(displayModule),
     moduleKey: module.key,
     permission: getModulePermission(module),
+    featureFlagKey: getModuleFeatureFlagKey(module),
     status: module.status,
+    legacyArchive: isLegacyArchiveModuleKey(module.key),
     adminOnly: isModuleAdminOnly(module.key)
   };
 
@@ -606,6 +614,22 @@ function isAdminOnlyRoute(route: RouteLocationNormalized) {
   return route.matched.some((record) => Boolean(record.meta.adminOnly));
 }
 
+function getRouteFeatureFlagKey(route: RouteLocationNormalized) {
+  return typeof route.meta.featureFlagKey === 'string' ? route.meta.featureFlagKey : '';
+}
+
+async function isRouteDisabledByFeatureFlag(route: RouteLocationNormalized) {
+  const featureFlagKey = getRouteFeatureFlagKey(route);
+
+  if (!featureFlagKey) {
+    return false;
+  }
+
+  const featureFlagStore = useFeatureFlagStore();
+  await featureFlagStore.loadEffectiveFeatureFlags();
+  return !featureFlagStore.isFeatureEnabled(featureFlagKey);
+}
+
 function startRoutePending() {
   window.clearTimeout(routePendingStartTimer);
   window.clearTimeout(routePendingFinishTimer);
@@ -632,7 +656,7 @@ export const router = createRouter({
   routes: [
     {
       path: '/',
-      redirect: '/dashboard'
+      redirect: '/v2'
     },
     {
       path: '/login',
@@ -702,6 +726,7 @@ export const router = createRouter({
         }
       ]
     },
+    ...v2Routes,
     {
       path: '/:pathMatch(.*)*',
       redirect: '/404'
@@ -751,7 +776,7 @@ function refreshCurrentUserForRoute(targetRoute: RouteLocationNormalized) {
 
   void authStore
     .loadCurrentUser()
-    .then(() => {
+    .then(async () => {
       const currentRoute = router.currentRoute.value;
 
       if (
@@ -776,6 +801,11 @@ function refreshCurrentUserForRoute(targetRoute: RouteLocationNormalized) {
         return;
       }
 
+      if (await isRouteDisabledByFeatureFlag(currentRoute)) {
+        void router.replace('/403');
+        return;
+      }
+
       const userRoles = authStore.user.roles ?? [];
       void refreshPublicMaintenanceMode(userRoles, currentRoute.path).then((mode) => {
         if (
@@ -796,7 +826,7 @@ function refreshCurrentUserForRoute(targetRoute: RouteLocationNormalized) {
     });
 }
 
-router.beforeEach((to, from) => {
+router.beforeEach(async (to, from) => {
   if (to.path !== ROUTE_LOAD_ERROR_ROUTE) {
     clearRouteLoadError();
   }
@@ -818,7 +848,7 @@ router.beforeEach((to, from) => {
       authStore.clearLocalSession();
     }
 
-    return authStore.isAuthenticated ? '/dashboard' : true;
+    return authStore.isAuthenticated ? '/v2' : true;
   }
 
   if (isAuthSessionExpired()) {
@@ -840,6 +870,10 @@ router.beforeEach((to, from) => {
   }
 
   if (isAdminOnlyRoute(to) && !canAccessAdminOnlyRoute(authStore.user)) {
+    return '/403';
+  }
+
+  if (await isRouteDisabledByFeatureFlag(to)) {
     return '/403';
   }
 

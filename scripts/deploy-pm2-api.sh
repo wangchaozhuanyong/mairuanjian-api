@@ -4,7 +4,13 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 
-source .deploy/local-deploy.env
+DEPLOY_ENV_FILE="${DEPLOY_ENV_FILE:-.deploy/local-deploy.env}"
+if [[ ! -f "$DEPLOY_ENV_FILE" ]]; then
+  echo "Missing ${DEPLOY_ENV_FILE}. No remote API host is currently configured." >&2
+  exit 1
+fi
+
+source "$DEPLOY_ENV_FILE"
 
 SERVER_PM2_APP="${SERVER_PM2_APP:-mairuanjian-api}"
 API_BASE_URL="${SERVER_API_BASE_URL:-}"
@@ -23,12 +29,20 @@ require_var() {
   fi
 }
 
+require_var SERVER_PROVIDER
 require_var SERVER_SSH_HOST
 require_var SERVER_SSH_USER
 require_var SERVER_APP_DIR
 require_var SERVER_API_PORT
 require_var SERVER_SSH_KEY
 require_var API_BASE_URL
+
+case "${SERVER_PROVIDER,,}" in
+  aws | amazon | ec2)
+    echo "Refusing deployment: this project has retired its AWS/EC2 runtime." >&2
+    exit 1
+    ;;
+esac
 
 if [[ ! -f "$SERVER_SSH_KEY" ]]; then
   echo "SERVER_SSH_KEY is not found: $SERVER_SSH_KEY" >&2

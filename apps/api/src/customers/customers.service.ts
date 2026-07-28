@@ -11,6 +11,7 @@ import { getListCacheKey } from '../common/cache/list-cache-key';
 import { TimedMemoryCache } from '../common/cache/timed-memory-cache';
 import { getPagination, type PaginationQuery } from '../common/pagination';
 import { PrismaService } from '../common/prisma/prisma.service';
+import { verifySensitiveAccessApproval } from '../common/sensitive-access-approval';
 import type { CreateCustomerDto } from './dto/create-customer.dto';
 import type { RevealCustomerPhoneDto } from './dto/reveal-customer-phone.dto';
 import type { UpdateCustomerDto } from './dto/update-customer.dto';
@@ -272,6 +273,15 @@ export class CustomersService {
       throw new NotFoundException('Customer phone not found');
     }
 
+    const approved = await verifySensitiveAccessApproval(this.prisma, {
+      approvalId: dto.approvalId,
+      requesterId: operator?.id,
+      module: 'customer',
+      fieldName: 'phone',
+      objectType: 'customer',
+      objectId: customer.id
+    });
+
     await this.prisma.sensitiveAccessLog.create({
       data: {
         userId: operator?.id,
@@ -280,7 +290,7 @@ export class CustomersService {
         objectType: 'customer',
         objectId: customer.id,
         accessReason: reason,
-        approved: true,
+        approved,
         ip: requestMeta?.ip ?? undefined,
         userAgent: requestMeta?.userAgent ?? undefined
       }
@@ -295,6 +305,8 @@ export class CustomersService {
       afterData: this.toAuditJson({
         field: 'phone',
         reason,
+        approved,
+        approvalId: dto.approvalId?.trim() || null,
         customerName: customer.name,
         phoneTail: customer.phoneTail
       }),

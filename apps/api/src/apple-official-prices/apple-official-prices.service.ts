@@ -808,7 +808,7 @@ export class AppleOfficialPricesService {
         reviewedByUserId: operator?.id,
         reviewedAt: confirmedAt,
         appleServiceId: serviceId,
-        remark: this.normalizeNullableString(review.remark) ?? '已确认同步到 Apple ID 业务设置'
+        remark: this.normalizeNullableString(review.remark) ?? '已确认同步到系统 Apple ID 业务设置'
       },
       include: this.getReviewInclude()
     });
@@ -827,7 +827,7 @@ export class AppleOfficialPricesService {
       periodValue: newValue.periodValue,
       collectedAt: review.snapshot?.collectedAt ?? null,
       confirmedAt,
-      remark: '官方价格审核确认后同步'
+      remark: '官方价格审核确认后同步到系统业务设置'
     });
 
     await this.auditLogsService.create({
@@ -1205,6 +1205,7 @@ export class AppleOfficialPricesService {
       where: { status: 'pending' }
     });
     const failedCount = results.filter((item) => item.status === 'failed').length;
+    const manualRequiredCount = results.filter((item) => item.status === 'manual_required').length;
 
     return {
       provider,
@@ -1213,11 +1214,14 @@ export class AppleOfficialPricesService {
       reviewCount,
       pendingReviewCount,
       failedCount,
+      manualRequiredCount,
       results,
-      message:
-        failedCount > 0
-          ? `${this.getProviderLabel(provider)} 自动采集完成，${failedCount} 个来源失败，${reviewCount} 条变化待确认`
-          : `${this.getProviderLabel(provider)} 自动采集完成，${reviewCount} 条变化待确认`
+      message: this.buildProviderCheckMessage({
+        label: this.getProviderLabel(provider),
+        failedCount,
+        manualRequiredCount,
+        reviewCount
+      })
     };
   }
 
@@ -1230,6 +1234,7 @@ export class AppleOfficialPricesService {
     const snapshotCount = results.reduce((sum, item) => sum + item.snapshotCount, 0);
     const reviewCount = results.reduce((sum, item) => sum + item.reviewCount, 0);
     const failedCount = results.reduce((sum, item) => sum + item.failedCount, 0);
+    const manualRequiredCount = results.reduce((sum, item) => sum + item.manualRequiredCount, 0);
     const pendingReviewCount = await this.prisma.applePriceChangeReview.count({
       where: { status: 'pending' }
     });
@@ -1241,11 +1246,14 @@ export class AppleOfficialPricesService {
       reviewCount,
       pendingReviewCount,
       failedCount,
+      manualRequiredCount,
       results,
-      message:
-        failedCount > 0
-          ? `全部官方价格自动采集完成，${failedCount} 个来源失败，${reviewCount} 条变化待确认`
-          : `全部官方价格自动采集完成，${reviewCount} 条变化待确认`
+      message: this.buildProviderCheckMessage({
+        label: '全部官方价格',
+        failedCount,
+        manualRequiredCount,
+        reviewCount
+      })
     };
   }
 
@@ -1276,6 +1284,21 @@ export class AppleOfficialPricesService {
 
     const plan = await this.buildOfficialPriceBatchPlan(providerPlans, operator);
     return this.createOfficialPriceCheckBatch('all', dto, plan, operator);
+  }
+
+  private buildProviderCheckMessage(input: {
+    failedCount: number;
+    label: string;
+    manualRequiredCount: number;
+    reviewCount: number;
+  }) {
+    const segments: string[] = [];
+    if (input.failedCount > 0) segments.push(`${input.failedCount} 个来源失败`);
+    if (input.manualRequiredCount > 0) {
+      segments.push(`${input.manualRequiredCount} 个来源转人工确认`);
+    }
+    segments.push(`${input.reviewCount} 条变化待确认`);
+    return `${input.label} 自动采集完成，${segments.join('，')}`;
   }
 
   async getLatestCheckBatch() {
@@ -1898,12 +1921,8 @@ export class AppleOfficialPricesService {
     let response: Response;
     try {
       response = await this.fetchOfficialPriceSource(sourceUrl);
-    } catch (error) {
-      const fallbackItems = this.collectOfficialProviderItems('', source, sourceUrl);
-      if (fallbackItems) {
-        return this.normalizeCollectedItems(fallbackItems.slice(0, AUTO_COLLECT_LIMIT), source);
-      }
-      throw error;
+    } catch {
+      return [];
     }
 
     const contentType = response.headers.get('content-type') ?? '';
@@ -2216,11 +2235,7 @@ export class AppleOfficialPricesService {
   ): OfficialPriceCollectedItemDto | null {
     const requestedCurrency = source.currency.toUpperCase();
     const parsedPrice = this.extractProviderPlanPrice(plainText, plan, requestedCurrency);
-    const requestedCatalogPrice = plan.currencyPrices[requestedCurrency];
-    const officialPrice = plan.preferCatalogPrice
-      ? (requestedCatalogPrice ?? parsedPrice)
-      : (parsedPrice ?? requestedCatalogPrice);
-    if (!officialPrice) return null;
+    if (!parsedPrice) return null;
 
     return {
       planCode: plan.planCode,
@@ -2228,15 +2243,14 @@ export class AppleOfficialPricesService {
       category: plan.category,
       region: source.region,
       currency: requestedCurrency,
-      officialPrice,
+      officialPrice: parsedPrice,
       periodType: plan.periodType,
       periodValue: plan.periodValue,
       rawPayload: {
-        parser: parsedPrice ? 'provider_page_text' : 'provider_catalog_fallback',
+        parser: 'provider_page_text',
         provider: source.provider,
         planCode: plan.planCode,
         requestedCurrency,
-        catalogCurrency: parsedPrice ? null : requestedCurrency,
         sourceUrl
       }
     };

@@ -2171,7 +2171,7 @@ async function saveNewCustomerDraft() {
 
   formRef.value?.clearValidate('customerId');
   newCustomerDialogVisible.value = false;
-  ElMessage.success('客户资料已加入订单，提交订单时会同步到客户管理');
+  ElMessage.info('客户资料已加入订单草稿；提交订单成功后才会同步到客户管理');
 }
 
 function clearNewCustomerDraft() {

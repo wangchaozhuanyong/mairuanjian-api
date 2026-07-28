@@ -8,4 +8,5 @@ export type AppleAccountSecretField =
 export interface RevealAppleAccountSecretDto {
   field?: AppleAccountSecretField | string | null;
   reason?: string | null;
+  approvalId?: string | null;
 }
