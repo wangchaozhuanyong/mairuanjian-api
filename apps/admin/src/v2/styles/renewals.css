@@ -1,20 +1,29 @@
 .v2-renewals-toolbar {
   grid-template-columns:
-    minmax(250px, 1fr) minmax(150px, 190px) minmax(260px, 310px)
-    minmax(145px, 180px) auto;
+    minmax(320px, 1fr) minmax(410px, 1.25fr)
+    minmax(150px, 190px) auto;
 }
 
-.v2-renewals-toolbar > .el-date-editor {
+.v2-renewal-time-filters {
+  display: grid;
+  min-width: 0;
+  grid-template-columns: minmax(150px, 180px) minmax(250px, 1fr);
+  gap: 10px;
+}
+
+.v2-renewal-time-filters .el-select,
+.v2-renewal-time-filters .el-date-editor {
   width: 100%;
 }
 
 .v2-renewal-status {
-  display: inline-grid;
-  justify-items: start;
-  gap: 3px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
 }
 
-.v2-renewal-status small {
+.v2-renewal-status > span {
   color: var(--el-color-warning);
   font-size: 10px;
   font-weight: 700;
@@ -171,8 +180,8 @@
 @media (max-width: 1320px) {
   .v2-renewals-toolbar {
     grid-template-columns:
-      minmax(230px, 1fr) minmax(145px, 175px) minmax(240px, 290px)
-      minmax(140px, 170px);
+      minmax(260px, 1fr) minmax(360px, 1.2fr)
+      minmax(145px, 180px) auto;
   }
 
   .v2-renewals-toolbar .v2-records-toolbar__actions {
@@ -187,7 +196,7 @@
   }
 
   .v2-renewals-toolbar > .el-input,
-  .v2-renewals-toolbar .el-date-editor {
+  .v2-renewal-time-filters {
     width: 100%;
     grid-column: 1 / -1;
   }
@@ -205,6 +214,10 @@
   .v2-renewals-toolbar > *,
   .v2-renewals-toolbar .v2-records-toolbar__actions {
     grid-column: 1;
+  }
+
+  .v2-renewal-time-filters {
+    grid-template-columns: 1fr;
   }
 
   .v2-renewal-open__target,

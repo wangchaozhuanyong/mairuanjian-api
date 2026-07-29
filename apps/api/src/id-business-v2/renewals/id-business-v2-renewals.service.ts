@@ -208,7 +208,7 @@ export class IdBusinessV2RenewalsService {
   }
 
   async listFilterOptions() {
-    const actionableWhere = this.renewalWarningService.buildAllDueWhere();
+    const actionableWhere = this.activationStatusService.buildRenewalWorkbenchWhere(new Date());
     const [customers, accounts, services] = await Promise.all([
       this.prisma.idBusinessV2Customer.findMany({
         where: {

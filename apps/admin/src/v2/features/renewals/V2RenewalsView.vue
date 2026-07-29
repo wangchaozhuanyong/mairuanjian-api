@@ -16,30 +16,32 @@
         @keyup.enter="handleSearch"
         @clear="handleSearch"
       />
-      <el-select
-        v-model="query.dueStatus"
-        clearable
-        placeholder="全部到期状态"
-        aria-label="筛选到期状态"
-        @change="handleTimeFilterChange"
-      >
-        <el-option
-          v-for="option in dueStatusOptions"
-          :key="option.value"
-          :label="option.label"
-          :value="option.value"
+      <div class="v2-renewal-time-filters">
+        <el-select
+          v-model="query.dueStatus"
+          clearable
+          placeholder="全部到期状态"
+          aria-label="筛选到期状态"
+          @change="handleTimeFilterChange"
+        >
+          <el-option
+            v-for="option in dueStatusOptions"
+            :key="option.value"
+            :label="option.label"
+            :value="option.value"
+          />
+        </el-select>
+        <el-date-picker
+          v-model="dueRange"
+          type="daterange"
+          value-format="YYYY-MM-DD"
+          range-separator="至"
+          start-placeholder="到期开始"
+          end-placeholder="到期结束"
+          aria-label="自行设定到期日期范围"
+          @change="handleTimeFilterChange"
         />
-      </el-select>
-      <el-date-picker
-        v-model="dueRange"
-        type="daterange"
-        value-format="YYYY-MM-DD"
-        range-separator="至"
-        start-placeholder="到期开始"
-        end-placeholder="到期结束"
-        aria-label="自行设定到期日期范围"
-        @change="handleTimeFilterChange"
-      />
+      </div>
       <V2FilterDisclosure>
         <el-select
           v-model="query.customerId"
@@ -173,9 +175,9 @@
                 <el-tag :type="statusType(row.status.code)" effect="plain">
                   {{ row.status.label }}
                 </el-tag>
-                <small v-if="row.warningState === 'upcoming' && row.status.code === 'active'">
+                <span v-if="row.warningState === 'upcoming' && row.status.code === 'active'">
                   预警
-                </small>
+                </span>
               </span>
             </template>
           </el-table-column>
