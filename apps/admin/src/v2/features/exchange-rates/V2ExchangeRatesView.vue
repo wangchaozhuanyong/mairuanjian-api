@@ -17,7 +17,7 @@
         >
           <el-icon><Plus /></el-icon>
         </AppButton>
-        <AppButton icon-only title="刷新" :loading="page.headerLoading" @click="page.loadAll">
+        <AppButton icon-only title="刷新" :disabled="page.headerLoading" @click="page.loadAll">
           <el-icon><Refresh /></el-icon>
         </AppButton>
       </div>
@@ -25,6 +25,7 @@
 
     <V2AsyncRegion
       variant="section"
+      skeleton="metrics"
       :loading="page.headerLoading"
       :resolved="Boolean(page.overview && page.runtime)"
       :error="page.headerError"

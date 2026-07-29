@@ -16,35 +16,73 @@
           document.documentElement.dataset.v2Theme = 'light';
           document.documentElement.style.colorScheme = 'light';
         }
+
+        window.__V2_APP_MOUNTED__ = false;
+        window.addEventListener('vite:preloadError', (event) => {
+          if (window.__V2_APP_MOUNTED__) return;
+          event.preventDefault();
+
+          const buildId =
+            document.querySelector('meta[name="v2-build-id"]')?.getAttribute('content') ||
+            'unknown-build';
+          let alreadyReloaded = true;
+          try {
+            const storageKey = 'apple-business:v2-preload-reload-build';
+            alreadyReloaded = sessionStorage.getItem(storageKey) === buildId;
+            if (!alreadyReloaded) sessionStorage.setItem(storageKey, buildId);
+          } catch {
+            alreadyReloaded = true;
+          }
+
+          if (!alreadyReloaded) {
+            location.reload();
+            return;
+          }
+
+          const status = document.querySelector('.v2-boot__status');
+          const retry = document.querySelector('.v2-boot__retry');
+          if (status) {
+            status.textContent = '页面资源仍未加载成功，请检查网络后重试。';
+            status.hidden = false;
+          }
+          if (retry) retry.hidden = false;
+        });
+
+        window.setTimeout(() => {
+          if (window.__V2_APP_MOUNTED__) return;
+          const status = document.querySelector('.v2-boot__status');
+          if (status) {
+            status.textContent = '正在启动';
+            status.hidden = false;
+          }
+        }, 600);
+
+        window.setTimeout(() => {
+          if (window.__V2_APP_MOUNTED__) return;
+          const retry = document.querySelector('.v2-boot__retry');
+          if (retry) retry.hidden = false;
+        }, 12000);
       })();
     </script>
     <style>
       :root {
         --boot-font-sans:
-          'PingFang SC', 'Noto Sans SC', 'Noto Sans CJK SC', 'Source Han Sans SC',
-          'Microsoft YaHei', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+          'PingFang SC', 'Noto Sans SC', 'Microsoft YaHei', -apple-system, BlinkMacSystemFont,
+          'Segoe UI', sans-serif;
         --boot-bg: #f5f7fa;
         --boot-surface: #ffffff;
-        --boot-surface-muted: #f8fafb;
         --boot-text: #172033;
         --boot-text-soft: #66748a;
         --boot-border: #dce3ec;
-        --boot-sidebar: #071829;
-        --boot-sidebar-muted: #8796aa;
-        --boot-skeleton-start: #edf0f4;
-        --boot-skeleton-mid: #f7f8fa;
+        --boot-primary: #2563eb;
       }
       html[data-v2-theme='dark'] {
         --boot-bg: #0d1118;
         --boot-surface: #141a23;
-        --boot-surface-muted: #171f2a;
         --boot-text: #edf2f8;
         --boot-text-soft: #9ba8b9;
         --boot-border: #2a3443;
-        --boot-sidebar: #0f151e;
-        --boot-sidebar-muted: #8290a3;
-        --boot-skeleton-start: #1b2430;
-        --boot-skeleton-mid: #263241;
+        --boot-primary: #4f83f3;
       }
       * {
         box-sizing: border-box;
@@ -56,175 +94,99 @@
         margin: 0;
       }
       body {
-        overflow: hidden;
         background: var(--boot-bg);
         color: var(--boot-text);
         font-family: var(--boot-font-sans);
         font-size: 13px;
-        font-weight: 400;
         line-height: 1.5;
         -webkit-font-smoothing: antialiased;
-        -moz-osx-font-smoothing: grayscale;
-        font-synthesis: none;
-        text-rendering: optimizeLegibility;
       }
       .v2-boot {
         display: grid;
         min-height: 100dvh;
-        grid-template-columns: 230px minmax(0, 1fr);
-        background: var(--boot-bg);
+        place-items: center;
+        padding: 24px;
       }
-      .v2-boot__sidebar {
-        min-height: 100dvh;
-        padding: 14px 16px;
-        background: var(--boot-sidebar);
-      }
-      .v2-boot__brand {
-        display: flex;
-        align-items: center;
-        gap: 10px;
-        color: #fff;
+      .v2-boot__panel {
+        display: grid;
+        width: min(100%, 420px);
+        justify-items: center;
+        gap: 18px;
+        padding: 40px 34px;
+        border: 1px solid var(--boot-border);
+        border-radius: 12px;
+        background: var(--boot-surface);
+        text-align: center;
       }
       .v2-boot__mark {
         display: grid;
-        width: 34px;
-        height: 34px;
+        width: 42px;
+        height: 42px;
         place-items: center;
-        border-radius: 6px;
-        background: #2563eb;
-        font-size: 13px;
+        border-radius: 9px;
+        background: var(--boot-primary);
+        color: #fff;
         font-weight: 800;
       }
-      .v2-boot__brand-copy {
-        display: grid;
-        gap: 3px;
-        font-size: 14px;
-      }
-      .v2-boot__brand-copy small {
-        color: var(--boot-sidebar-muted);
-        font-size: 11px;
-      }
-      .v2-boot__nav {
-        display: grid;
-        gap: 10px;
-        margin-top: 32px;
-      }
-      .v2-boot__nav span {
-        display: block;
-        width: 76%;
-        height: 12px;
-        border-radius: 4px;
-        background: rgba(255, 255, 255, 0.09);
-      }
-      .v2-boot__workspace {
-        display: grid;
-        min-width: 0;
-        grid-template-rows: 64px minmax(0, 1fr);
-      }
-      .v2-boot__topbar {
-        border-bottom: 1px solid rgba(255, 255, 255, 0.08);
-        background: var(--boot-sidebar);
-      }
-      .v2-boot__content {
-        padding: 20px 22px;
-      }
-      .v2-boot__panel {
-        min-height: 420px;
-        padding: 18px;
-        border: 1px solid var(--boot-border);
-        border-radius: 6px;
-        background: var(--boot-surface);
-      }
       .v2-boot__status {
-        margin: 0 0 18px;
+        margin: 0;
         color: var(--boot-text-soft);
-        font-size: 13px;
       }
-      .v2-boot__line {
+      .v2-boot__progress {
+        width: 120px;
+        height: 3px;
+        overflow: hidden;
+        border-radius: 999px;
+        background: var(--boot-border);
+      }
+      .v2-boot__progress::after {
         display: block;
-        height: 13px;
-        margin: 13px 0;
-        border-radius: 4px;
-        background: linear-gradient(
-          90deg,
-          var(--boot-skeleton-start) 20%,
-          var(--boot-skeleton-mid) 45%,
-          var(--boot-skeleton-start) 70%
-        );
-        background-size: 220% 100%;
-        animation: v2-boot-shimmer 1.2s ease-in-out infinite;
-      }
-      .v2-boot__line:first-of-type {
-        width: 32%;
-        height: 22px;
+        width: 45%;
+        height: 100%;
+        border-radius: inherit;
+        animation: v2-boot-progress 1s ease-in-out infinite alternate;
+        background: var(--boot-primary);
+        content: '';
       }
       .v2-boot__retry {
         min-height: 38px;
-        padding: 0 14px;
+        padding: 0 16px;
         border: 0;
         border-radius: 6px;
-        background: #3568c9;
+        background: var(--boot-primary);
         color: #fff;
         cursor: pointer;
         font: inherit;
+        font-weight: 600;
       }
-      @keyframes v2-boot-shimmer {
+      @keyframes v2-boot-progress {
+        from {
+          transform: translateX(-70%);
+        }
         to {
-          background-position: -120% 0;
-        }
-      }
-      @media (max-width: 760px) {
-        .v2-boot {
-          grid-template-columns: 1fr;
-        }
-        .v2-boot__sidebar {
-          display: none;
-        }
-        .v2-boot__workspace {
-          grid-template-rows: 54px minmax(0, 1fr);
-        }
-        .v2-boot__content {
-          padding: 14px 12px;
+          transform: translateX(120%);
         }
       }
       @media (prefers-reduced-motion: reduce) {
-        .v2-boot__line {
+        .v2-boot__progress::after {
           animation: none;
+          transform: none;
         }
       }
     </style>
   </head>
   <body>
     <div id="app">
-      <div class="v2-boot" role="status" aria-live="polite">
-        <aside class="v2-boot__sidebar" aria-hidden="true">
-          <div class="v2-boot__brand">
-            <span class="v2-boot__mark">ID</span>
-            <span class="v2-boot__brand-copy"
-              ><strong>ID 业务管理</strong><small>Apple ID 订阅运营</small></span
-            >
-          </div>
-          <div class="v2-boot__nav">
-            <span></span><span></span><span></span><span></span><span></span>
-          </div>
-        </aside>
-        <div class="v2-boot__workspace">
-          <header class="v2-boot__topbar"></header>
-          <main class="v2-boot__content">
-            <section class="v2-boot__panel">
-              <p class="v2-boot__status">正在加载页面结构和登录状态</p>
-              <span class="v2-boot__line"></span>
-              <span class="v2-boot__line"></span>
-              <span class="v2-boot__line"></span>
-              <span class="v2-boot__line"></span>
-              <span class="v2-boot__line"></span>
-              <button class="v2-boot__retry" type="button" hidden onclick="location.reload()">
-                重新加载
-              </button>
-            </section>
-          </main>
-        </div>
-      </div>
+      <main class="v2-boot">
+        <section class="v2-boot__panel" role="status" aria-live="polite">
+          <span class="v2-boot__mark" aria-hidden="true">ID</span>
+          <p class="v2-boot__status" hidden></p>
+          <span class="v2-boot__progress" aria-hidden="true"></span>
+          <button class="v2-boot__retry" type="button" hidden onclick="location.reload()">
+            重新加载
+          </button>
+        </section>
+      </main>
     </div>
     <script type="module" src="/src/v2-main.ts"></script>
   </body>

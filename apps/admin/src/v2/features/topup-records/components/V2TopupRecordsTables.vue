@@ -1,5 +1,6 @@
 <template>
   <V2AsyncRegion
+    skeleton="table"
     :loading="activeLoading || isInitialLoading"
     :resolved="activeResolved"
     :error="activeError"

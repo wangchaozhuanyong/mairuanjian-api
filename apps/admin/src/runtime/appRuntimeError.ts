@@ -13,17 +13,27 @@ const ignoredBrowserErrorMessages = new Set([
   'ResizeObserver loop limit exceeded',
   'ResizeObserver loop completed with undelivered notifications.'
 ]);
+const routeResourceErrorPatterns = [
+  /failed to fetch dynamically imported module/i,
+  /error loading dynamically imported module/i,
+  /importing a module script failed/i,
+  /unable to preload css/i,
+  /couldn't resolve component "default" at "\/[^"]+"/i
+];
 
 export const appRuntimeError = ref<AppRuntimeErrorState | null>(null);
 
 export function shouldIgnoreRuntimeError(reason: unknown) {
   const message = getRuntimeErrorMessage(reason);
-  return message ? ignoredBrowserErrorMessages.has(message) : false;
+  return message
+    ? ignoredBrowserErrorMessages.has(message) ||
+        routeResourceErrorPatterns.some((pattern) => pattern.test(message))
+    : false;
 }
 
-export function setAppRuntimeError(source: AppRuntimeErrorSource) {
+export function setAppRuntimeError(source: AppRuntimeErrorSource, message = runtimeErrorMessage) {
   appRuntimeError.value = {
-    message: runtimeErrorMessage,
+    message,
     source,
     occurredAt: Date.now()
   };

@@ -105,7 +105,7 @@
         <AppButton icon-only title="重置筛选" @click="resetFilters">
           <el-icon><RefreshLeft /></el-icon>
         </AppButton>
-        <AppButton icon-only title="刷新数据" :loading="activeLoading" @click="loadActiveTab">
+        <AppButton icon-only title="刷新数据" :disabled="activeLoading" @click="loadActiveTab">
           <el-icon><Refresh /></el-icon>
         </AppButton>
       </div>
@@ -132,9 +132,9 @@
       @reset="resetFilters"
       @gift-card-sort-change="handleGiftCardSortChange"
       @ledger-sort-change="handleLedgerSortChange"
-      @gift-card-page-change="loadGiftCards"
+      @gift-card-page-change="handleGiftCardPageChange"
       @gift-card-page-size-change="handleGiftCardPageSizeChange"
-      @ledger-page-change="loadBalanceLedger"
+      @ledger-page-change="handleLedgerPageChange"
       @ledger-page-size-change="handleLedgerPageSizeChange"
       @edit-metadata="openMetadataDrawer"
       @reverse="openReversalConfirmation"
@@ -265,8 +265,6 @@ const {
   reversalConfirmText,
   reversalMessage,
   isInitialLoading,
-  loadGiftCards,
-  loadBalanceLedger,
   loadActiveTab,
   handleTabChange,
   handleSearch,
@@ -275,6 +273,8 @@ const {
   clearAccountScope,
   handleGiftCardPageSizeChange,
   handleLedgerPageSizeChange,
+  handleGiftCardPageChange,
+  handleLedgerPageChange,
   handleGiftCardSortChange,
   handleLedgerSortChange,
   openMetadataDrawer,

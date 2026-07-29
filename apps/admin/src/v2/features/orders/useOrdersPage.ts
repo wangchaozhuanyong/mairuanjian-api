@@ -1,16 +1,23 @@
+import 'element-plus/es/components/message-box/style/css.mjs';
 import { computed, reactive, ref } from 'vue';
-import { ElMessage } from 'element-plus/es/components/message/index.mjs';
 import { ElMessageBox } from 'element-plus/es/components/message-box/index.mjs';
 import type { TagProps } from 'element-plus';
 import { getApiErrorMessage } from '@/api/client';
 import { idBusinessV2OrdersApi } from './api';
-import { useV2ModuleRefresh } from '@/v2/composables/useV2Query';
+import {
+  createV2QueryKey,
+  getV2QueryData,
+  primeV2Query,
+  useV2ModuleQuery
+} from '@/v2/composables/useV2Query';
+import { ElMessage } from '@/v2/services/elementPlusMessage';
 import { useAuthStore } from '@/stores/auth';
 import type {
   RefundV2OrderInput,
   UpdateV2OrderInput,
   V2Order,
   V2OrderListQuery,
+  V2OrderListResult,
   V2OptionSelector,
   V2OrderStatus
 } from './contracts';
@@ -31,14 +38,21 @@ const statusOptions: Array<{
   { value: 'failed', label: '失败', type: 'danger' }
 ];
 
+interface OrdersReferenceOptions {
+  services: V2OptionSelector[];
+  settlementPlatforms: V2OptionSelector[];
+}
+
+interface OrdersPageSnapshot {
+  list: V2OrderListResult;
+  options: OrdersReferenceOptions;
+}
+
+const ORDERS_OPTIONS_SCOPE = 'orders-options';
+const ORDERS_OPTIONS_KEY = 'selectors';
+
 export function useOrdersPage() {
   const authStore = useAuthStore();
-  const items = ref<V2Order[]>([]);
-  const total = ref(0);
-  const loading = ref(false);
-  const listError = ref('');
-  const serviceOptions = ref<V2OptionSelector[]>([]);
-  const settlementOptions = ref<V2OptionSelector[]>([]);
   const openedRange = ref<[string, string] | []>([]);
   const detailVisible = ref(false);
   const detailLoading = ref(false);
@@ -56,7 +70,6 @@ export function useOrdersPage() {
   const lifecycleBusyOrderId = ref('');
   const consumptionKeys = new Map<string, string>();
   const lifecycleKeys = new Map<string, string>();
-  let loadSequence = 0;
   const canConsumeOrders = computed(() => hasUserPermission(authStore.user, 'apple.order.create'));
   const canUpdateOrders = computed(() => hasUserPermission(authStore.user, 'apple.order.update'));
   const canDeleteOrders = computed(() => hasUserPermission(authStore.user, 'apple.order.delete'));
@@ -72,72 +85,89 @@ export function useOrdersPage() {
     sortOrder: 'desc' as 'asc' | 'desc'
   });
 
-  async function loadInitialData() {
-    const requestSequence = ++loadSequence;
-    loading.value = true;
-    listError.value = '';
-    try {
-      const result = await idBusinessV2OrdersApi.bootstrap({
-        ...query,
-        keyword: query.keyword.trim() || undefined,
-        serviceOptionId: query.serviceOptionId || undefined,
-        settlementPlatformOptionId: query.settlementPlatformOptionId || undefined,
-        status: query.status || undefined,
-        openedFrom: openedRange.value[0] || undefined,
-        openedTo: openedRange.value[1] || undefined
-      });
-      if (requestSequence !== loadSequence) return;
-      items.value = result.list.items;
-      total.value = result.list.total;
-      serviceOptions.value = result.options.services;
-      settlementOptions.value = result.options.settlementPlatforms;
-    } catch (error) {
-      if (requestSequence !== loadSequence) return;
-      listError.value = getApiErrorMessage(error);
-    } finally {
-      if (requestSequence === loadSequence) loading.value = false;
-    }
-    if (listError.value) throw new Error(listError.value);
+  function getOrdersListQuery(): V2OrderListQuery {
+    return {
+      ...query,
+      keyword: query.keyword.trim() || undefined,
+      serviceOptionId: query.serviceOptionId || undefined,
+      settlementPlatformOptionId: query.settlementPlatformOptionId || undefined,
+      status: query.status || undefined,
+      openedFrom: openedRange.value[0] || undefined,
+      openedTo: openedRange.value[1] || undefined
+    };
   }
 
-  async function loadOrders() {
-    const requestSequence = ++loadSequence;
-    loading.value = true;
-    listError.value = '';
-    try {
-      const result = await idBusinessV2OrdersApi.list({
-        ...query,
-        keyword: query.keyword.trim() || undefined,
-        serviceOptionId: query.serviceOptionId || undefined,
-        settlementPlatformOptionId: query.settlementPlatformOptionId || undefined,
-        status: query.status || undefined,
-        openedFrom: openedRange.value[0] || undefined,
-        openedTo: openedRange.value[1] || undefined
+  const ordersQuery = useV2ModuleQuery<OrdersPageSnapshot>({
+    moduleKey: 'orders',
+    scope: 'orders',
+    key: () => createV2QueryKey(getOrdersListQuery()),
+    keepPreviousData: true,
+    query: async ({ signal }) => {
+      const params = getOrdersListQuery();
+      const cachedOptions = getV2QueryData<OrdersReferenceOptions>(
+        ORDERS_OPTIONS_SCOPE,
+        ORDERS_OPTIONS_KEY,
+        { tier: 'reference' }
+      );
+      if (cachedOptions) {
+        return {
+          list: await idBusinessV2OrdersApi.list(params, { signal }),
+          options: cachedOptions
+        };
+      }
+
+      const result = await idBusinessV2OrdersApi.bootstrap(params, { signal });
+      primeV2Query({
+        scope: ORDERS_OPTIONS_SCOPE,
+        key: ORDERS_OPTIONS_KEY,
+        data: result.options
       });
-      if (requestSequence !== loadSequence) return;
-      items.value = result.items;
-      total.value = result.total;
-    } catch (error) {
-      if (requestSequence !== loadSequence) return;
-      listError.value = getApiErrorMessage(error);
-    } finally {
-      if (requestSequence === loadSequence) loading.value = false;
+      return {
+        list: result.list,
+        options: result.options
+      };
     }
+  });
+
+  const items = computed(() => ordersQuery.data.value?.list.items ?? []);
+  const total = computed(() => ordersQuery.data.value?.list.total ?? 0);
+  const serviceOptions = computed(() => ordersQuery.data.value?.options.services ?? []);
+  const settlementOptions = computed(
+    () => ordersQuery.data.value?.options.settlementPlatforms ?? []
+  );
+  const loading = computed(
+    () => ordersQuery.isInitialLoading.value || ordersQuery.isRefreshing.value
+  );
+  const listError = computed(() =>
+    ordersQuery.error.value ? getApiErrorMessage(ordersQuery.error.value) : ''
+  );
+  const { hasLoadedOnce, isInitialLoading } = ordersQuery;
+
+  async function loadOrders() {
+    await ordersQuery.refresh();
+  }
+
+  function loadCurrentOrders() {
+    void ordersQuery.ensureFresh();
   }
 
   function handleSearch() {
     query.page = 1;
-    void loadOrders();
+    loadCurrentOrders();
   }
 
   function handleFilterChange() {
     query.page = 1;
-    void loadOrders();
+    loadCurrentOrders();
   }
 
   function handlePageSizeChange() {
     query.page = 1;
-    void loadOrders();
+    loadCurrentOrders();
+  }
+
+  function handlePageChange() {
+    loadCurrentOrders();
   }
 
   function handleSortChange(sort: { prop?: string; order?: 'ascending' | 'descending' | null }) {
@@ -161,7 +191,7 @@ export function useOrdersPage() {
       : 'openedAt';
     query.sortOrder = sort.order === 'ascending' ? 'asc' : 'desc';
     query.page = 1;
-    void loadOrders();
+    loadCurrentOrders();
   }
 
   async function openDetail(item: V2Order) {
@@ -500,12 +530,6 @@ export function useOrdersPage() {
     }).format(new Date(value));
   }
 
-  const { hasLoadedOnce, isInitialLoading } = useV2ModuleRefresh({
-    moduleKey: 'orders',
-    scope: 'orders',
-    load: loadInitialData
-  });
-
   return {
     statusOptions,
     items,
@@ -537,6 +561,7 @@ export function useOrdersPage() {
     handleSearch,
     handleFilterChange,
     handlePageSizeChange,
+    handlePageChange,
     handleSortChange,
     openDetail,
     retryDetail,

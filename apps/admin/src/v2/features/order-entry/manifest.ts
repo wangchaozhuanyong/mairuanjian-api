@@ -9,6 +9,7 @@ export const orderEntryFeature = defineV2Feature({
   permission: 'apple.order.create',
   kind: 'form',
   loadingTier: 'reference',
+  keepAlive: true,
   filters: [],
   columns: [],
   loadView: () => import('./V2OrderEntryView.vue')

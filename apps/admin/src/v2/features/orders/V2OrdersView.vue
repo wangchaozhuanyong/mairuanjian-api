@@ -69,7 +69,7 @@
         <AppButton icon-only title="搜索" @click="page.handleSearch">
           <el-icon><Search /></el-icon>
         </AppButton>
-        <AppButton icon-only title="刷新" :loading="page.loading" @click="page.loadOrders">
+        <AppButton icon-only title="刷新" :disabled="page.loading" @click="page.loadOrders">
           <el-icon><Refresh /></el-icon>
         </AppButton>
       </div>

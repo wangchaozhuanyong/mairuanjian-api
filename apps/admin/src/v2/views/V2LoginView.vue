@@ -82,7 +82,10 @@
         :rules="rules"
         :aria-busy="loading"
         :aria-describedby="loginError ? 'v2-login-error-message' : undefined"
-        label-position="top"
+        class="v2-horizontal-form v2-login-form"
+        label-position="left"
+        label-width="168px"
+        require-asterisk-position="right"
         @submit.prevent="submit"
       >
         <el-form-item prop="username">
@@ -166,12 +169,12 @@
 <script setup lang="ts">
 import type { FormInstance, FormRules } from 'element-plus';
 import { Key, List, Lock, PieChart, Sunny, User } from '@element-plus/icons-vue';
-import { ElMessage } from 'element-plus/es/components/message/index.mjs';
 import { computed, onMounted, reactive, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { getApiErrorMessage, http, request } from '@/api/client';
 import AppButton from '@/components/ui/AppButton.vue';
 import { useAuthStore } from '@/stores/auth';
+import { ElMessage } from '@/v2/services/elementPlusMessage';
 import { getPreferredV2Theme, persistV2Theme, type V2Theme } from '@/v2/theme';
 
 const router = useRouter();

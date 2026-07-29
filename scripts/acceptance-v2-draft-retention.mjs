@@ -12,10 +12,6 @@ const routeDraftChecks = [
     placeholder: '订单、客户、ID账号、网站账号'
   },
   {
-    path: '/v2/workbench/topups',
-    placeholder: '最低'
-  },
-  {
     path: '/v2/accounts',
     placeholder: 'ID账号、手机号、供应商'
   },
@@ -224,28 +220,17 @@ async function main() {
 
     for (const [index, check] of routeDraftChecks.entries()) {
       await navigateWithinV2(page, check.path);
-      if (check.path === '/v2/workbench/topups') {
-        await page
-          .locator('.v2-topup-filter')
-          .filter({ hasText: '余额范围' })
-          .locator('.el-select')
-          .click();
-        await page
-          .locator('.el-select__popper:visible .el-select-dropdown__item')
-          .filter({ hasText: '自定义' })
-          .click();
-      }
       const input = page.locator(`input[placeholder="${check.placeholder}"]`).first();
       await input.waitFor({ state: 'visible', timeout: HTTP_TIMEOUT_MS });
-      const marker = check.placeholder === '最低' ? '12.5' : `V2901-${index + 1}`;
+      const marker = `V2901-${index + 1}`;
       await input.fill(marker);
       const detour = check.path === '/v2/options' ? '/v2/orders' : '/v2/options';
       await navigateWithinV2(page, detour);
       await navigateWithinV2(page, check.path);
-      assert.equal(await input.inputValue(), marker, `${check.path} 切页后输入状态丢失`);
+      assert.equal(await input.inputValue(), '', `${check.path} 仍被 KeepAlive 保留临时筛选`);
     }
 
-    await verifyOptionsHierarchyAndDrawerRetention(page, {
+    await verifyOptionsHierarchyAndTransientDrawer(page, {
       countryName,
       categoryName,
       serviceName
@@ -275,7 +260,7 @@ async function main() {
   }
 
   console.log(
-    '[V2901 browser acceptance] PASSED: 10 个 V2 页面切页保留、订单草稿刷新清空、选项层级与浏览器存储键均符合要求'
+    '[V2901 browser acceptance] PASSED: 订单草稿选择性保留、普通页面临时状态卸载、刷新清空与浏览器存储边界均符合要求'
   );
 }
 
@@ -406,7 +391,7 @@ async function assertOrderDraftCleared(page) {
   assert.equal(await formItem(page, '排序').locator('input').inputValue(), '0');
 }
 
-async function verifyOptionsHierarchyAndDrawerRetention(page, fixture) {
+async function verifyOptionsHierarchyAndTransientDrawer(page, fixture) {
   await navigateWithinV2(page, '/v2/options');
 
   await page.getByText('业务分类', { exact: true }).first().click();
@@ -439,14 +424,11 @@ async function verifyOptionsHierarchyAndDrawerRetention(page, fixture) {
   await navigateWithinV2(page, '/v2/orders');
   assert.equal(await page.locator('.el-drawer:visible').count(), 0, '旧页面抽屉覆盖了新页面');
   await navigateWithinV2(page, '/v2/options');
-  drawer = page.locator('.el-drawer:visible');
-  await drawer.waitFor({ state: 'visible' });
   assert.equal(
-    await formItem(page, '选项名称').locator('input').inputValue(),
-    `草稿 ${fixture.serviceName}`,
-    '抽屉草稿切页后丢失'
+    await page.locator('.el-drawer:visible').count(),
+    0,
+    '选项抽屉仍被 KeepAlive 意外恢复'
   );
-  await drawer.getByRole('button', { name: '取消', exact: true }).click();
 }
 
 async function readStorageKeys(page) {

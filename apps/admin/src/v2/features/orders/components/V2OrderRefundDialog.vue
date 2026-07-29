@@ -15,10 +15,12 @@
 
     <el-form
       ref="formRef"
-      class="v2-order-refund-form"
+      class="v2-order-refund-form v2-horizontal-form"
       :model="form"
       :rules="rules"
-      label-position="top"
+      label-position="left"
+      label-width="112px"
+      require-asterisk-position="right"
       status-icon
     >
       <el-form-item label="退款成本" prop="refundCostAmount">

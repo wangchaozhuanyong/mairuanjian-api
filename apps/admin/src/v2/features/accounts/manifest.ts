@@ -23,6 +23,7 @@ export const accountsFeature = defineV2Feature({
     { key: 'account', label: 'ID账号', minWidth: 200 },
     { key: 'country', label: '国家', minWidth: 110 },
     { key: 'balance', label: '余额', minWidth: 100 },
+    { key: 'exchangeRate', label: '汇率', minWidth: 110 },
     { key: 'costRmb', label: '人民币成本', minWidth: 130 },
     { key: 'supplier', label: '供应商', minWidth: 120 },
     { key: 'status', label: 'ID 状态', minWidth: 110 },

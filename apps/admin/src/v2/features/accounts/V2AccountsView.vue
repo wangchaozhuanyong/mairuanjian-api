@@ -67,7 +67,7 @@
         <AppButton icon-only title="搜索" @click="page.handleSearch">
           <el-icon><Search /></el-icon>
         </AppButton>
-        <AppButton icon-only title="刷新" :loading="page.loading" @click="page.loadAccounts">
+        <AppButton icon-only title="刷新" :disabled="page.loading" @click="page.loadAccounts">
           <el-icon><Refresh /></el-icon>
         </AppButton>
         <el-dropdown trigger="click" @command="page.handleToolbarCommand">
@@ -103,6 +103,7 @@
     </p>
 
     <V2AsyncRegion
+      skeleton="table"
       :loading="page.loading || page.isInitialLoading"
       :resolved="page.hasLoadedOnce"
       :error="page.listError"
@@ -147,6 +148,9 @@
           </el-table-column>
           <el-table-column prop="currentBalance" label="余额" min-width="110" sortable="custom">
             <template #default="{ row }">{{ page.formatDecimal(row.currentBalance) }}</template>
+          </el-table-column>
+          <el-table-column label="汇率" min-width="110">
+            <template #default="{ row }">{{ page.getAccountExchangeRate(row) }}</template>
           </el-table-column>
           <el-table-column
             prop="balanceCostAmount"
@@ -227,6 +231,10 @@
                 <dd>{{ page.formatDecimal(item.currentBalance) }}</dd>
               </div>
               <div>
+                <dt>汇率</dt>
+                <dd>{{ page.getAccountExchangeRate(item) }}</dd>
+              </div>
+              <div>
                 <dt>人民币成本</dt>
                 <dd>¥{{ page.formatDecimal(item.balanceCostAmount) }}</dd>
               </div>
@@ -271,7 +279,7 @@
             :page-sizes="[10, 20, 50, 100]"
             layout="sizes, prev, pager, next"
             :total="page.total"
-            @current-change="page.loadAccounts"
+            @current-change="page.handlePageChange"
             @size-change="page.handlePageSizeChange"
           />
         </footer>

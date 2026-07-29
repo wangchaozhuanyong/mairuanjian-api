@@ -1,5 +1,11 @@
 /// <reference types="vite/client" />
 
+declare const __V2_BUILD_ID__: string;
+
+interface Window {
+  __V2_APP_MOUNTED__?: boolean;
+}
+
 declare module 'element-plus/es/components/*/index.mjs' {
   import type { Component, Plugin } from 'vue';
 

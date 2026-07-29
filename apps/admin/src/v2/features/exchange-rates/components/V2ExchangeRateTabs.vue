@@ -48,6 +48,7 @@
       </section>
 
       <V2AsyncRegion
+        skeleton="table"
         :loading="page.runLoading"
         :resolved="page.runResolved"
         :error="page.runError"
@@ -216,6 +217,7 @@
       </section>
 
       <V2AsyncRegion
+        skeleton="table"
         :loading="page.manualLoading"
         :resolved="page.manualResolved"
         :error="page.manualError"

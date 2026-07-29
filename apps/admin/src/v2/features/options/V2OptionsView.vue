@@ -1,6 +1,7 @@
 <template>
   <section class="v2-options-page">
     <V2AsyncRegion
+      skeleton="settings"
       :loading="typesLoading || isInitialLoading"
       :resolved="Boolean(typeDefinitions.length)"
       :error="typesError"
@@ -54,7 +55,7 @@
               <AppButton icon-only title="搜索" :disabled="loading" @click="handleSearch">
                 <el-icon><Search /></el-icon>
               </AppButton>
-              <AppButton icon-only title="刷新" :loading="loading" @click="handleRefresh">
+              <AppButton icon-only title="刷新" :disabled="loading" @click="handleRefresh">
                 <el-icon><Refresh /></el-icon>
               </AppButton>
               <AppButton variant="primary" :disabled="loading" @click="openCreate">
@@ -76,6 +77,7 @@
           </div>
 
           <V2AsyncRegion
+            skeleton="table"
             :loading="loading"
             :resolved="listResolved"
             :error="listError"

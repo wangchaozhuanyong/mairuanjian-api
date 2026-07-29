@@ -1,6 +1,11 @@
 <template>
   <el-drawer v-model="page.settingsVisible" title="采集设置" size="min(480px, 96vw)">
-    <el-form label-position="top" class="v2-exchange-settings">
+    <el-form
+      label-position="left"
+      label-width="132px"
+      require-asterisk-position="right"
+      class="v2-exchange-settings v2-horizontal-form"
+    >
       <el-form-item label="自动采集">
         <el-switch v-model="page.settingsForm.autoEnabled" />
       </el-form-item>
@@ -43,6 +48,7 @@
   <el-drawer v-model="page.runDetailVisible" title="自动采集批次" size="min(880px, 98vw)">
     <V2AsyncRegion
       variant="section"
+      skeleton="detail"
       :loading="page.detailLoading"
       :resolved="Boolean(page.runDetail)"
       :error="page.detailError"
@@ -157,8 +163,13 @@
     </V2AsyncRegion>
   </el-drawer>
 
-  <el-drawer v-model="page.manualCreateVisible" title="录入人工汇率" size="min(560px, 96vw)">
-    <el-form label-position="top" class="v2-exchange-form">
+  <el-drawer v-model="page.manualCreateVisible" title="录入人工汇率" size="min(700px, 96vw)">
+    <el-form
+      label-position="left"
+      label-width="92px"
+      require-asterisk-position="right"
+      class="v2-exchange-form v2-horizontal-form"
+    >
       <section class="v2-exchange-form__group">
         <h2>Binance</h2>
         <div class="v2-exchange-form__grid">

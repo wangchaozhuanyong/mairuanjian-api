@@ -53,7 +53,7 @@
         <AppButton icon-only title="搜索" @click="handleSearch">
           <el-icon><Search /></el-icon>
         </AppButton>
-        <AppButton icon-only title="刷新" :loading="loading" @click="loadCustomers">
+        <AppButton icon-only title="刷新" :disabled="loading" @click="loadCustomers">
           <el-icon><Refresh /></el-icon>
         </AppButton>
         <AppButton v-if="canCreate" variant="primary" @click="openCreate">
@@ -64,6 +64,7 @@
     </section>
 
     <V2AsyncRegion
+      skeleton="table"
       :loading="loading || isInitialLoading"
       :resolved="hasLoadedOnce"
       :error="listError"
@@ -251,7 +252,7 @@
             :page-sizes="[10, 20, 50, 100]"
             layout="sizes, prev, pager, next"
             :total="total"
-            @current-change="loadCustomers"
+            @current-change="handlePageChange"
             @size-change="handlePageSizeChange"
           />
         </footer>
@@ -266,7 +267,15 @@
       :confirm-disabled="!form.name.trim()"
       @confirm="submitForm"
     >
-      <el-form ref="formRef" :model="form" :rules="formRules" label-position="top">
+      <el-form
+        ref="formRef"
+        class="v2-horizontal-form"
+        :model="form"
+        :rules="formRules"
+        label-position="left"
+        label-width="96px"
+        require-asterisk-position="right"
+      >
         <el-form-item label="客户名称" prop="name">
           <el-input v-model="form.name" maxlength="120" show-word-limit />
         </el-form-item>
@@ -337,7 +346,12 @@
     </V2FormDrawer>
 
     <el-dialog v-model="revealDialogVisible" title="查看完整手机号" width="min(440px, 92vw)">
-      <el-form label-position="top">
+      <el-form
+        class="v2-horizontal-form"
+        label-position="left"
+        label-width="88px"
+        require-asterisk-position="right"
+      >
         <el-form-item label="查看原因" required>
           <el-input v-model="revealForm.reason" maxlength="200" />
         </el-form-item>
@@ -423,6 +437,7 @@ const {
   handleSearch,
   handleFilterChange,
   handlePageSizeChange,
+  handlePageChange,
   optionNames,
   handleSortChange,
   openCreate,

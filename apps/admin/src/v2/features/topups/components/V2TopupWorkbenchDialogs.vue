@@ -63,6 +63,7 @@
         <V2AsyncRegion
           class="v2-topup-exchange-source"
           variant="section"
+          skeleton="inline"
           :loading="page.exchangeRateLoading"
           :resolved="page.exchangeRateResolved"
           loading-title="正在读取有效汇率"
@@ -157,6 +158,7 @@
 
       <V2AsyncRegion
         variant="section"
+        skeleton="cards"
         :loading="page.reversalLoading"
         :resolved="page.reversalResolved"
         :empty="page.reversalResolved && !page.reversibleGiftCards.length"

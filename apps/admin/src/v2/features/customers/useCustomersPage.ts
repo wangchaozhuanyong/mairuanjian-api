@@ -1,17 +1,38 @@
-import { computed, reactive, ref } from 'vue';
-import { ElMessage } from 'element-plus/es/components/message/index.mjs';
+import { computed, reactive, ref, watch } from 'vue';
 import type { FormInstance, FormRules } from 'element-plus';
 import { getApiErrorMessage } from '@/api/client';
 import { useAuthStore } from '@/stores/auth';
 import { hasUserPermission } from '@/utils/permissions';
-import { useV2ModuleRefresh } from '@/v2/composables/useV2Query';
+import {
+  createV2QueryKey,
+  getV2QueryData,
+  primeV2Query,
+  useV2ModuleQuery
+} from '@/v2/composables/useV2Query';
+import { ElMessage } from '@/v2/services/elementPlusMessage';
 import { idBusinessV2CustomersApi } from './api';
 import type {
   CreateV2CustomerInput,
   V2Customer,
+  V2CustomerListQuery,
+  V2CustomerListResult,
   V2OptionSelector,
   V2RecordStatus
 } from './contracts';
+
+interface CustomersReferenceOptions {
+  sources: V2OptionSelector[];
+  tags: V2OptionSelector[];
+  services: V2OptionSelector[];
+}
+
+interface CustomersPageSnapshot {
+  list: V2CustomerListResult;
+  options: CustomersReferenceOptions;
+}
+
+const CUSTOMERS_OPTIONS_SCOPE = 'customers-options';
+const CUSTOMERS_OPTIONS_KEY = 'selectors';
 
 interface CustomerFormState {
   name: string;
@@ -43,8 +64,6 @@ export function useCustomersPage() {
   const authStore = useAuthStore();
   const items = ref<V2Customer[]>([]);
   const total = ref(0);
-  const loading = ref(false);
-  const listError = ref('');
   const sourceOptions = ref<V2OptionSelector[]>([]);
   const tagOptions = ref<V2OptionSelector[]>([]);
   const serviceOptions = ref<V2OptionSelector[]>([]);
@@ -58,7 +77,6 @@ export function useCustomersPage() {
   const revealDialogVisible = ref(false);
   const revealing = ref(false);
   const formRef = ref<FormInstance>();
-  let loadSequence = 0;
 
   const query = reactive({
     page: 1,
@@ -87,69 +105,88 @@ export function useCustomersPage() {
     name: [{ required: true, message: '请输入客户名称', trigger: 'blur' }]
   };
 
-  async function loadInitialData() {
-    const requestSequence = ++loadSequence;
-    loading.value = true;
-    listError.value = '';
-    try {
-      const result = await idBusinessV2CustomersApi.bootstrap({
-        ...query,
-        keyword: query.keyword.trim() || undefined,
-        sourceOptionId: query.sourceOptionId || undefined,
-        tagOptionId: query.tagOptionId || undefined,
-        recordStatus: query.recordStatus || undefined
-      });
-      if (requestSequence !== loadSequence) return;
-      items.value = result.list.items;
-      total.value = result.list.total;
-      sourceOptions.value = result.options.sources;
-      tagOptions.value = result.options.tags;
-      serviceOptions.value = result.options.services;
-    } catch (error) {
-      if (requestSequence !== loadSequence) return;
-      listError.value = getApiErrorMessage(error);
-    } finally {
-      if (requestSequence === loadSequence) loading.value = false;
-    }
-    if (listError.value) throw new Error(listError.value);
+  function getCustomersListQuery(): V2CustomerListQuery {
+    return {
+      ...query,
+      keyword: query.keyword.trim() || undefined,
+      sourceOptionId: query.sourceOptionId || undefined,
+      tagOptionId: query.tagOptionId || undefined,
+      recordStatus: query.recordStatus || undefined
+    };
   }
 
-  async function loadCustomers() {
-    const requestSequence = ++loadSequence;
-    loading.value = true;
-    listError.value = '';
-    try {
-      const result = await idBusinessV2CustomersApi.list({
-        ...query,
-        keyword: query.keyword.trim() || undefined,
-        sourceOptionId: query.sourceOptionId || undefined,
-        tagOptionId: query.tagOptionId || undefined,
-        recordStatus: query.recordStatus || undefined
+  const customersQuery = useV2ModuleQuery<CustomersPageSnapshot>({
+    moduleKey: 'customers',
+    scope: 'customers',
+    key: () => createV2QueryKey(getCustomersListQuery()),
+    keepPreviousData: true,
+    query: async ({ signal }) => {
+      const params = getCustomersListQuery();
+      const cachedOptions = getV2QueryData<CustomersReferenceOptions>(
+        CUSTOMERS_OPTIONS_SCOPE,
+        CUSTOMERS_OPTIONS_KEY,
+        { tier: 'reference' }
+      );
+      if (cachedOptions) {
+        return {
+          list: await idBusinessV2CustomersApi.list(params, { signal }),
+          options: cachedOptions
+        };
+      }
+      const result = await idBusinessV2CustomersApi.bootstrap(params, { signal });
+      primeV2Query({
+        scope: CUSTOMERS_OPTIONS_SCOPE,
+        key: CUSTOMERS_OPTIONS_KEY,
+        data: result.options
       });
-      if (requestSequence !== loadSequence) return;
-      items.value = result.items;
-      total.value = result.total;
-    } catch (error) {
-      if (requestSequence !== loadSequence) return;
-      listError.value = getApiErrorMessage(error);
-    } finally {
-      if (requestSequence === loadSequence) loading.value = false;
+      return { list: result.list, options: result.options };
     }
+  });
+  watch(
+    customersQuery.data,
+    (snapshot) => {
+      if (!snapshot) return;
+      items.value = snapshot.list.items;
+      total.value = snapshot.list.total;
+      sourceOptions.value = snapshot.options.sources;
+      tagOptions.value = snapshot.options.tags;
+      serviceOptions.value = snapshot.options.services;
+    },
+    { immediate: true }
+  );
+  const loading = computed(
+    () => customersQuery.isInitialLoading.value || customersQuery.isRefreshing.value
+  );
+  const listError = computed(() =>
+    customersQuery.error.value ? getApiErrorMessage(customersQuery.error.value) : ''
+  );
+  const { hasLoadedOnce, isInitialLoading } = customersQuery;
+
+  async function loadCustomers() {
+    await customersQuery.refresh();
+  }
+
+  function loadCurrentCustomers() {
+    void customersQuery.ensureFresh();
   }
 
   function handleSearch() {
     query.page = 1;
-    void loadCustomers();
+    loadCurrentCustomers();
   }
 
   function handleFilterChange() {
     query.page = 1;
-    void loadCustomers();
+    loadCurrentCustomers();
   }
 
   function handlePageSizeChange() {
     query.page = 1;
-    void loadCustomers();
+    loadCurrentCustomers();
+  }
+
+  function handlePageChange() {
+    loadCurrentCustomers();
   }
 
   function optionNames(options: Array<{ name: string }>) {
@@ -164,7 +201,7 @@ export function useCustomersPage() {
         : 'updatedAt';
     query.sortOrder = sort.order === 'descending' ? 'desc' : 'asc';
     query.page = 1;
-    void loadCustomers();
+    loadCurrentCustomers();
   }
 
   function openCreate() {
@@ -300,12 +337,6 @@ export function useCustomersPage() {
     }).format(new Date(value));
   }
 
-  const { hasLoadedOnce, isInitialLoading } = useV2ModuleRefresh({
-    moduleKey: 'customers',
-    scope: 'customers',
-    load: loadInitialData
-  });
-
   return {
     items,
     total,
@@ -338,6 +369,7 @@ export function useCustomersPage() {
     handleSearch,
     handleFilterChange,
     handlePageSizeChange,
+    handlePageChange,
     optionNames,
     handleSortChange,
     openCreate,

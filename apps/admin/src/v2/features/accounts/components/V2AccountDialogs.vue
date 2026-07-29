@@ -8,7 +8,13 @@
     size="min(620px, 96vw)"
     @confirm="page.submitForm"
   >
-    <el-form label-position="top" autocomplete="off">
+    <el-form
+      class="v2-horizontal-form"
+      label-position="left"
+      label-width="112px"
+      require-asterisk-position="right"
+      autocomplete="off"
+    >
       <el-form-item label="ID 账号" required>
         <el-input
           v-model="page.form.appleId"
@@ -82,13 +88,23 @@
           />
         </el-select>
       </el-form-item>
-      <div class="v2-record-form-grid v2-record-form-grid--three">
+      <div class="v2-record-form-grid">
         <el-form-item label="余额" :error="page.balanceInputError">
           <el-input
             v-model="page.form.currentBalance"
             inputmode="decimal"
             placeholder="0"
             :disabled="!page.canAdjustBalance"
+            @input="page.updateBalanceCostFromRate"
+          />
+        </el-form-item>
+        <el-form-item label="汇率" :error="page.exchangeRateInputError">
+          <el-input
+            v-model="page.form.exchangeRate"
+            inputmode="decimal"
+            placeholder="例如 5.7"
+            :disabled="!page.canAdjustBalance"
+            @input="page.updateBalanceCostFromRate"
           />
         </el-form-item>
         <el-form-item label="人民币成本" :error="page.balanceCostInputError">
@@ -96,7 +112,7 @@
             v-model="page.form.balanceCostAmount"
             inputmode="decimal"
             placeholder="0"
-            :disabled="!page.canAdjustBalance"
+            readonly
           />
         </el-form-item>
         <el-form-item label="ID购买成本">
@@ -204,7 +220,12 @@
       :closable="false"
       show-icon
     />
-    <el-form class="v2-account-reveal-form" label-position="top">
+    <el-form
+      class="v2-account-reveal-form v2-horizontal-form"
+      label-position="left"
+      label-width="88px"
+      require-asterisk-position="right"
+    >
       <el-form-item label="查看字段" required>
         <el-select v-model="page.revealForm.field" @change="page.revealForm.value = ''">
           <el-option

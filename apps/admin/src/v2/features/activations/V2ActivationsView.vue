@@ -46,13 +46,14 @@
         <AppButton icon-only title="搜索" @click="handleSearch">
           <el-icon><Search /></el-icon>
         </AppButton>
-        <AppButton icon-only title="刷新" :loading="loading" @click="loadActivations">
+        <AppButton icon-only title="刷新" :disabled="loading" @click="loadActivations">
           <el-icon><Refresh /></el-icon>
         </AppButton>
       </div>
     </section>
 
     <V2AsyncRegion
+      skeleton="table"
       :loading="loading || isInitialLoading"
       :resolved="hasLoadedOnce"
       :error="listError"
@@ -173,7 +174,7 @@
             :page-sizes="[10, 20, 50, 100]"
             layout="sizes, prev, pager, next"
             :total="total"
-            @current-change="loadActivations"
+            @current-change="handlePageChange"
             @size-change="handlePageSizeChange"
           />
         </footer>
@@ -183,6 +184,7 @@
     <el-drawer v-model="detailVisible" title="开通记录详情" size="min(620px, 94vw)">
       <V2AsyncRegion
         variant="section"
+        skeleton="detail"
         :loading="detailLoading"
         :resolved="Boolean(detail)"
         :error="detailError"
@@ -255,11 +257,16 @@ import type { TagProps } from 'element-plus';
 import { getApiErrorMessage } from '@/api/client';
 import AppButton from '@/components/ui/AppButton.vue';
 import { idBusinessV2ActivationsApi } from './api';
-import { useV2ModuleRefresh } from '@/v2/composables/useV2Query';
+import { createV2QueryKey, useV2ModuleQuery } from '@/v2/composables/useV2Query';
 import V2AsyncRegion from '@/v2/components/V2AsyncRegion.vue';
 import V2FilterDisclosure from '@/v2/components/V2FilterDisclosure.vue';
 import V2StatusStrip, { type V2StatusStripItem } from '@/v2/components/V2StatusStrip.vue';
-import type { V2Activation, V2ActivationDueStatus, V2ActivationListQuery } from './contracts';
+import type {
+  V2Activation,
+  V2ActivationDueStatus,
+  V2ActivationListQuery,
+  V2ActivationListResult
+} from './contracts';
 import '@/v2/styles/records.css';
 import '@/v2/styles/activations.css';
 
@@ -273,18 +280,12 @@ const dueStatusOptions: Array<{ value: V2ActivationDueStatus; label: string }> =
   { value: 'cancelled', label: '已取消' }
 ];
 
-const items = ref<V2Activation[]>([]);
-const total = ref(0);
-const loading = ref(false);
-const listError = ref('');
 const dueRange = ref<[string, string] | []>([]);
 const detailVisible = ref(false);
 const detailLoading = ref(false);
 const detailError = ref('');
 const detail = ref<V2Activation | null>(null);
 const detailTarget = ref<V2Activation | null>(null);
-let loadSequence = 0;
-
 const query = reactive({
   page: 1,
   pageSize: 20,
@@ -293,6 +294,31 @@ const query = reactive({
   sortBy: 'dueAt' as NonNullable<V2ActivationListQuery['sortBy']>,
   sortOrder: 'asc' as 'asc' | 'desc'
 });
+function getActivationListQuery(): V2ActivationListQuery {
+  return {
+    ...query,
+    keyword: query.keyword.trim() || undefined,
+    dueStatus: query.dueStatus || undefined,
+    dueFrom: dueRange.value[0] || undefined,
+    dueTo: dueRange.value[1] || undefined
+  };
+}
+const activationQuery = useV2ModuleQuery<V2ActivationListResult>({
+  moduleKey: 'activation-records',
+  scope: 'activations',
+  key: () => createV2QueryKey(getActivationListQuery()),
+  keepPreviousData: true,
+  query: ({ signal }) => idBusinessV2ActivationsApi.list(getActivationListQuery(), { signal })
+});
+const items = computed(() => activationQuery.data.value?.items ?? []);
+const total = computed(() => activationQuery.data.value?.total ?? 0);
+const loading = computed(
+  () => activationQuery.isInitialLoading.value || activationQuery.isRefreshing.value
+);
+const listError = computed(() =>
+  activationQuery.error.value ? getApiErrorMessage(activationQuery.error.value) : ''
+);
+const { hasLoadedOnce, isInitialLoading } = activationQuery;
 const activationStatusStripItems = computed<V2StatusStripItem[]>(() => {
   const visibleStatuses: V2ActivationDueStatus[] = [
     'due_within_1_hour',
@@ -323,36 +349,21 @@ const activationStatusStripItems = computed<V2StatusStripItem[]>(() => {
 });
 
 async function loadActivations() {
-  const requestSequence = ++loadSequence;
-  loading.value = true;
-  listError.value = '';
-  try {
-    const result = await idBusinessV2ActivationsApi.list({
-      ...query,
-      keyword: query.keyword.trim() || undefined,
-      dueStatus: query.dueStatus || undefined,
-      dueFrom: dueRange.value[0] || undefined,
-      dueTo: dueRange.value[1] || undefined
-    });
-    if (requestSequence !== loadSequence) return;
-    items.value = result.items;
-    total.value = result.total;
-  } catch (error) {
-    if (requestSequence !== loadSequence) return;
-    listError.value = getApiErrorMessage(error);
-  } finally {
-    if (requestSequence === loadSequence) loading.value = false;
-  }
+  await activationQuery.refresh();
+}
+
+function loadCurrentActivations() {
+  void activationQuery.ensureFresh();
 }
 
 function handleSearch() {
   query.page = 1;
-  void loadActivations();
+  loadCurrentActivations();
 }
 
 function handleFilterChange() {
   query.page = 1;
-  void loadActivations();
+  loadCurrentActivations();
 }
 
 function selectDueStatus(key: string) {
@@ -363,7 +374,11 @@ function selectDueStatus(key: string) {
 
 function handlePageSizeChange() {
   query.page = 1;
-  void loadActivations();
+  loadCurrentActivations();
+}
+
+function handlePageChange() {
+  loadCurrentActivations();
 }
 
 function handleSortChange(sort: { prop?: string; order?: 'ascending' | 'descending' | null }) {
@@ -379,7 +394,7 @@ function handleSortChange(sort: { prop?: string; order?: 'ascending' | 'descendi
     : 'dueAt';
   query.sortOrder = sort.order === 'descending' ? 'desc' : 'asc';
   query.page = 1;
-  void loadActivations();
+  loadCurrentActivations();
 }
 
 async function openDetail(item: V2Activation) {
@@ -427,13 +442,4 @@ function formatNullableDecimal(value: string | null) {
   const trimmedFraction = fraction.replace(/0+$/, '');
   return trimmedFraction ? `${integer}.${trimmedFraction}` : integer;
 }
-
-const { hasLoadedOnce, isInitialLoading } = useV2ModuleRefresh({
-  moduleKey: 'activation-records',
-  scope: 'activations',
-  load: async () => {
-    await loadActivations();
-    if (listError.value) throw new Error(listError.value);
-  }
-});
 </script>

@@ -1,11 +1,11 @@
-import { computed, reactive, ref } from 'vue';
-import { ElMessage } from 'element-plus/es/components/message/index.mjs';
+import { computed, reactive, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { getApiErrorMessage } from '@/api/client';
 import { useAuthStore } from '@/stores/auth';
 import { hasUserPermission } from '@/utils/permissions';
 import { idBusinessV2BalancesApi, idBusinessV2ExchangeRatesApi } from './api';
-import { useV2ModuleRefresh } from '@/v2/composables/useV2Query';
+import { ElMessage } from '@/v2/services/elementPlusMessage';
+import { useTopupListQuery } from './topup-query';
 import type {
   V2GiftCardReversalAction,
   V2OptionSelector,
@@ -13,6 +13,7 @@ import type {
   V2TopupServiceSummary,
   V2TopupBalancePreset,
   V2TopupWorkbenchItem,
+  V2TopupWorkbenchListQuery,
   V2TopupWorkbenchSortBy
 } from './contracts';
 
@@ -20,8 +21,6 @@ export function useTopupWorkbenchPage() {
   const items = ref<V2TopupWorkbenchItem[]>([]);
   const total = ref(0);
   const evaluatedAt = ref('');
-  const loading = ref(false);
-  const listError = ref('');
   const countryOptions = ref<V2OptionSelector[]>([]);
   const topupSupplierOptions = ref<V2OptionSelector[]>([]);
   const authStore = useAuthStore();
@@ -111,7 +110,6 @@ export function useTopupWorkbenchPage() {
       pendingReversal.value.giftCard.faceValue
     )}。人民币成本将按执行时的移动平均成本结转。`;
   });
-  let loadSequence = 0;
   let reversalLoadSequence = 0;
 
   const query = reactive({
@@ -126,87 +124,81 @@ export function useTopupWorkbenchPage() {
     sortOrder: 'desc' as 'asc' | 'desc'
   });
 
-  async function loadInitialData() {
-    const requestSequence = ++loadSequence;
-    loading.value = true;
-    listError.value = '';
-    try {
-      const result = await idBusinessV2BalancesApi.bootstrapTopupWorkbench({
-        ...query,
-        countryOptionId: query.countryOptionId || undefined,
-        balancePreset: query.balancePreset || undefined,
-        balanceMin: query.balanceMin.trim() || undefined,
-        balanceMax: query.balanceMax.trim() || undefined
-      });
-      if (requestSequence !== loadSequence) return;
-      items.value = result.list.items;
-      total.value = result.list.total;
-      countryOptions.value = result.options.countries;
-      topupSupplierOptions.value = result.options.suppliers;
-    } catch (error) {
-      if (requestSequence !== loadSequence) return;
-      listError.value = getApiErrorMessage(error);
-    } finally {
-      if (requestSequence === loadSequence) loading.value = false;
-    }
-    if (listError.value) throw new Error(listError.value);
+  function getTopupListQuery(): V2TopupWorkbenchListQuery {
+    return {
+      page: query.page,
+      pageSize: query.pageSize,
+      countryOptionId: query.countryOptionId || undefined,
+      balancePreset: query.balancePreset || undefined,
+      balanceMin:
+        query.balancePreset === 'custom' ? query.balanceMin.trim() || undefined : undefined,
+      balanceMax:
+        query.balancePreset === 'custom' ? query.balanceMax.trim() || undefined : undefined,
+      onlyNormal: query.onlyNormal,
+      sortBy: query.sortBy,
+      sortOrder: query.sortOrder
+    };
   }
 
-  async function loadWorkbench() {
+  const topupQuery = useTopupListQuery(getTopupListQuery);
+  watch(
+    topupQuery.data,
+    (snapshot) => {
+      if (!snapshot) return;
+      items.value = snapshot.list.items;
+      total.value = snapshot.list.total;
+      evaluatedAt.value = snapshot.list.evaluatedAt;
+      countryOptions.value = snapshot.options.countries;
+      topupSupplierOptions.value = snapshot.options.suppliers;
+    },
+    { immediate: true }
+  );
+  const loading = computed(
+    () => topupQuery.isInitialLoading.value || topupQuery.isRefreshing.value
+  );
+  const listError = computed(() =>
+    topupQuery.error.value ? getApiErrorMessage(topupQuery.error.value) : ''
+  );
+  const { hasLoadedOnce, isInitialLoading } = topupQuery;
+
+  function validateBalanceFilters() {
     if (query.balancePreset === 'custom') {
       const minimum = query.balanceMin.trim();
       const maximum = query.balanceMax.trim();
       if (!minimum && !maximum) {
         ElMessage.warning('自定义余额范围至少填写一项');
-        return;
+        return false;
       }
       if (!isValidBalanceInput(minimum) || !isValidBalanceInput(maximum)) {
         ElMessage.warning('余额必须是最多 4 位小数的非负数字');
-        return;
+        return false;
       }
       if (minimum && maximum && Number(minimum) > Number(maximum)) {
         ElMessage.warning('最低余额不能大于最高余额');
-        return;
+        return false;
       }
     }
+    return true;
+  }
 
-    const requestSequence = ++loadSequence;
-    loading.value = true;
-    listError.value = '';
-    try {
-      const result = await idBusinessV2BalancesApi.listTopupWorkbench({
-        page: query.page,
-        pageSize: query.pageSize,
-        countryOptionId: query.countryOptionId || undefined,
-        balancePreset: query.balancePreset || undefined,
-        balanceMin:
-          query.balancePreset === 'custom' ? query.balanceMin.trim() || undefined : undefined,
-        balanceMax:
-          query.balancePreset === 'custom' ? query.balanceMax.trim() || undefined : undefined,
-        onlyNormal: query.onlyNormal,
-        sortBy: query.sortBy,
-        sortOrder: query.sortOrder
-      });
-      if (requestSequence !== loadSequence) return;
-      items.value = result.items;
-      total.value = result.total;
-      evaluatedAt.value = result.evaluatedAt;
-    } catch (error) {
-      if (requestSequence !== loadSequence) return;
-      listError.value = getApiErrorMessage(error);
-    } finally {
-      if (requestSequence === loadSequence) loading.value = false;
-    }
+  async function loadWorkbench() {
+    if (!validateBalanceFilters()) return;
+    await topupQuery.refresh();
+  }
+
+  function loadCurrentWorkbench() {
+    if (!validateBalanceFilters()) return;
+    void topupQuery.ensureFresh();
   }
 
   function handleSearch() {
     query.page = 1;
-    void loadWorkbench();
+    loadCurrentWorkbench();
   }
 
   function handleFilterChange() {
     query.page = 1;
-    void loadWorkbench();
+    loadCurrentWorkbench();
   }
 
   function handleBalancePresetChange() {
@@ -228,12 +220,16 @@ export function useTopupWorkbenchPage() {
       sortBy: 'updatedAt',
       sortOrder: 'desc'
     });
-    void loadWorkbench();
+    loadCurrentWorkbench();
   }
 
   function handlePageSizeChange() {
     query.page = 1;
-    void loadWorkbench();
+    loadCurrentWorkbench();
+  }
+
+  function handlePageChange() {
+    loadCurrentWorkbench();
   }
 
   function handleSortChange(sort: { prop?: string; order?: 'ascending' | 'descending' | null }) {
@@ -244,7 +240,7 @@ export function useTopupWorkbenchPage() {
         : 'updatedAt';
     query.sortOrder = sort.order === 'descending' ? 'desc' : 'asc';
     query.page = 1;
-    void loadWorkbench();
+    loadCurrentWorkbench();
   }
 
   function openCreditDrawer(account: V2TopupWorkbenchItem) {
@@ -527,12 +523,6 @@ export function useTopupWorkbenchPage() {
     return `${Math.max(2, Math.floor(hours / 24))} 天前`;
   }
 
-  const { hasLoadedOnce, isInitialLoading } = useV2ModuleRefresh({
-    moduleKey: 'topup-workbench',
-    scope: 'balances',
-    load: loadInitialData
-  });
-
   return {
     items,
     total,
@@ -579,6 +569,7 @@ export function useTopupWorkbenchPage() {
     handleBalancePresetChange,
     resetFilters,
     handlePageSizeChange,
+    handlePageChange,
     handleSortChange,
     openCreditDrawer,
     openAccountRecords,

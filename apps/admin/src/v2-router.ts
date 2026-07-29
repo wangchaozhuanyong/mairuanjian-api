@@ -3,12 +3,8 @@ import { isAuthSessionExpired } from '@/auth/session';
 import { useAuthStore } from '@/stores/auth';
 import { hasUserRoutePermission } from '@/utils/permissions';
 import { v2ModuleDefinitions } from '@/v2/config/modules';
-import {
-  isV2RouteReady,
-  prefetchV2Route,
-  setV2RouteNavigationState,
-  v2Routes
-} from '@/v2/router/routes';
+import { setV2RouteNavigationState, v2RouteNavigationState, v2Routes } from '@/v2/router/routes';
+import { beginV2RoutePerformance, markV2RouteCodeReady } from '@/runtime/performance';
 
 const V2LoginView = () => import('@/v2/views/V2LoginView.vue');
 
@@ -38,38 +34,38 @@ export const v2Router = createRouter({
 
 v2Router.beforeEach(async (to) => {
   const authStore = useAuthStore();
+  beginV2RoutePerformance(to.path);
 
   if (to.path.startsWith('/v2')) {
-    setV2RouteNavigationState(to.fullPath, isV2RouteReady(to.path) ? 'ready' : 'pending');
-    void prefetchV2Route(to.path).catch((error) => {
-      setV2RouteNavigationState(to.fullPath, 'error', error);
-    });
-  }
-
-  if (to.meta.public) {
-    if (isAuthSessionExpired()) {
-      authStore.clearLocalSession();
-    }
-    return authStore.isAuthenticated ? '/v2' : true;
+    setV2RouteNavigationState(to.fullPath, 'pending');
   }
 
   if (isAuthSessionExpired()) {
-    authStore.clearLocalSession();
+    authStore.clearLocalSession({
+      reason: 'session-expired'
+    });
   }
 
-  if (!authStore.isAuthenticated) {
+  const sessionStatus = await authStore.ensureSessionReady();
+  if (sessionStatus === 'error') {
+    return false;
+  }
+
+  if (to.meta.public) {
+    return sessionStatus === 'ready' ? '/v2' : true;
+  }
+
+  if (sessionStatus !== 'ready' || !authStore.isAuthenticated) {
     return redirectToLogin(to.fullPath);
   }
 
   try {
-    if (!authStore.user) {
-      await authStore.loadCurrentUser({ force: true });
-    } else if (authStore.shouldRefreshCurrentUser) {
+    if (authStore.shouldRefreshCurrentUser) {
       void refreshCurrentUserInBackground(authStore, to.fullPath);
     }
   } catch {
-    authStore.clearLocalSession();
-    return redirectToLogin(to.fullPath);
+    authStore.sessionStatus = 'error';
+    return false;
   }
 
   if (!hasUserRoutePermission(authStore.user, to.meta.permission)) {
@@ -79,12 +75,30 @@ v2Router.beforeEach(async (to) => {
   return true;
 });
 
-v2Router.afterEach((to) => {
+v2Router.afterEach((to, _from, failure) => {
+  if (failure) {
+    if (
+      to.path.startsWith('/v2') &&
+      v2RouteNavigationState.path === to.fullPath &&
+      v2RouteNavigationState.state !== 'error'
+    ) {
+      setV2RouteNavigationState(
+        v2RouteNavigationState.stablePath || v2Router.currentRoute.value.fullPath,
+        'ready'
+      );
+    }
+    return;
+  }
+
   const title = typeof to.meta.title === 'string' ? to.meta.title : 'ID 业务管理';
   document.title = `${title} - ID 业务管理`;
   if (to.path.startsWith('/v2')) {
     setV2RouteNavigationState(to.fullPath, 'ready');
   }
+  markV2RouteCodeReady(
+    to.path,
+    typeof to.meta.v2ModuleKey === 'string' ? to.meta.v2ModuleKey : undefined
+  );
 });
 
 v2Router.onError((error, to) => {
@@ -121,7 +135,13 @@ async function refreshCurrentUserInBackground(
       );
     }
   } catch {
-    authStore.clearLocalSession();
-    await v2Router.replace(redirectToLogin(activePath));
+    if (isAuthSessionExpired()) {
+      authStore.clearLocalSession({
+        reason: 'session-expired'
+      });
+      await v2Router.replace(redirectToLogin(activePath));
+      return;
+    }
+    authStore.sessionStatus = 'error';
   }
 }

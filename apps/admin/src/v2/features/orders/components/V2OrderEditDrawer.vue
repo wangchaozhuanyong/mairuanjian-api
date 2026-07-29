@@ -9,194 +9,198 @@
     @update:model-value="$emit('update:modelValue', $event)"
     @confirm="submit"
   >
-    <V2PageState v-if="optionsLoading" state="loading" title="正在加载订单选项" />
-    <V2PageState
-      v-else-if="optionsError"
-      state="error"
-      title="订单选项加载失败"
-      :message="optionsError"
+    <V2AsyncRegion
+      variant="section"
+      skeleton="form"
+      :loading="optionsLoading"
+      :resolved="optionsResolved"
+      :error="optionsError"
+      loading-title="正在加载订单选项"
+      refreshing-title="正在更新订单选项"
+      error-title="订单选项加载失败"
+      @retry="loadOptions()"
     >
-      <AppButton variant="primary" @click="loadOptions()">重新加载</AppButton>
-    </V2PageState>
+      <el-form
+        ref="formRef"
+        class="v2-horizontal-form"
+        :model="form"
+        :rules="rules"
+        label-position="left"
+        label-width="96px"
+        require-asterisk-position="right"
+        status-icon
+        autocomplete="off"
+      >
+        <el-alert
+          v-if="order && !order.operations.canEditCore"
+          type="info"
+          title="订单已有扣款证据，客户、业务、使用 ID 和消耗余额已锁定"
+          :closable="false"
+          show-icon
+        />
 
-    <el-form
-      v-else
-      ref="formRef"
-      :model="form"
-      :rules="rules"
-      label-position="top"
-      status-icon
-      autocomplete="off"
-    >
-      <el-alert
-        v-if="order && !order.operations.canEditCore"
-        type="info"
-        title="订单已有扣款证据，客户、业务、使用 ID 和消耗余额已锁定"
-        :closable="false"
-        show-icon
-      />
-
-      <div class="v2-order-edit-grid">
-        <el-form-item label="客户" prop="customerId">
-          <el-select
-            v-model="form.customerId"
-            filterable
-            remote
-            reserve-keyword
-            :remote-method="searchCustomers"
-            :loading="customerSearching"
-            :disabled="!order?.operations.canEditCore"
-            placeholder="搜索客户"
-          >
-            <el-option
-              v-for="customer in customerChoices"
-              :key="customer.id"
-              :label="customerLabel(customer)"
-              :value="customer.id"
-            />
-          </el-select>
-        </el-form-item>
-
-        <el-form-item label="业务" prop="serviceOptionId">
-          <el-select
-            v-model="form.serviceOptionId"
-            filterable
-            :disabled="!order?.operations.canEditCore"
-            placeholder="选择业务"
-          >
-            <el-option
-              v-for="service in serviceChoices"
-              :key="service.id"
-              :label="service.label"
-              :value="service.id"
-            />
-          </el-select>
-        </el-form-item>
-
-        <el-form-item label="消耗余额" prop="balanceAmount">
-          <el-input
-            v-model="form.balanceAmount"
-            inputmode="decimal"
-            maxlength="19"
-            :disabled="!order?.operations.canEditCore"
-          />
-        </el-form-item>
-
-        <el-form-item label="使用 ID" prop="accountId">
-          <el-select
-            v-model="form.accountId"
-            filterable
-            :loading="matchingLoading"
-            :disabled="!order?.operations.canEditCore"
-            placeholder="选择匹配 ID"
-          >
-            <el-option
-              v-for="candidate in accountChoices"
-              :key="candidate.id"
-              :label="candidate.label"
-              :value="candidate.id"
-            />
-          </el-select>
-          <span v-if="matchingError" class="v2-order-edit-error">{{ matchingError }}</span>
-        </el-form-item>
-
-        <el-form-item label="结算平台">
-          <el-select
-            v-model="form.settlementPlatformOptionId"
-            clearable
-            filterable
-            placeholder="不使用结算平台"
-            @change="handleSettlementChange"
-          >
-            <el-option
-              v-for="platform in settlementChoices"
-              :key="platform.id"
-              :label="platform.name"
-              :value="platform.id"
-            />
-          </el-select>
-        </el-form-item>
-
-        <el-form-item label="平台订单号" prop="platformOrderNo">
-          <el-input
-            v-model="form.platformOrderNo"
-            maxlength="160"
-            :disabled="!form.settlementPlatformOptionId"
-            placeholder="选填"
-          />
-        </el-form-item>
-
-        <el-form-item label="实收金额" prop="receivedAmount">
-          <el-input v-model="form.receivedAmount" inputmode="decimal" maxlength="19" />
-        </el-form-item>
-
-        <el-form-item label="预计平台手续费">
-          <div class="v2-order-edit-readonly">
-            <strong>¥{{ platformFeePreview }}</strong>
-            <el-tag type="info" effect="plain">服务端复核</el-tag>
-          </div>
-        </el-form-item>
-
-        <el-form-item label="开通时间" prop="openedAt">
-          <el-date-picker
-            v-model="form.openedAt"
-            type="datetime"
-            format="YYYY-MM-DD HH:mm"
-            placeholder="选择开通时间"
-          />
-        </el-form-item>
-
-        <el-form-item label="到期时间" prop="dueAt">
-          <el-date-picker
-            v-model="form.dueAt"
-            type="datetime"
-            format="YYYY-MM-DD HH:mm"
-            placeholder="选择到期时间"
-          />
-        </el-form-item>
-
-        <el-form-item v-if="order?.operations.canEditCore" label="ID 锁范围">
-          <el-radio-group v-model="form.lockScope" aria-label="ID 锁范围">
-            <el-radio-button
-              v-for="option in lockScopeOptions"
-              :key="option.value"
-              :value="option.value"
+        <div class="v2-order-edit-grid">
+          <el-form-item label="客户" prop="customerId">
+            <el-select
+              v-model="form.customerId"
+              filterable
+              remote
+              reserve-keyword
+              :remote-method="searchCustomers"
+              :loading="customerSearching"
+              :disabled="!order?.operations.canEditCore"
+              placeholder="搜索客户"
             >
-              {{ option.label }}
-            </el-radio-button>
-          </el-radio-group>
+              <el-option
+                v-for="customer in customerChoices"
+                :key="customer.id"
+                :label="customerLabel(customer)"
+                :value="customer.id"
+              />
+            </el-select>
+          </el-form-item>
+
+          <el-form-item label="业务" prop="serviceOptionId">
+            <el-select
+              v-model="form.serviceOptionId"
+              filterable
+              :disabled="!order?.operations.canEditCore"
+              placeholder="选择业务"
+            >
+              <el-option
+                v-for="service in serviceChoices"
+                :key="service.id"
+                :label="service.label"
+                :value="service.id"
+              />
+            </el-select>
+          </el-form-item>
+
+          <el-form-item label="消耗余额" prop="balanceAmount">
+            <el-input
+              v-model="form.balanceAmount"
+              inputmode="decimal"
+              maxlength="19"
+              :disabled="!order?.operations.canEditCore"
+            />
+          </el-form-item>
+
+          <el-form-item label="使用 ID" prop="accountId">
+            <el-select
+              v-model="form.accountId"
+              filterable
+              :loading="matchingLoading"
+              :disabled="!order?.operations.canEditCore"
+              placeholder="选择匹配 ID"
+            >
+              <el-option
+                v-for="candidate in accountChoices"
+                :key="candidate.id"
+                :label="candidate.label"
+                :value="candidate.id"
+              />
+            </el-select>
+            <span v-if="matchingError" class="v2-order-edit-error">{{ matchingError }}</span>
+          </el-form-item>
+
+          <el-form-item label="结算平台">
+            <el-select
+              v-model="form.settlementPlatformOptionId"
+              clearable
+              filterable
+              placeholder="不使用结算平台"
+              @change="handleSettlementChange"
+            >
+              <el-option
+                v-for="platform in settlementChoices"
+                :key="platform.id"
+                :label="platform.name"
+                :value="platform.id"
+              />
+            </el-select>
+          </el-form-item>
+
+          <el-form-item label="平台订单号" prop="platformOrderNo">
+            <el-input
+              v-model="form.platformOrderNo"
+              maxlength="160"
+              :disabled="!form.settlementPlatformOptionId"
+              placeholder="选填"
+            />
+          </el-form-item>
+
+          <el-form-item label="实收金额" prop="receivedAmount">
+            <el-input v-model="form.receivedAmount" inputmode="decimal" maxlength="19" />
+          </el-form-item>
+
+          <el-form-item label="预计平台手续费">
+            <div class="v2-order-edit-readonly">
+              <strong>¥{{ platformFeePreview }}</strong>
+              <el-tag type="info" effect="plain">服务端复核</el-tag>
+            </div>
+          </el-form-item>
+
+          <el-form-item label="开通时间" prop="openedAt">
+            <el-date-picker
+              v-model="form.openedAt"
+              type="datetime"
+              format="YYYY-MM-DD HH:mm"
+              placeholder="选择开通时间"
+            />
+          </el-form-item>
+
+          <el-form-item label="到期时间" prop="dueAt">
+            <el-date-picker
+              v-model="form.dueAt"
+              type="datetime"
+              format="YYYY-MM-DD HH:mm"
+              placeholder="选择到期时间"
+            />
+          </el-form-item>
+
+          <el-form-item v-if="order?.operations.canEditCore" label="ID 锁范围">
+            <el-radio-group v-model="form.lockScope" aria-label="ID 锁范围">
+              <el-radio-button
+                v-for="option in lockScopeOptions"
+                :key="option.value"
+                :value="option.value"
+              >
+                {{ option.label }}
+              </el-radio-button>
+            </el-radio-group>
+          </el-form-item>
+        </div>
+
+        <el-form-item label="客户网站账号">
+          <el-input
+            v-model="form.websiteAccount"
+            maxlength="255"
+            autocomplete="off"
+            :disabled="form.clearWebsiteAccount"
+            :placeholder="
+              order?.hasWebsiteAccount ? `留空保持 ${order.maskedWebsiteAccount}` : '选填'
+            "
+          />
+          <el-checkbox
+            v-if="order?.hasWebsiteAccount"
+            v-model="form.clearWebsiteAccount"
+            class="v2-order-edit-clear"
+          >
+            清空已保存的网站账号
+          </el-checkbox>
         </el-form-item>
-      </div>
 
-      <el-form-item label="客户网站账号">
-        <el-input
-          v-model="form.websiteAccount"
-          maxlength="255"
-          autocomplete="off"
-          :disabled="form.clearWebsiteAccount"
-          :placeholder="
-            order?.hasWebsiteAccount ? `留空保持 ${order.maskedWebsiteAccount}` : '选填'
-          "
-        />
-        <el-checkbox
-          v-if="order?.hasWebsiteAccount"
-          v-model="form.clearWebsiteAccount"
-          class="v2-order-edit-clear"
-        >
-          清空已保存的网站账号
-        </el-checkbox>
-      </el-form-item>
-
-      <el-form-item label="备注">
-        <el-input
-          v-model="form.remark"
-          type="textarea"
-          :rows="3"
-          maxlength="2000"
-          show-word-limit
-        />
-      </el-form-item>
-    </el-form>
+        <el-form-item label="备注">
+          <el-input
+            v-model="form.remark"
+            type="textarea"
+            :rows="3"
+            maxlength="2000"
+            show-word-limit
+          />
+        </el-form-item>
+      </el-form>
+    </V2AsyncRegion>
   </V2FormDrawer>
 </template>
 
@@ -204,10 +208,9 @@
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue';
 import type { FormInstance, FormRules } from 'element-plus';
 import { getApiErrorMessage } from '@/api/client';
-import AppButton from '@/components/ui/AppButton.vue';
 import { idBusinessV2OrdersApi } from '../api';
+import V2AsyncRegion from '@/v2/components/V2AsyncRegion.vue';
 import V2FormDrawer from '@/v2/components/V2FormDrawer.vue';
-import V2PageState from '@/v2/components/V2PageState.vue';
 import type {
   UpdateV2OrderInput,
   V2Order,
@@ -230,6 +233,7 @@ const emit = defineEmits<{
 
 const formRef = ref<FormInstance>();
 const optionsLoading = ref(false);
+const optionsResolved = ref(false);
 const optionsError = ref('');
 const customerSearching = ref(false);
 const matchingLoading = ref(false);
@@ -429,6 +433,7 @@ function emptyForm() {
 
 async function initialize(order: V2Order) {
   initializing = true;
+  optionsResolved.value = false;
   Object.assign(form, {
     customerId: order.customer.id,
     serviceOptionId: order.service.id,
@@ -463,6 +468,7 @@ async function loadOptions(customerKeyword = '') {
           ? [selected, ...result.customers]
           : result.customers
     };
+    optionsResolved.value = true;
   } catch (error) {
     optionsError.value = getApiErrorMessage(error);
   } finally {

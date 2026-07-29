@@ -1,7 +1,7 @@
 import { reactive, readonly } from 'vue';
 import type { Component } from 'vue';
 import type { RouteRecordRaw } from 'vue-router';
-import { preloadElementPlusComponents, V2_WORKSPACE_COMPONENTS } from '@/plugins/element-plus';
+import { markV2RoutePrefetch, type V2RoutePrefetchIntent } from '@/runtime/performance';
 import { v2ModuleDefinitions } from '@/v2/config/modules';
 import type { V2ViewLoader } from '@/v2/features/feature';
 
@@ -21,6 +21,7 @@ const layoutLoader = createTrackedLoader('layout', () => import('@/v2/layouts/V2
 
 const mutableV2RouteNavigationState = reactive({
   path: '',
+  stablePath: '',
   state: 'idle' as V2RouteLoadState,
   error: null as unknown
 });
@@ -49,20 +50,10 @@ function createTrackedLoader(key: string, importer: V2RouteLoader): V2RouteLoade
   return record.loader;
 }
 
-function createWorkspaceLoader(key: string, importer: V2RouteLoader) {
-  return createTrackedLoader(key, async () => {
-    const [, module] = await Promise.all([
-      preloadElementPlusComponents(V2_WORKSPACE_COMPONENTS),
-      importer()
-    ]);
-    return module;
-  });
-}
-
 const moduleLoaders = new Map<string, V2RouteLoader>(
   v2ModuleDefinitions.map((module) => [
     module.key,
-    createWorkspaceLoader(module.key, module.loadView)
+    createTrackedLoader(module.key, module.loadView)
   ])
 );
 
@@ -77,10 +68,17 @@ function getModuleKeyByPath(path: string) {
   return v2ModuleDefinitions.find((module) => module.route === normalizedPath)?.key;
 }
 
-export async function prefetchV2Route(path: string) {
+export async function prefetchV2Route(path: string, intent: V2RoutePrefetchIntent = 'hover') {
   const moduleKey = getModuleKeyByPath(path);
   if (!moduleKey) return;
-  await Promise.all([layoutLoader(), getModuleView(moduleKey)()]);
+  markV2RoutePrefetch(path, intent, 'start');
+  try {
+    await Promise.all([layoutLoader(), getModuleView(moduleKey)()]);
+    markV2RoutePrefetch(path, intent, 'ready');
+  } catch (error) {
+    markV2RoutePrefetch(path, intent, 'error');
+    throw error;
+  }
 }
 
 export function isV2RouteReady(path: string) {
@@ -100,6 +98,9 @@ export function setV2RouteNavigationState(
   mutableV2RouteNavigationState.path = path;
   mutableV2RouteNavigationState.state = state;
   mutableV2RouteNavigationState.error = error;
+  if (state === 'ready') {
+    mutableV2RouteNavigationState.stablePath = path;
+  }
 }
 
 export const v2Routes: RouteRecordRaw[] = [
@@ -126,7 +127,8 @@ export const v2Routes: RouteRecordRaw[] = [
             group: module.group,
             status: 'ready',
             permission: 'permission' in module ? module.permission : undefined,
-            v2ModuleKey: module.key
+            v2ModuleKey: module.key,
+            keepAlive: 'keepAlive' in module && module.keepAlive === true
           }
         })
       )

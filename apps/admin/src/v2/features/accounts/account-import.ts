@@ -1,5 +1,10 @@
 import { exportRowsToCsv } from '@/utils/exportCsv';
 import { resolveAccountCountryCsvHeader } from '@/v2/utils/csv';
+import {
+  calculateBalanceCost,
+  isNonNegativeExchangeRate,
+  normalizeDecimalInput
+} from './account-form';
 import type { ImportV2AccountRowInput, V2OptionSelector, V2RecordStatus } from './contracts';
 
 export interface AccountImportFailure {
@@ -22,6 +27,7 @@ const ACCOUNT_IMPORT_HEADERS = [
   'ID状态',
   'ID供应商',
   '余额',
+  '汇率',
   '人民币成本',
   'ID购买成本',
   '资料状态',
@@ -83,6 +89,12 @@ export function prepareAccountImport(csvRows: string[][], options: AccountImport
       if (seenAppleIds.has(appleId)) throw new Error('本次导入文件内 ID账号重复');
       seenAppleIds.add(appleId);
 
+      const currentBalance = parseImportDecimal(value('余额'), '余额');
+      const exchangeRate = parseImportExchangeRate(value('汇率'));
+      const calculatedBalanceCost = exchangeRate
+        ? calculateBalanceCost(currentBalance, exchangeRate)
+        : null;
+
       rows.push({
         rowNumber,
         appleId,
@@ -100,8 +112,9 @@ export function prepareAccountImport(csvRows: string[][], options: AccountImport
           options.suppliers,
           'ID供应商'
         ),
-        currentBalance: parseImportDecimal(value('余额'), '余额'),
-        balanceCostAmount: parseImportDecimal(value('人民币成本'), '人民币成本'),
+        currentBalance,
+        balanceCostAmount:
+          calculatedBalanceCost ?? parseImportDecimal(value('人民币成本'), '人民币成本'),
         purchaseCost: parseImportDecimal(value('ID购买成本'), 'ID购买成本'),
         recordStatus: parseImportRecordStatus(value('资料状态')),
         remark: value('备注') || null
@@ -148,6 +161,14 @@ function parseImportDecimal(rawValue: string, label: string) {
     throw new Error(`${label}必须是最多 4 位小数的非负数字`);
   }
   return value;
+}
+
+function parseImportExchangeRate(rawValue: string) {
+  if (!rawValue) return '';
+  if (!isNonNegativeExchangeRate(rawValue)) {
+    throw new Error('汇率必须是最多 8 位小数的非负数字');
+  }
+  return normalizeDecimalInput(rawValue);
 }
 
 function parseImportRecordStatus(rawValue: string): V2RecordStatus {

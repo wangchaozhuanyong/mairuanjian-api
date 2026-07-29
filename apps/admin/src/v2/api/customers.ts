@@ -1,6 +1,5 @@
-import { http, request } from '@/api/client';
+import { http, request, type ApiRequestOptions } from '@/api/client';
 import { withV2QueryInvalidation } from '@/v2/composables/useV2Query';
-import { latestV2Request } from '@/v2/api/requestControl';
 import type {
   CreateV2CustomerInput,
   UpdateV2CustomerInput,
@@ -12,22 +11,25 @@ import type {
 import type { V2OptionSelector } from '@/v2/types/options';
 
 export const idBusinessV2CustomersApi = {
-  list(params: V2CustomerListQuery) {
-    return latestV2Request('customers:list', (signal) =>
-      request<V2CustomerListResult>(http.get('/id-business-v2/customers', { params, signal }))
+  list(params: V2CustomerListQuery, options: ApiRequestOptions = {}) {
+    return request<V2CustomerListResult>(
+      http.get('/id-business-v2/customers', { params, signal: options.signal })
     );
   },
-  bootstrap(params: V2CustomerListQuery) {
-    return latestV2Request('customers:bootstrap', (signal) =>
-      request<{
-        list: V2CustomerListResult;
-        options: {
-          sources: V2OptionSelector[];
-          tags: V2OptionSelector[];
-          services: V2OptionSelector[];
-        };
-        generatedAt: string;
-      }>(http.get('/id-business-v2/customers/bootstrap', { params, signal }))
+  bootstrap(params: V2CustomerListQuery, options: ApiRequestOptions = {}) {
+    return request<{
+      list: V2CustomerListResult;
+      options: {
+        sources: V2OptionSelector[];
+        tags: V2OptionSelector[];
+        services: V2OptionSelector[];
+      };
+      generatedAt: string;
+    }>(
+      http.get('/id-business-v2/customers/bootstrap', {
+        params,
+        signal: options.signal
+      })
     );
   },
   get(id: string) {
@@ -36,13 +38,13 @@ export const idBusinessV2CustomersApi = {
   create(payload: CreateV2CustomerInput) {
     return withV2QueryInvalidation(
       request<V2Customer>(http.post('/id-business-v2/customers', payload)),
-      ['customers', 'order-entry-options', 'orders', 'renewals']
+      ['customers', 'order-entry-options', 'orders', 'renewals', 'renewals-options']
     );
   },
   update(id: string, payload: UpdateV2CustomerInput) {
     return withV2QueryInvalidation(
       request<V2Customer>(http.patch(`/id-business-v2/customers/${id}`, payload)),
-      ['customers', 'order-entry-options', 'orders', 'renewals']
+      ['customers', 'order-entry-options', 'orders', 'renewals', 'renewals-options']
     );
   },
   revealPhone(id: string, payload: V2RevealInput) {
@@ -53,7 +55,7 @@ export const idBusinessV2CustomersApi = {
   remove(id: string) {
     return withV2QueryInvalidation(
       request<{ deleted: true }>(http.delete(`/id-business-v2/customers/${id}`)),
-      ['customers', 'order-entry-options', 'orders', 'renewals']
+      ['customers', 'order-entry-options', 'orders', 'renewals', 'renewals-options']
     );
   }
 };

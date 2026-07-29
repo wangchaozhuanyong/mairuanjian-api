@@ -26,4 +26,12 @@ describe('V2 feature registry', () => {
     expect(navigationItems).toHaveLength(v2FeatureRegistry.length);
     expect(new Set(navigationItems)).toEqual(new Set(v2FeatureRegistry));
   });
+
+  it('keeps only the order-entry draft component alive', () => {
+    expect(
+      v2FeatureRegistry
+        .filter((feature) => 'keepAlive' in feature && feature.keepAlive === true)
+        .map((feature) => feature.key)
+    ).toEqual(['order-entry']);
+  });
 });

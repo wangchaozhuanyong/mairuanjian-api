@@ -6,7 +6,13 @@
       help="选择国家后，系统会优先匹配同国家的可用 ID。"
     />
 
-    <el-form class="v2-order-form" label-position="top" aria-disabled="true">
+    <el-form
+      class="v2-order-form v2-horizontal-form"
+      label-position="left"
+      label-width="104px"
+      require-asterisk-position="right"
+      aria-disabled="true"
+    >
       <div class="v2-order-form__grid">
         <el-form-item label="国家">
           <el-select disabled placeholder="选择国家" />

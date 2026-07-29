@@ -1,6 +1,7 @@
 <template>
   <section class="v2-order-entry-page">
     <V2AsyncRegion
+      skeleton="form"
       :loading="optionsLoading || isInitialLoading"
       :resolved="optionsResolved"
       :error="optionsError"
@@ -28,6 +29,13 @@
               前往选项设置
             </AppButton>
             <AppButton
+              v-if="missingCustomersConfiguration && canCreateCustomer"
+              variant="ghost"
+              @click="quickCustomerVisible = true"
+            >
+              快速新增客户
+            </AppButton>
+            <AppButton
               v-if="missingCustomersConfiguration && canViewCustomers"
               variant="ghost"
               @click="router.push('/v2/customers')"
@@ -41,10 +49,12 @@
       <section class="v2-order-entry-workspace">
         <el-form
           ref="formRef"
-          class="v2-order-entry-form"
+          class="v2-horizontal-form v2-order-entry-form"
           :model="form"
           :rules="rules"
-          label-position="top"
+          label-position="left"
+          label-width="112px"
+          require-asterisk-position="right"
           status-icon
         >
           <V2SectionHeading
@@ -112,23 +122,34 @@
               </el-select>
             </el-form-item>
 
-            <el-form-item label="客户" prop="customerId">
-              <el-select
-                v-model="form.customerId"
-                filterable
-                remote
-                reserve-keyword
-                :remote-method="searchCustomers"
-                :loading="customerSearching"
-                placeholder="搜索并选择客户"
-              >
-                <el-option
-                  v-for="customer in entryOptions.customers"
-                  :key="customer.id"
-                  :label="customerLabel(customer)"
-                  :value="customer.id"
-                />
-              </el-select>
+            <el-form-item label="客户" prop="customerId" class="v2-order-entry-customer-item">
+              <div class="v2-order-entry-customer-control">
+                <el-select
+                  v-model="form.customerId"
+                  filterable
+                  remote
+                  reserve-keyword
+                  :remote-method="searchCustomers"
+                  :loading="customerSearching"
+                  placeholder="搜索并选择客户"
+                >
+                  <el-option
+                    v-for="customer in entryOptions.customers"
+                    :key="customer.id"
+                    :label="customerLabel(customer)"
+                    :value="customer.id"
+                  />
+                </el-select>
+                <AppButton
+                  v-if="canCreateCustomer"
+                  class="v2-order-entry-add-customer"
+                  variant="ghost"
+                  @click="quickCustomerVisible = true"
+                >
+                  <el-icon><Plus /></el-icon>
+                  新增客户
+                </AppButton>
+              </div>
             </el-form-item>
 
             <el-form-item
@@ -317,6 +338,7 @@
 
           <V2AsyncRegion
             variant="section"
+            skeleton="cards"
             :loading="matchingLoading"
             :resolved="!canMatch || Boolean(matchingResult)"
             :empty="!canMatch || (Boolean(matchingResult) && !candidateItems.length)"
@@ -379,53 +401,30 @@
         :closable="false"
       />
 
-      <section
-        v-if="createdResult"
-        class="v2-order-entry-result"
-        :class="{ 'v2-order-entry-result--pending': !consumptionResult }"
-        aria-live="polite"
-      >
-        <div>
-          <span>已保存订单</span>
-          <strong>{{ createdResult.order.orderNo }}</strong>
-        </div>
-        <div>
-          <span>使用 ID</span>
-          <strong>{{ createdResult.order.account?.appleIdMasked || '-' }}</strong>
-        </div>
-        <div>
-          <span>余额成本</span>
-          <strong>{{
-            consumptionResult ? `¥${formatDecimal(consumptionResult.order.balanceCostAmount)}` : '-'
-          }}</strong>
-        </div>
-        <div>
-          <span>当前状态</span>
-          <strong>{{ consumptionResult ? '已扣余额，待开通记录' : '余额未扣减' }}</strong>
-        </div>
-        <div v-if="consumptionResult">
-          <span>订单利润</span>
-          <strong>¥{{ formatDecimal(consumptionResult.order.profitAmount || '0') }}</strong>
-        </div>
-        <AppButton
-          v-if="hasPendingConsumption"
-          variant="primary"
-          :loading="consuming"
-          @click="retryConsumption"
-        >
-          重新扣减
-        </AppButton>
-        <AppButton variant="ghost" @click="router.push('/v2/orders')">查看订单</AppButton>
-      </section>
+      <V2OrderEntryResult
+        :created-result="createdResult"
+        :consumption-result="consumptionResult"
+        :has-pending-consumption="hasPendingConsumption"
+        :consuming="consuming"
+        :format-decimal="formatDecimal"
+        @retry="retryConsumption"
+        @view-orders="router.push('/v2/orders')"
+      />
+
+      <V2QuickCustomerDrawer v-model="quickCustomerVisible" @created="handleCustomerCreated" />
     </V2AsyncRegion>
   </section>
 </template>
 
 <script setup lang="ts">
-import { CircleCheck } from '@element-plus/icons-vue';
+import { nextTick, ref } from 'vue';
+import { CircleCheck, Plus } from '@element-plus/icons-vue';
 import AppButton from '@/components/ui/AppButton.vue';
 import V2AsyncRegion from '@/v2/components/V2AsyncRegion.vue';
 import V2SectionHeading from '@/v2/components/V2SectionHeading.vue';
+import V2OrderEntryResult from './components/V2OrderEntryResult.vue';
+import V2QuickCustomerDrawer from './components/V2QuickCustomerDrawer.vue';
+import type { V2OrderEntryCustomer } from './contracts';
 import { useOrderEntryPage } from './useOrderEntryPage';
 import '@/v2/styles/order-entry.css';
 
@@ -456,6 +455,7 @@ const {
   missingCustomersConfiguration,
   canManageOptions,
   canViewCustomers,
+  canCreateCustomer,
   canMatch,
   canSubmit,
   hasPendingConsumption,
@@ -477,4 +477,15 @@ const {
   customerLabel,
   formatDecimal
 } = useOrderEntryPage();
+
+const quickCustomerVisible = ref(false);
+
+function handleCustomerCreated(customer: V2OrderEntryCustomer) {
+  entryOptions.value = {
+    ...entryOptions.value,
+    customers: [customer, ...entryOptions.value.customers.filter((item) => item.id !== customer.id)]
+  };
+  form.customerId = customer.id;
+  void nextTick(() => formRef.value?.clearValidate('customerId'));
+}
 </script>

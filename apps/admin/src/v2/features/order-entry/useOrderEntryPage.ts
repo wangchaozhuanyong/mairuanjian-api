@@ -1,11 +1,11 @@
 import { computed, nextTick, onActivated, onDeactivated, reactive, ref, watch } from 'vue';
-import { ElMessage } from 'element-plus/es/components/message/index.mjs';
 import type { FormInstance, FormRules } from 'element-plus';
 import { useRouter } from 'vue-router';
 import { getApiErrorMessage } from '@/api/client';
 import { useAuthStore } from '@/stores/auth';
 import { hasUserPermission } from '@/utils/permissions';
-import { useV2ModuleRefresh } from '@/v2/composables/useV2Query';
+import { createV2QueryKey, useV2ModuleQuery, useV2Query } from '@/v2/composables/useV2Query';
+import { ElMessage } from '@/v2/services/elementPlusMessage';
 import { calculateOneMonthInclusiveDueAt } from '@/v2/utils/subscriptionPeriod';
 import { idBusinessV2OrdersApi } from './api';
 import type {
@@ -65,11 +65,8 @@ export function useOrderEntryPage() {
   const router = useRouter();
   const authStore = useAuthStore();
   const formRef = ref<FormInstance>();
-  const optionsLoading = ref(true);
-  const optionsError = ref('');
-  const optionsResolved = ref(false);
+  const customerSearchKeyword = ref('');
   const customerSearching = ref(false);
-  const matchingLoading = ref(false);
   const matchingError = ref('');
   const matchingResult = ref<V2OrderMatchingResult | null>(null);
   const submitting = ref(false);
@@ -85,9 +82,7 @@ export function useOrderEntryPage() {
   });
   const form = reactive(createInitialForm());
   let customerSearchTimer: ReturnType<typeof setTimeout> | undefined;
-  let optionsLoadSequence = 0;
   let matchingTimer: ReturnType<typeof setTimeout> | undefined;
-  let matchingSequence = 0;
   let resumeCandidateMatch = false;
 
   const selectedCountry = computed(
@@ -116,11 +111,8 @@ export function useOrderEntryPage() {
   const canManageOptions = computed(() =>
     hasUserPermission(authStore.user, 'data.dictionary.manage')
   );
-  const canViewCustomers = computed(
-    () =>
-      hasUserPermission(authStore.user, 'customer.view') ||
-      hasUserPermission(authStore.user, 'customer.create')
-  );
+  const canViewCustomers = computed(() => hasUserPermission(authStore.user, 'customer.view'));
+  const canCreateCustomer = computed(() => hasUserPermission(authStore.user, 'customer.create'));
   const canMatch = computed(
     () => Boolean(form.serviceOptionId) && isPositiveDecimal(form.balanceAmount)
   );
@@ -253,19 +245,20 @@ export function useOrderEntryPage() {
     () => scheduleCandidateMatch()
   );
 
-  function handleOpenedAtChange(openedAt: Date | null) {
-    if (openedAt) {
-      form.dueAt = calculateOneMonthInclusiveDueAt(openedAt);
-    }
-  }
-
-  async function loadEntryOptions(customerKeyword = '') {
-    const requestSequence = ++optionsLoadSequence;
-    optionsLoading.value = !entryOptions.value.countries.length;
-    optionsError.value = '';
-    try {
-      const result = await idBusinessV2OrdersApi.getEntryOptions(customerKeyword || undefined);
-      if (requestSequence !== optionsLoadSequence) return;
+  const optionsQuery = useV2ModuleQuery<V2OrderEntryOptions>({
+    moduleKey: 'order-entry',
+    scope: 'order-entry-options',
+    key: () => createV2QueryKey({ customerKeyword: customerSearchKeyword.value.trim() }),
+    keepPreviousData: true,
+    query: ({ signal }) =>
+      idBusinessV2OrdersApi.getEntryOptions(customerSearchKeyword.value.trim() || undefined, {
+        signal
+      })
+  });
+  watch(
+    optionsQuery.data,
+    (result) => {
+      if (!result) return;
       const selectedCustomer = entryOptions.value.customers.find(
         (customer) => customer.id === form.customerId
       );
@@ -277,13 +270,54 @@ export function useOrderEntryPage() {
             ? [selectedCustomer, ...result.customers]
             : result.customers
       };
-      optionsResolved.value = true;
-    } catch (error) {
-      if (requestSequence !== optionsLoadSequence) return;
-      optionsError.value = getApiErrorMessage(error);
+    },
+    { immediate: true }
+  );
+  const optionsLoading = computed(() => optionsQuery.isInitialLoading.value);
+  const optionsError = computed(() =>
+    optionsQuery.error.value ? getApiErrorMessage(optionsQuery.error.value) : ''
+  );
+  const optionsResolved = optionsQuery.hasData;
+  const { isInitialLoading } = optionsQuery;
+
+  const candidateQuery = useV2Query<V2OrderMatchingResult>({
+    scope: 'order-entry-matching',
+    key: () =>
+      createV2QueryKey({
+        serviceOptionId: form.serviceOptionId,
+        balanceAmount: form.balanceAmount.trim(),
+        limit: 50
+      }),
+    tier: 'critical',
+    keepPreviousData: false,
+    query: ({ signal }) =>
+      idBusinessV2OrdersApi.findMatchingCandidates(
+        {
+          serviceOptionId: form.serviceOptionId,
+          balanceAmount: form.balanceAmount.trim(),
+          limit: 50
+        },
+        { signal }
+      )
+  });
+  const matchingLoading = computed(
+    () => candidateQuery.isInitialLoading.value || candidateQuery.isRefreshing.value
+  );
+
+  function handleOpenedAtChange(openedAt: Date | null) {
+    if (openedAt) {
+      form.dueAt = calculateOneMonthInclusiveDueAt(openedAt);
+    }
+  }
+
+  async function loadEntryOptions(customerKeyword = '') {
+    const normalizedKeyword = customerKeyword.trim();
+    const changed = normalizedKeyword !== customerSearchKeyword.value;
+    customerSearchKeyword.value = normalizedKeyword;
+    try {
+      await (changed ? optionsQuery.ensureFresh() : optionsQuery.refresh());
     } finally {
-      if (requestSequence === optionsLoadSequence) {
-        optionsLoading.value = false;
+      if (customerSearchKeyword.value === normalizedKeyword) {
         customerSearching.value = false;
       }
     }
@@ -318,37 +352,43 @@ export function useOrderEntryPage() {
       clearCandidates();
       return;
     }
+    candidateQuery.cancel();
+    matchingResult.value = null;
+    matchingError.value = '';
+    form.accountId = '';
     matchingTimer = setTimeout(() => void loadCandidates(), 350);
   }
 
   async function loadCandidates() {
     if (!canMatch.value) return;
-    const requestSequence = ++matchingSequence;
-    matchingLoading.value = true;
+    const requestedKey = createV2QueryKey({
+      serviceOptionId: form.serviceOptionId,
+      balanceAmount: form.balanceAmount.trim(),
+      limit: 50
+    });
     matchingError.value = '';
     form.accountId = '';
-    try {
-      const result = await idBusinessV2OrdersApi.findMatchingCandidates({
-        serviceOptionId: form.serviceOptionId,
-        balanceAmount: form.balanceAmount.trim(),
-        limit: 50
-      });
-      if (requestSequence !== matchingSequence) return;
-      matchingResult.value = result;
-      form.accountId = result.selectedCandidateId ?? '';
-    } catch (error) {
-      if (requestSequence !== matchingSequence) return;
-      matchingError.value = getApiErrorMessage(error);
-    } finally {
-      if (requestSequence === matchingSequence) matchingLoading.value = false;
+    await candidateQuery.ensureFresh();
+    const currentKey = createV2QueryKey({
+      serviceOptionId: form.serviceOptionId,
+      balanceAmount: form.balanceAmount.trim(),
+      limit: 50
+    });
+    if (requestedKey !== currentKey) return;
+    if (candidateQuery.error.value) {
+      matchingError.value = getApiErrorMessage(candidateQuery.error.value);
+      return;
     }
+    const result = candidateQuery.data.value;
+    if (!result) return;
+    matchingResult.value = result;
+    form.accountId = result.selectedCandidateId ?? '';
   }
 
   function clearCandidates() {
-    matchingSequence += 1;
+    candidateQuery.cancel();
     matchingResult.value = null;
     matchingError.value = '';
-    matchingLoading.value = false;
     form.accountId = '';
   }
 
@@ -453,7 +493,6 @@ export function useOrderEntryPage() {
   }
 
   function stopDeferredTasks() {
-    optionsLoadSequence += 1;
     if (customerSearchTimer) {
       clearTimeout(customerSearchTimer);
       customerSearchTimer = undefined;
@@ -465,8 +504,7 @@ export function useOrderEntryPage() {
     }
     if (matchingLoading.value) {
       resumeCandidateMatch = true;
-      matchingSequence += 1;
-      matchingLoading.value = false;
+      candidateQuery.cancel();
     }
     customerSearching.value = false;
   }
@@ -478,15 +516,6 @@ export function useOrderEntryPage() {
     }
   });
   onDeactivated(stopDeferredTasks);
-
-  const { isInitialLoading } = useV2ModuleRefresh({
-    moduleKey: 'order-entry',
-    scope: 'order-entry-options',
-    load: async () => {
-      await loadEntryOptions();
-      if (optionsError.value) throw new Error(optionsError.value);
-    }
-  });
 
   return {
     router,
@@ -516,6 +545,7 @@ export function useOrderEntryPage() {
     missingCustomersConfiguration,
     canManageOptions,
     canViewCustomers,
+    canCreateCustomer,
     canMatch,
     canSubmit,
     hasPendingConsumption,

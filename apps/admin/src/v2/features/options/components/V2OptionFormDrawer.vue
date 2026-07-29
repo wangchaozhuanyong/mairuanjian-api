@@ -7,7 +7,15 @@
     :confirm-disabled="submitDisabled"
     @confirm="confirm"
   >
-    <el-form ref="formRef" :model="formModel" :rules="formRules" label-position="top">
+    <el-form
+      ref="formRef"
+      class="v2-horizontal-form"
+      :model="formModel"
+      :rules="formRules"
+      label-position="left"
+      label-width="108px"
+      require-asterisk-position="right"
+    >
       <el-form-item label="选项类型" prop="type">
         <el-select
           v-model="type"

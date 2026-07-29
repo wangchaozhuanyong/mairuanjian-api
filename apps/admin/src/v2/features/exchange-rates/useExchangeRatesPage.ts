@@ -1,17 +1,26 @@
-import { computed, onActivated, onDeactivated, reactive, ref, watch } from 'vue';
-import { ElMessage } from 'element-plus/es/components/message/index.mjs';
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { getApiErrorMessage } from '@/api/client';
 import { useAuthStore } from '@/stores/auth';
 import { hasUserPermission } from '@/utils/permissions';
 import { idBusinessV2ExchangeRatesApi } from './api';
-import { useV2ModuleRefresh } from '@/v2/composables/useV2Query';
+import { createV2QueryKey, primeV2Query, useV2ModuleQuery } from '@/v2/composables/useV2Query';
+import { ElMessage } from '@/v2/services/elementPlusMessage';
 import type {
   V2ExchangeRateEntry,
+  V2ExchangeRateListResult,
   V2ExchangeRateOverview,
   V2ExchangeRateRun,
   V2ExchangeRateRunDetail,
+  V2ExchangeRateRunListResult,
   V2ExchangeRateRuntime
 } from './contracts';
+
+interface ExchangeRatePageSnapshot {
+  overview: V2ExchangeRateOverview;
+  runtime: V2ExchangeRateRuntime;
+  runs?: V2ExchangeRateRunListResult;
+  manualEntries?: V2ExchangeRateListResult;
+}
 
 const RATE_PATTERN = /^\d{1,10}(?:\.\d{1,8})?$/;
 const defaultIntervals = [5, 15, 30, 60, 180, 360, 720, 1440];
@@ -41,19 +50,13 @@ export function useExchangeRatesPage() {
   const activeTab = ref<'automatic' | 'manual'>('automatic');
   const overview = ref<V2ExchangeRateOverview | null>(null);
   const runtime = ref<V2ExchangeRateRuntime | null>(null);
-  const headerLoading = ref(false);
-  const headerError = ref('');
   const collecting = ref(false);
   const runs = ref<V2ExchangeRateRun[]>([]);
   const runTotal = ref(0);
-  const runLoading = ref(false);
-  const runError = ref('');
   const runResolved = ref(false);
   const runDateRange = ref<[string, string] | []>([]);
   const manualEntries = ref<V2ExchangeRateEntry[]>([]);
   const manualTotal = ref(0);
-  const manualLoading = ref(false);
-  const manualError = ref('');
   const manualResolved = ref(false);
   const manualDateRange = ref<[string, string] | []>([]);
   const settingsVisible = ref(false);
@@ -115,123 +118,167 @@ export function useExchangeRatesPage() {
     return (((binanceBuy + okxBuy) / 2 + (binanceSell + okxSell) / 2) / 2).toFixed(8);
   });
 
-  async function loadHeader() {
-    headerLoading.value = true;
-    try {
-      [overview.value, runtime.value] = await Promise.all([
-        idBusinessV2ExchangeRatesApi.overview(),
-        idBusinessV2ExchangeRatesApi.runtime()
+  function getRunRequest() {
+    return {
+      ...runQuery,
+      keyword: runQuery.keyword.trim() || undefined,
+      status: runQuery.status || undefined,
+      triggerType: runQuery.triggerType || undefined,
+      collectedFrom: runDateRange.value[0] || undefined,
+      collectedTo: runDateRange.value[1] || undefined
+    };
+  }
+
+  function getManualRequest() {
+    return {
+      ...manualQuery,
+      keyword: manualQuery.keyword.trim() || undefined,
+      recordedFrom: manualDateRange.value[0] || undefined,
+      recordedTo: manualDateRange.value[1] || undefined,
+      sortBy: 'recordedAt' as const,
+      sortOrder: 'desc' as const
+    };
+  }
+
+  function getPageKey(tab = activeTab.value) {
+    return createV2QueryKey({
+      tab,
+      query: tab === 'automatic' ? getRunRequest() : getManualRequest()
+    });
+  }
+
+  function isDefaultAutomaticRequest() {
+    return (
+      activeTab.value === 'automatic' &&
+      runQuery.page === 1 &&
+      runQuery.pageSize === 20 &&
+      !runQuery.keyword.trim() &&
+      !runQuery.status &&
+      !runQuery.triggerType &&
+      !runDateRange.value.length &&
+      manualQuery.page === 1 &&
+      manualQuery.pageSize === 20 &&
+      !manualQuery.keyword.trim() &&
+      !manualDateRange.value.length
+    );
+  }
+
+  const exchangeRateQuery = useV2ModuleQuery<ExchangeRatePageSnapshot>({
+    moduleKey: 'exchange-rates',
+    scope: 'exchange-rates',
+    key: () => getPageKey(),
+    keepPreviousData: true,
+    query: async ({ signal }) => {
+      if (isDefaultAutomaticRequest()) {
+        const result = await idBusinessV2ExchangeRatesApi.bootstrap(
+          {
+            runPage: runQuery.page,
+            runPageSize: runQuery.pageSize,
+            manualPage: manualQuery.page,
+            manualPageSize: manualQuery.pageSize
+          },
+          { signal }
+        );
+        primeV2Query<ExchangeRatePageSnapshot>({
+          scope: 'exchange-rates',
+          key: getPageKey('manual'),
+          data: {
+            overview: result.overview,
+            runtime: result.runtime,
+            manualEntries: result.manualEntries
+          }
+        });
+        return {
+          overview: result.overview,
+          runtime: result.runtime,
+          runs: result.runs,
+          manualEntries: result.manualEntries
+        };
+      }
+
+      const [nextOverview, nextRuntime, list] = await Promise.all([
+        idBusinessV2ExchangeRatesApi.overview({ signal }),
+        idBusinessV2ExchangeRatesApi.runtime({ signal }),
+        activeTab.value === 'automatic'
+          ? idBusinessV2ExchangeRatesApi.listRuns(getRunRequest(), { signal })
+          : idBusinessV2ExchangeRatesApi.listManualEntries(getManualRequest(), { signal })
       ]);
-      headerError.value = '';
-    } catch (error) {
-      headerError.value = getApiErrorMessage(error);
-    } finally {
-      headerLoading.value = false;
+      return activeTab.value === 'automatic'
+        ? {
+            overview: nextOverview,
+            runtime: nextRuntime,
+            runs: list as V2ExchangeRateRunListResult
+          }
+        : {
+            overview: nextOverview,
+            runtime: nextRuntime,
+            manualEntries: list as V2ExchangeRateListResult
+          };
     }
+  });
+  watch(
+    exchangeRateQuery.data,
+    (snapshot) => {
+      if (!snapshot) return;
+      overview.value = snapshot.overview;
+      runtime.value = snapshot.runtime;
+      if (snapshot.runs) {
+        runs.value = snapshot.runs.items;
+        runTotal.value = snapshot.runs.total;
+        runResolved.value = true;
+      }
+      if (snapshot.manualEntries) {
+        manualEntries.value = snapshot.manualEntries.items;
+        manualTotal.value = snapshot.manualEntries.total;
+        manualResolved.value = true;
+      }
+    },
+    { immediate: true }
+  );
+  const headerLoading = computed(
+    () => exchangeRateQuery.isInitialLoading.value || exchangeRateQuery.isRefreshing.value
+  );
+  const headerError = computed(() =>
+    exchangeRateQuery.error.value ? getApiErrorMessage(exchangeRateQuery.error.value) : ''
+  );
+  const runLoading = computed(() => activeTab.value === 'automatic' && headerLoading.value);
+  const manualLoading = computed(() => activeTab.value === 'manual' && headerLoading.value);
+  const runError = computed(() => (activeTab.value === 'automatic' ? headerError.value : ''));
+  const manualError = computed(() => (activeTab.value === 'manual' ? headerError.value : ''));
+
+  function loadHeader() {
+    return exchangeRateQuery.refresh();
   }
 
-  async function loadRuns() {
-    runLoading.value = true;
-    runError.value = '';
-    try {
-      const result = await idBusinessV2ExchangeRatesApi.listRuns({
-        ...runQuery,
-        keyword: runQuery.keyword.trim() || undefined,
-        status: runQuery.status || undefined,
-        triggerType: runQuery.triggerType || undefined,
-        collectedFrom: runDateRange.value[0] || undefined,
-        collectedTo: runDateRange.value[1] || undefined
-      });
-      runs.value = result.items;
-      runTotal.value = result.total;
-      runResolved.value = true;
-    } catch (error) {
-      runError.value = getApiErrorMessage(error);
-    } finally {
-      runLoading.value = false;
-    }
+  function loadRuns() {
+    return activeTab.value === 'automatic'
+      ? exchangeRateQuery.refresh()
+      : Promise.resolve(undefined);
   }
 
-  async function loadManualEntries() {
-    manualLoading.value = true;
-    manualError.value = '';
-    try {
-      const result = await idBusinessV2ExchangeRatesApi.listManualEntries({
-        ...manualQuery,
-        keyword: manualQuery.keyword.trim() || undefined,
-        recordedFrom: manualDateRange.value[0] || undefined,
-        recordedTo: manualDateRange.value[1] || undefined,
-        sortBy: 'recordedAt',
-        sortOrder: 'desc'
-      });
-      manualEntries.value = result.items;
-      manualTotal.value = result.total;
-      manualResolved.value = true;
-    } catch (error) {
-      manualError.value = getApiErrorMessage(error);
-    } finally {
-      manualLoading.value = false;
-    }
+  function loadManualEntries() {
+    return activeTab.value === 'manual' ? exchangeRateQuery.refresh() : Promise.resolve(undefined);
   }
 
-  async function loadAll() {
-    headerLoading.value = true;
-    runLoading.value = true;
-    manualLoading.value = true;
-    headerError.value = '';
-    runError.value = '';
-    manualError.value = '';
-    try {
-      const result = await idBusinessV2ExchangeRatesApi.bootstrap({
-        runPage: runQuery.page,
-        runPageSize: runQuery.pageSize,
-        runKeyword: runQuery.keyword.trim() || undefined,
-        runStatus: runQuery.status || undefined,
-        runTriggerType: runQuery.triggerType || undefined,
-        runCollectedFrom: runDateRange.value[0] || undefined,
-        runCollectedTo: runDateRange.value[1] || undefined,
-        manualPage: manualQuery.page,
-        manualPageSize: manualQuery.pageSize,
-        manualKeyword: manualQuery.keyword.trim() || undefined,
-        manualRecordedFrom: manualDateRange.value[0] || undefined,
-        manualRecordedTo: manualDateRange.value[1] || undefined
-      });
-      overview.value = result.overview;
-      runtime.value = result.runtime;
-      runs.value = result.runs.items;
-      runTotal.value = result.runs.total;
-      runResolved.value = true;
-      manualEntries.value = result.manualEntries.items;
-      manualTotal.value = result.manualEntries.total;
-      manualResolved.value = true;
-    } catch (error) {
-      const message = getApiErrorMessage(error);
-      headerError.value = message;
-      runError.value = message;
-      manualError.value = message;
-      throw error;
-    } finally {
-      headerLoading.value = false;
-      runLoading.value = false;
-      manualLoading.value = false;
-    }
+  function loadAll() {
+    return exchangeRateQuery.refresh();
   }
 
   function searchRuns() {
     runQuery.page = 1;
-    void loadRuns();
+    void exchangeRateQuery.ensureFresh();
   }
   function resetRunPage() {
     runQuery.page = 1;
-    void loadRuns();
+    void exchangeRateQuery.ensureFresh();
   }
   function searchManual() {
     manualQuery.page = 1;
-    void loadManualEntries();
+    void exchangeRateQuery.ensureFresh();
   }
   function resetManualPage() {
     manualQuery.page = 1;
-    void loadManualEntries();
+    void exchangeRateQuery.ensureFresh();
   }
 
   async function collectNow() {
@@ -243,7 +290,7 @@ export function useExchangeRatesPage() {
       ElMessage.error(getApiErrorMessage(error));
     } finally {
       collecting.value = false;
-      await Promise.all([loadHeader(), loadRuns()]);
+      await exchangeRateQuery.refresh();
     }
   }
 
@@ -274,7 +321,7 @@ export function useExchangeRatesPage() {
       });
       settingsVisible.value = false;
       ElMessage.success(settingsForm.autoEnabled ? '设置已保存，已安排立即采集' : '自动采集已关闭');
-      await loadHeader();
+      await exchangeRateQuery.refresh();
     } catch (error) {
       ElMessage.error(getApiErrorMessage(error));
     } finally {
@@ -337,7 +384,7 @@ export function useExchangeRatesPage() {
       manualCreateVisible.value = false;
       activeTab.value = 'manual';
       ElMessage.success('人工汇率已保存，不会覆盖自动采集值');
-      await loadManualEntries();
+      await exchangeRateQuery.refresh();
     } catch (error) {
       ElMessage.error(getApiErrorMessage(error));
     } finally {
@@ -421,14 +468,13 @@ export function useExchangeRatesPage() {
     return entry.createdBy?.displayName || entry.createdBy?.username || '-';
   }
 
-  watch(activeTab, (tab) => {
-    if (tab === 'manual' && !manualEntries.value.length) void loadManualEntries();
+  watch(activeTab, () => {
+    void exchangeRateQuery.ensureFresh();
   });
   function startPolling() {
     stopPolling();
     pollingTimer = window.setInterval(() => {
-      void loadHeader();
-      if (activeTab.value === 'automatic') void loadRuns();
+      if (activeTab.value === 'automatic') void exchangeRateQuery.refresh();
     }, 30_000);
   }
 
@@ -438,13 +484,8 @@ export function useExchangeRatesPage() {
     pollingTimer = null;
   }
 
-  useV2ModuleRefresh({
-    moduleKey: 'exchange-rates',
-    scope: 'exchange-rates',
-    load: loadAll
-  });
-  onActivated(startPolling);
-  onDeactivated(stopPolling);
+  onMounted(startPolling);
+  onBeforeUnmount(stopPolling);
 
   return {
     defaultIntervals,

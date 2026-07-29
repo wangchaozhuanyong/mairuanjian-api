@@ -48,6 +48,20 @@ const viewFiles = walkVueFiles(viewsDir).sort((a, b) =>
 const v2ViewFiles = walkVueFiles(v2ViewsDir).sort((a, b) =>
   toProjectPath(a).localeCompare(toProjectPath(b))
 );
+const v2VueFiles = walkVueFiles(path.join(adminSrcDir, 'v2')).sort((a, b) =>
+  toProjectPath(a).localeCompare(toProjectPath(b))
+);
+const v2TopLabelForms = v2VueFiles
+  .filter((filePath) => /label-position\s*=\s*["']top["']/.test(fs.readFileSync(filePath, 'utf8')))
+  .map(toProjectPath);
+const v2FormsWithoutRightAsterisk = v2VueFiles.flatMap((filePath) => {
+  const source = fs.readFileSync(filePath, 'utf8');
+  return [...source.matchAll(/<el-form(?=\s|>)[\s\S]*?>/g)].flatMap((match, index) =>
+    /require-asterisk-position\s*=\s*["']right["']/.test(match[0])
+      ? []
+      : [`${toProjectPath(filePath)}: el-form ${index + 1}`]
+  );
+});
 
 const riskyToastOnlyViews = [];
 
@@ -84,6 +98,7 @@ const featureHelpSource = readProjectFile('apps/admin/src/components/ui/FeatureH
 const appButtonSource = readProjectFile('apps/admin/src/components/ui/AppButton.vue');
 const elementPlusSource = readProjectFile('apps/admin/src/plugins/element-plus.ts');
 const v2MainSource = readProjectFile('apps/admin/src/v2-main.ts');
+const v2ViteConfigSource = readProjectFile('apps/admin/vite.v2.config.ts');
 const v2BaseCssSource = readProjectFile('apps/admin/src/v2/styles/base.css');
 const v2ShellCssSource = readProjectFile('apps/admin/src/v2/styles/v2.css');
 const v2RecordsCssSource = readProjectFile('apps/admin/src/v2/styles/records.css');
@@ -99,6 +114,9 @@ const v2PaginationLabelSource = readProjectFile('apps/admin/src/v2/directives/pa
 const v2LoginSource = readProjectFile('apps/admin/src/v2/views/V2LoginView.vue');
 const v2OrderEntrySource = readProjectFile(
   'apps/admin/src/v2/features/order-entry/V2OrderEntryView.vue'
+);
+const v2QuickCustomerSource = readProjectFile(
+  'apps/admin/src/v2/features/order-entry/components/V2QuickCustomerDrawer.vue'
 );
 const v2OptionsSource = [
   readProjectFile('apps/admin/src/v2/features/options/V2OptionsView.vue'),
@@ -183,7 +201,9 @@ const v2LayoutHelpChecks = [
       featureHelpSource.includes('const pinned = ref(false)') &&
       v2BaseCssSource.includes('.feature-help') &&
       v2BaseCssSource.includes('min-width: 32px') &&
-      v2MainSource.includes('popover/style/css.mjs'),
+      (v2MainSource.includes('popover/style/css.mjs') ||
+        (v2ViteConfigSource.includes('ElementPlusResolver') &&
+          v2ViteConfigSource.includes("importStyle: 'css'"))),
     message: 'V2 问号帮助必须支持 Esc、32px 触发区和浮层样式'
   },
   {
@@ -201,8 +221,10 @@ const v2LayoutHelpChecks = [
     ok:
       uiDesignSource.includes('标题 + 问号说明') &&
       uiDesignSource.includes('幽灵列') &&
-      uiDesignSource.includes('状态统计条桌面端使用等宽网格'),
-    message: 'UI 设计规范必须保留标题说明、工具栏占宽和状态条规则'
+      uiDesignSource.includes('状态统计条桌面端使用等宽网格') &&
+      uiDesignSource.includes('V2 表单字段标签必须位于控件左侧') &&
+      uiDesignSource.includes('必填星号必须紧跟字段标题右侧'),
+    message: 'UI 设计规范必须保留标题说明、工具栏占宽、状态条和表单标签规则'
   }
 ];
 
@@ -264,6 +286,38 @@ const checks = [
     ok: v2TableViewsMissingScrollAffordance.length === 0,
     details: v2TableViewsMissingScrollAffordance
   },
+  {
+    name: 'v2-horizontal-form-labels',
+    ok: v2TopLabelForms.length === 0,
+    details: v2TopLabelForms
+  },
+  {
+    name: 'v2-required-asterisk-position',
+    ok: v2FormsWithoutRightAsterisk.length === 0,
+    details: v2FormsWithoutRightAsterisk
+  },
+  createSourceCheck('v2-order-entry-quick-customer', [
+    {
+      label: 'order-entry',
+      source: v2OrderEntrySource,
+      snippets: [
+        '<V2QuickCustomerDrawer',
+        'canCreateCustomer',
+        '@created="handleCustomerCreated"',
+        'form.customerId = customer.id'
+      ]
+    },
+    {
+      label: 'quick-customer-drawer',
+      source: v2QuickCustomerSource,
+      snippets: [
+        'confirm-text="保存并选中"',
+        'label-position="left"',
+        'idBusinessV2CustomersApi.create',
+        "emit('created', toOrderEntryCustomer(customer))"
+      ]
+    }
+  ]),
   createSourceCheck('v2-login-health-readiness', [
     {
       label: 'login',

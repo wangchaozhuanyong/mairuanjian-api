@@ -1,15 +1,29 @@
 <template>
-  <section class="v2-async-region" :class="`v2-async-region--${variant}`" :aria-busy="isBusy">
+  <section
+    class="v2-async-region"
+    :class="[`v2-async-region--${variant}`, { 'is-refreshing': showRefreshFeedback }]"
+    :aria-busy="isBusy"
+  >
     <V2PageState
-      v-if="forbidden"
+      v-if="regionState === 'forbidden'"
       state="forbidden"
       :title="forbiddenTitle"
       :message="forbiddenMessage"
     />
 
-    <V2PageState v-else-if="!resolved && !error" state="loading" :title="loadingTitle" />
+    <V2PageState
+      v-else-if="regionState === 'initial-loading'"
+      state="loading"
+      :title="loadingTitle"
+      :skeleton="skeleton"
+    />
 
-    <V2PageState v-else-if="!resolved && error" state="error" :title="errorTitle" :message="error">
+    <V2PageState
+      v-else-if="regionState === 'initial-error'"
+      state="error"
+      :title="errorTitle"
+      :message="error"
+    >
       <AppButton variant="primary" @click="$emit('retry')">重新加载</AppButton>
     </V2PageState>
 
@@ -20,7 +34,12 @@
         <AppButton size="small" variant="soft" @click="$emit('retry')">重试</AppButton>
       </div>
 
-      <V2PageState v-if="empty" state="empty" :title="emptyTitle" :message="emptyMessage">
+      <V2PageState
+        v-if="regionState === 'empty'"
+        state="empty"
+        :title="emptyTitle"
+        :message="emptyMessage"
+      >
         <slot name="empty-action" />
       </V2PageState>
 
@@ -29,14 +48,13 @@
       </div>
 
       <div
-        v-if="showRefreshOverlay"
-        class="v2-async-region__overlay"
+        v-if="showRefreshFeedback"
+        class="v2-async-region__progress"
         role="status"
         aria-live="polite"
       >
-        <span class="v2-async-region__spinner" aria-hidden="true" />
-        <strong>{{ refreshingTitle }}</strong>
-        <span>当前内容已保留，数据返回后会自动更新。</span>
+        <span aria-hidden="true" />
+        <span class="v2-sr-only">{{ refreshingTitle }}，当前内容已保留。</span>
       </div>
     </template>
   </section>
@@ -46,6 +64,8 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import AppButton from '@/components/ui/AppButton.vue';
 import V2PageState from '@/v2/components/V2PageState.vue';
+import { resolveV2AsyncRegionState, shouldDeferV2RefreshFeedback } from './asyncRegionState';
+import type { V2SkeletonKind } from './loadingVisuals';
 
 const REFRESH_FEEDBACK_DELAY_MS = 120;
 
@@ -57,6 +77,7 @@ const props = withDefaults(
     error?: string;
     forbidden?: boolean;
     variant?: 'page' | 'section';
+    skeleton?: V2SkeletonKind;
     loadingTitle: string;
     refreshingTitle?: string;
     emptyTitle?: string;
@@ -70,6 +91,7 @@ const props = withDefaults(
     error: '',
     forbidden: false,
     variant: 'page',
+    skeleton: 'table',
     refreshingTitle: '正在更新数据',
     emptyTitle: '暂无数据',
     emptyMessage: '当前条件下没有可显示的数据。',
@@ -83,8 +105,16 @@ defineEmits<{
   retry: [];
 }>();
 
-const showRefreshOverlay = ref(false);
+const showRefreshFeedback = ref(false);
 const isBusy = computed(() => props.loading || (!props.resolved && !props.error));
+const regionState = computed(() =>
+  resolveV2AsyncRegionState({
+    forbidden: props.forbidden,
+    resolved: props.resolved,
+    error: props.error,
+    empty: props.empty
+  })
+);
 let refreshTimer: ReturnType<typeof setTimeout> | undefined;
 
 function clearRefreshTimer() {
@@ -92,16 +122,16 @@ function clearRefreshTimer() {
     clearTimeout(refreshTimer);
     refreshTimer = undefined;
   }
-  showRefreshOverlay.value = false;
+  showRefreshFeedback.value = false;
 }
 
 watch(
   () => [props.loading, props.resolved] as const,
   ([loading, resolved]) => {
     clearRefreshTimer();
-    if (!loading || !resolved) return;
+    if (!shouldDeferV2RefreshFeedback(loading, resolved)) return;
     refreshTimer = setTimeout(() => {
-      if (props.loading && props.resolved) showRefreshOverlay.value = true;
+      if (props.loading && props.resolved) showRefreshFeedback.value = true;
     }, REFRESH_FEEDBACK_DELAY_MS);
   },
   { immediate: true }
@@ -151,45 +181,35 @@ onBeforeUnmount(clearRefreshTimer);
   flex: 1;
 }
 
-.v2-async-region__overlay {
+.v2-async-region__progress {
   position: absolute;
-  z-index: 6;
-  top: 8px;
-  right: 8px;
-  display: flex;
-  min-height: 34px;
-  align-items: center;
-  gap: 7px;
-  padding: 7px 10px;
-  border: 1px solid var(--v2-border);
-  border-radius: 7px;
-  background: color-mix(in srgb, var(--v2-surface) 96%, transparent);
-  box-shadow: var(--v3-shadow-sm);
-  color: var(--v2-text-soft);
-  text-align: left;
+  z-index: 4;
+  top: 0;
+  right: 0;
+  left: 0;
+  height: 2px;
+  overflow: hidden;
+  border-radius: 2px;
+  pointer-events: none;
 }
 
-.v2-async-region__overlay strong {
-  color: var(--v2-text);
-  font-size: 14px;
+.v2-async-region__progress > span:first-child {
+  display: block;
+  width: 42%;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--v2-accent);
+  transform: translateX(-120%);
+  animation: v2-async-region-progress 1.05s ease-in-out infinite;
 }
 
-.v2-async-region__overlay > span:last-child {
-  display: none;
-}
+@keyframes v2-async-region-progress {
+  50% {
+    transform: translateX(118%);
+  }
 
-.v2-async-region__spinner {
-  width: 14px;
-  height: 14px;
-  border: 2px solid var(--v2-border);
-  border-top-color: var(--v2-accent);
-  border-radius: 50%;
-  animation: v2-async-region-spin 700ms linear infinite;
-}
-
-@keyframes v2-async-region-spin {
-  to {
-    transform: rotate(360deg);
+  100% {
+    transform: translateX(338%);
   }
 }
 
@@ -201,8 +221,10 @@ onBeforeUnmount(clearRefreshTimer);
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .v2-async-region__spinner {
+  .v2-async-region__progress > span:first-child {
+    width: 100%;
     animation: none;
+    transform: none;
   }
 }
 </style>

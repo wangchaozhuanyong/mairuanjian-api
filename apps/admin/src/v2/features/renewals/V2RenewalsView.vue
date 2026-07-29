@@ -88,7 +88,7 @@
         />
       </V2FilterDisclosure>
       <div class="v2-records-toolbar__actions">
-        <AppButton variant="ghost" :loading="loading" title="刷新续费记录" @click="loadWorkbench">
+        <AppButton variant="ghost" :disabled="loading" title="刷新续费记录" @click="loadWorkbench">
           <el-icon><Refresh /></el-icon>
           刷新
         </AppButton>
@@ -100,6 +100,7 @@
     </section>
 
     <V2AsyncRegion
+      skeleton="table"
       :loading="loading || isInitialLoading"
       :resolved="hasLoadedOnce"
       :error="listError"
@@ -251,7 +252,7 @@
             :page-sizes="[10, 20, 50, 100]"
             layout="sizes, prev, pager, next"
             :total="total"
-            @current-change="loadWorkbench"
+            @current-change="handlePageChange"
             @size-change="handlePageSizeChange"
           />
         </footer>
@@ -332,6 +333,7 @@ const {
   handleFilterChange,
   selectDueStatus,
   handlePageSizeChange,
+  handlePageChange,
   handleSortChange,
   openRenewalDrawer,
   handleRenewalOpenedAtChange,

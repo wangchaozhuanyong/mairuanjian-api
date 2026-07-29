@@ -71,7 +71,7 @@
         <AppButton icon-only title="重置筛选" @click="page.resetFilters">
           <el-icon><RefreshLeft /></el-icon>
         </AppButton>
-        <AppButton icon-only title="刷新数据" :loading="page.loading" @click="page.loadWorkbench">
+        <AppButton icon-only title="刷新数据" :disabled="page.loading" @click="page.loadWorkbench">
           <el-icon><Refresh /></el-icon>
         </AppButton>
       </div>

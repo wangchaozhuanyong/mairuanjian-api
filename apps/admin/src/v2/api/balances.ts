@@ -1,6 +1,5 @@
-import { http, request } from '@/api/client';
+import { http, request, type ApiRequestOptions } from '@/api/client';
 import { withV2QueryInvalidation } from '@/v2/composables/useV2Query';
-import { latestV2Request } from '@/v2/api/requestControl';
 import type {
   V2BalanceLedgerListQuery,
   V2BalanceLedgerListResult,
@@ -19,23 +18,27 @@ import type {
 import type { V2OptionSelector } from '@/v2/types/options';
 
 export const idBusinessV2BalancesApi = {
-  listTopupWorkbench(params: V2TopupWorkbenchListQuery) {
-    return latestV2Request('balances:workbench', (signal) =>
-      request<V2TopupWorkbenchListResult>(
-        http.get('/id-business-v2/balances/workbench', { params, signal })
-      )
+  listTopupWorkbench(params: V2TopupWorkbenchListQuery, options: ApiRequestOptions = {}) {
+    return request<V2TopupWorkbenchListResult>(
+      http.get('/id-business-v2/balances/workbench', {
+        params,
+        signal: options.signal
+      })
     );
   },
-  bootstrapTopupWorkbench(params: V2TopupWorkbenchListQuery) {
-    return latestV2Request('balances:workbench-bootstrap', (signal) =>
-      request<{
-        list: V2TopupWorkbenchListResult;
-        options: {
-          countries: V2OptionSelector[];
-          suppliers: V2OptionSelector[];
-        };
-        generatedAt: string;
-      }>(http.get('/id-business-v2/balances/workbench/bootstrap', { params, signal }))
+  bootstrapTopupWorkbench(params: V2TopupWorkbenchListQuery, options: ApiRequestOptions = {}) {
+    return request<{
+      list: V2TopupWorkbenchListResult;
+      options: {
+        countries: V2OptionSelector[];
+        suppliers: V2OptionSelector[];
+      };
+      generatedAt: string;
+    }>(
+      http.get('/id-business-v2/balances/workbench/bootstrap', {
+        params,
+        signal: options.signal
+      })
     );
   },
   confirmGiftCardCredit(accountId: string, payload: V2GiftCardCreditPayload) {
@@ -43,7 +46,15 @@ export const idBusinessV2BalancesApi = {
       request<V2GiftCardCreditResult>(
         http.post(`/id-business-v2/gift-cards/${accountId}/credits`, payload)
       ),
-      ['balances', 'balance-records', 'accounts', 'orders', 'renewals', 'order-entry-options']
+      [
+        'balances',
+        'balance-records',
+        'accounts',
+        'orders',
+        'renewals',
+        'order-entry-options',
+        'order-entry-matching'
+      ]
     );
   },
   listReversibleGiftCards(accountId: string) {
@@ -56,49 +67,63 @@ export const idBusinessV2BalancesApi = {
       request<V2GiftCardReversalResult>(
         http.post(`/id-business-v2/gift-cards/${giftCardId}/reversals`, payload)
       ),
-      ['balances', 'balance-records', 'accounts', 'orders', 'renewals', 'order-entry-options']
+      [
+        'balances',
+        'balance-records',
+        'accounts',
+        'orders',
+        'renewals',
+        'order-entry-options',
+        'order-entry-matching'
+      ]
     );
   },
-  listGiftCardRecords(params: V2GiftCardRecordListQuery) {
-    return latestV2Request('balances:gift-card-records', (signal) =>
-      request<V2GiftCardRecordListResult>(
-        http.get('/id-business-v2/gift-cards/records', { params, signal })
-      )
+  listGiftCardRecords(params: V2GiftCardRecordListQuery, options: ApiRequestOptions = {}) {
+    return request<V2GiftCardRecordListResult>(
+      http.get('/id-business-v2/gift-cards/records', {
+        params,
+        signal: options.signal
+      })
     );
   },
-  listBalanceLedger(params: V2BalanceLedgerListQuery) {
-    return latestV2Request('balances:ledger', (signal) =>
-      request<V2BalanceLedgerListResult>(
-        http.get('/id-business-v2/gift-cards/balance-ledger', { params, signal })
-      )
+  listBalanceLedger(params: V2BalanceLedgerListQuery, options: ApiRequestOptions = {}) {
+    return request<V2BalanceLedgerListResult>(
+      http.get('/id-business-v2/gift-cards/balance-ledger', {
+        params,
+        signal: options.signal
+      })
     );
   },
   bootstrapRecords(
     params:
       | ({ tab: 'giftCards' } & V2GiftCardRecordListQuery)
-      | ({ tab: 'ledger' } & V2BalanceLedgerListQuery)
+      | ({ tab: 'ledger' } & V2BalanceLedgerListQuery),
+    options: ApiRequestOptions = {}
   ) {
-    return latestV2Request('balances:records-bootstrap', (signal) =>
-      request<
-        | {
-            tab: 'giftCards';
-            list: V2GiftCardRecordListResult;
-            options: {
-              countries: V2OptionSelector[];
-              suppliers: V2OptionSelector[];
-            };
-            generatedAt: string;
-          }
-        | {
-            tab: 'ledger';
-            list: V2BalanceLedgerListResult;
-            options: {
-              countries: V2OptionSelector[];
-              suppliers: V2OptionSelector[];
-            };
-            generatedAt: string;
-          }
-      >(http.get('/id-business-v2/gift-cards/records/bootstrap', { params, signal }))
+    return request<
+      | {
+          tab: 'giftCards';
+          list: V2GiftCardRecordListResult;
+          options: {
+            countries: V2OptionSelector[];
+            suppliers: V2OptionSelector[];
+          };
+          generatedAt: string;
+        }
+      | {
+          tab: 'ledger';
+          list: V2BalanceLedgerListResult;
+          options: {
+            countries: V2OptionSelector[];
+            suppliers: V2OptionSelector[];
+          };
+          generatedAt: string;
+        }
+    >(
+      http.get('/id-business-v2/gift-cards/records/bootstrap', {
+        params,
+        signal: options.signal
+      })
     );
   },
   updateGiftCardMetadata(giftCardId: string, payload: V2GiftCardMetadataPayload) {

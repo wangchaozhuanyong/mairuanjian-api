@@ -1,6 +1,5 @@
-import { http, request } from '@/api/client';
+import { http, request, type ApiRequestOptions } from '@/api/client';
 import { withV2QueryInvalidation } from '@/v2/composables/useV2Query';
-import { latestV2Request } from '@/v2/api/requestControl';
 import type {
   CreateV2ExchangeRateEntryInput,
   UpdateV2ExchangeRateSettingsInput,
@@ -17,27 +16,36 @@ import type {
 } from '@/v2/types/exchangeRates';
 
 export const idBusinessV2ExchangeRatesApi = {
-  listRuns(params: V2ExchangeRateRunListQuery) {
-    return latestV2Request('exchange-rates:runs', (signal) =>
-      request<V2ExchangeRateRunListResult>(
-        http.get('/id-business-v2/exchange-rates/runs', { params, signal })
-      )
+  listRuns(params: V2ExchangeRateRunListQuery, options: ApiRequestOptions = {}) {
+    return request<V2ExchangeRateRunListResult>(
+      http.get('/id-business-v2/exchange-rates/runs', {
+        params,
+        signal: options.signal
+      })
     );
   },
   getRun(id: string) {
     return request<V2ExchangeRateRunDetail>(http.get(`/id-business-v2/exchange-rates/runs/${id}`));
   },
-  overview() {
-    return request<V2ExchangeRateOverview>(http.get('/id-business-v2/exchange-rates/overview'));
+  overview(options: ApiRequestOptions = {}) {
+    return request<V2ExchangeRateOverview>(
+      http.get('/id-business-v2/exchange-rates/overview', { signal: options.signal })
+    );
   },
-  runtime() {
-    return request<V2ExchangeRateRuntime>(http.get('/id-business-v2/exchange-rates/runtime'));
+  runtime(options: ApiRequestOptions = {}) {
+    return request<V2ExchangeRateRuntime>(
+      http.get('/id-business-v2/exchange-rates/runtime', { signal: options.signal })
+    );
   },
-  effective() {
-    return request<V2ExchangeRateEffective>(http.get('/id-business-v2/exchange-rates/effective'));
+  effective(options: ApiRequestOptions = {}) {
+    return request<V2ExchangeRateEffective>(
+      http.get('/id-business-v2/exchange-rates/effective', { signal: options.signal })
+    );
   },
-  settings() {
-    return request<V2ExchangeRateSettings>(http.get('/id-business-v2/exchange-rates/settings'));
+  settings(options: ApiRequestOptions = {}) {
+    return request<V2ExchangeRateSettings>(
+      http.get('/id-business-v2/exchange-rates/settings', { signal: options.signal })
+    );
   },
   updateSettings(input: UpdateV2ExchangeRateSettingsInput) {
     return withV2QueryInvalidation(
@@ -55,11 +63,12 @@ export const idBusinessV2ExchangeRatesApi = {
       'exchange-rates'
     );
   },
-  listManualEntries(params: V2ExchangeRateListQuery) {
-    return latestV2Request('exchange-rates:manual', (signal) =>
-      request<V2ExchangeRateListResult>(
-        http.get('/id-business-v2/exchange-rates/manual-entries', { params, signal })
-      )
+  listManualEntries(params: V2ExchangeRateListQuery, options: ApiRequestOptions = {}) {
+    return request<V2ExchangeRateListResult>(
+      http.get('/id-business-v2/exchange-rates/manual-entries', {
+        params,
+        signal: options.signal
+      })
     );
   },
   getManualEntry(id: string) {
@@ -75,33 +84,39 @@ export const idBusinessV2ExchangeRatesApi = {
       'exchange-rates'
     );
   },
-  bootstrap(params: {
-    runPage: number;
-    runPageSize: number;
-    runKeyword?: string;
-    runStatus?: string;
-    runTriggerType?: string;
-    runCollectedFrom?: string;
-    runCollectedTo?: string;
-    manualPage: number;
-    manualPageSize: number;
-    manualKeyword?: string;
-    manualRecordedFrom?: string;
-    manualRecordedTo?: string;
-  }) {
-    return latestV2Request('exchange-rates:bootstrap', (signal) =>
-      request<{
-        overview: V2ExchangeRateOverview;
-        runtime: V2ExchangeRateRuntime;
-        runs: V2ExchangeRateRunListResult;
-        manualEntries: V2ExchangeRateListResult;
-        generatedAt: string;
-      }>(http.get('/id-business-v2/exchange-rates/bootstrap', { params, signal }))
+  bootstrap(
+    params: {
+      runPage: number;
+      runPageSize: number;
+      runKeyword?: string;
+      runStatus?: string;
+      runTriggerType?: string;
+      runCollectedFrom?: string;
+      runCollectedTo?: string;
+      manualPage: number;
+      manualPageSize: number;
+      manualKeyword?: string;
+      manualRecordedFrom?: string;
+      manualRecordedTo?: string;
+    },
+    options: ApiRequestOptions = {}
+  ) {
+    return request<{
+      overview: V2ExchangeRateOverview;
+      runtime: V2ExchangeRateRuntime;
+      runs: V2ExchangeRateRunListResult;
+      manualEntries: V2ExchangeRateListResult;
+      generatedAt: string;
+    }>(
+      http.get('/id-business-v2/exchange-rates/bootstrap', {
+        params,
+        signal: options.signal
+      })
     );
   },
   // Compatibility aliases for the original manual-ledger callers.
-  list(params: V2ExchangeRateListQuery) {
-    return this.listManualEntries(params);
+  list(params: V2ExchangeRateListQuery, options: ApiRequestOptions = {}) {
+    return this.listManualEntries(params, options);
   },
   get(id: string) {
     return this.getManualEntry(id);

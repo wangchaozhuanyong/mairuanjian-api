@@ -1,4 +1,4 @@
-import { computed, reactive, ref, type Component } from 'vue';
+import { computed, reactive, ref, watch, type Component } from 'vue';
 import {
   Box,
   CircleCheck,
@@ -10,9 +10,9 @@ import {
   User,
   Wallet
 } from '@element-plus/icons-vue';
-import { ElMessage } from 'element-plus/es/components/message/index.mjs';
 import { getApiErrorMessage } from '@/api/client';
-import { useV2ModuleRefresh } from '@/v2/composables/useV2Query';
+import { createV2QueryKey, getV2QueryData, useV2ModuleQuery } from '@/v2/composables/useV2Query';
+import { ElMessage } from '@/v2/services/elementPlusMessage';
 import { idBusinessV2OptionsApi } from './api';
 import type {
   CreateV2OptionInput,
@@ -20,8 +20,20 @@ import type {
   V2OptionSelector,
   V2OptionStatus,
   V2OptionType,
-  V2OptionTypeDefinition
+  V2OptionTypeDefinition,
+  V2OptionTypesResult
 } from './contracts';
+
+interface OptionsPageSnapshot {
+  list: {
+    items: V2Option[];
+    total: number;
+  };
+  types: V2OptionTypesResult;
+}
+
+const OPTIONS_TYPES_SCOPE = 'options-reference';
+const OPTIONS_TYPES_KEY = 'types';
 
 export function useOptionsPage() {
   interface OptionFormState {
@@ -54,10 +66,6 @@ export function useOptionsPage() {
   const renderedType = ref<V2OptionType>('id_status');
   const items = ref<V2Option[]>([]);
   const total = ref(0);
-  const typesLoading = ref(true);
-  const loading = ref(false);
-  const typesError = ref('');
-  const listError = ref('');
   const drawerVisible = ref(false);
   const saving = ref(false);
   const editingItem = ref<V2Option | null>(null);
@@ -68,7 +76,7 @@ export function useOptionsPage() {
   const deleteDialogVisible = ref(false);
   const deleting = ref(false);
   const deletingItem = ref<V2Option | null>(null);
-  let loadSequence = 0;
+  let forceNextListRequest = false;
 
   const query = reactive({
     page: 1,
@@ -146,84 +154,88 @@ export function useOptionsPage() {
     };
   }
 
-  async function loadInitialData() {
-    typesLoading.value = !typeDefinitions.value.length;
-    typesError.value = '';
-    const requestSequence = ++loadSequence;
-    loading.value = true;
-    listError.value = '';
-
-    try {
-      const result = await idBusinessV2OptionsApi.bootstrap({
-        page: query.page,
-        pageSize: query.pageSize,
-        keyword: query.keyword.trim() || undefined,
-        type: selectedType.value,
-        status: query.status,
-        sortBy: query.sortBy,
-        sortOrder: query.sortOrder
-      });
-      if (requestSequence !== loadSequence) return;
-      typeDefinitions.value = result.types.items;
-      if (!result.types.items.some((item) => item.type === selectedType.value)) {
-        selectedType.value = result.types.items[0]?.type ?? 'id_status';
-        await loadOptions();
-      } else {
-        items.value = result.list.items;
-        total.value = result.list.total;
-        renderedType.value = selectedType.value;
-        renderedQuery.value = snapshotQuery();
-        listResolved.value = true;
-      }
-    } catch (error) {
-      typesError.value = getApiErrorMessage(error);
-      listError.value = typesError.value;
-    } finally {
-      typesLoading.value = false;
-      if (requestSequence === loadSequence) loading.value = false;
-    }
-    if (typesError.value || listError.value) {
-      throw new Error(typesError.value || listError.value);
-    }
+  function getListRequest() {
+    const requestedQuery = snapshotQuery();
+    return {
+      page: requestedQuery.page,
+      pageSize: requestedQuery.pageSize,
+      keyword: requestedQuery.keyword.trim() || undefined,
+      type: selectedType.value,
+      status: requestedQuery.status,
+      sortBy: requestedQuery.sortBy,
+      sortOrder: requestedQuery.sortOrder
+    };
   }
 
-  async function loadOptions(force = false) {
-    const requestSequence = ++loadSequence;
-    const requestedType = selectedType.value;
-    const requestedQuery = snapshotQuery();
-    loading.value = true;
-    listError.value = '';
-
-    try {
-      const result = await idBusinessV2OptionsApi.list(
-        {
-          page: requestedQuery.page,
-          pageSize: requestedQuery.pageSize,
-          keyword: requestedQuery.keyword.trim() || undefined,
-          type: requestedType,
-          status: requestedQuery.status,
-          sortBy: requestedQuery.sortBy,
-          sortOrder: requestedQuery.sortOrder
-        },
-        { force }
+  const optionsQuery = useV2ModuleQuery<OptionsPageSnapshot>({
+    moduleKey: 'options',
+    scope: 'options-page',
+    key: () => createV2QueryKey(getListRequest()),
+    keepPreviousData: true,
+    query: async ({ signal }) => {
+      const params = getListRequest();
+      const force = forceNextListRequest;
+      forceNextListRequest = false;
+      const cachedTypes = getV2QueryData<V2OptionTypesResult>(
+        OPTIONS_TYPES_SCOPE,
+        OPTIONS_TYPES_KEY,
+        { tier: 'reference' }
       );
-
-      if (requestSequence !== loadSequence) return;
-      items.value = result.items;
-      total.value = result.total;
-      renderedType.value = requestedType;
-      renderedQuery.value = requestedQuery;
-      listResolved.value = true;
-    } catch (error) {
-      if (requestSequence !== loadSequence) return;
-      listError.value = getApiErrorMessage(error);
-      selectedType.value = renderedType.value;
-      Object.assign(query, renderedQuery.value);
-    } finally {
-      if (requestSequence === loadSequence) {
-        loading.value = false;
+      if (!cachedTypes) {
+        const result = await idBusinessV2OptionsApi.bootstrap(params, { signal });
+        return { list: result.list, types: result.types };
       }
+      return {
+        list: await idBusinessV2OptionsApi.list(params, { force }),
+        types: cachedTypes
+      };
     }
+  });
+  watch(
+    optionsQuery.data,
+    (snapshot) => {
+      if (!snapshot) return;
+      typeDefinitions.value = snapshot.types.items;
+      if (!snapshot.types.items.some((item) => item.type === selectedType.value)) {
+        selectedType.value = snapshot.types.items[0]?.type ?? 'id_status';
+        void optionsQuery.ensureFresh();
+        return;
+      }
+      items.value = snapshot.list.items;
+      total.value = snapshot.list.total;
+      renderedType.value = selectedType.value;
+      renderedQuery.value = snapshotQuery();
+      listResolved.value = true;
+    },
+    { immediate: true }
+  );
+  watch(optionsQuery.error, (error) => {
+    if (!error || !listResolved.value) return;
+    selectedType.value = renderedType.value;
+    Object.assign(query, renderedQuery.value);
+  });
+  const loading = computed(
+    () => optionsQuery.isInitialLoading.value || optionsQuery.isRefreshing.value
+  );
+  const listError = computed(() =>
+    optionsQuery.error.value ? getApiErrorMessage(optionsQuery.error.value) : ''
+  );
+  const typesLoading = computed(
+    () => !typeDefinitions.value.length && optionsQuery.isInitialLoading.value
+  );
+  const typesError = listError;
+  const { isInitialLoading } = optionsQuery;
+
+  function loadInitialData() {
+    return optionsQuery.refresh();
+  }
+
+  function loadOptions(force = false) {
+    if (force) {
+      forceNextListRequest = true;
+      optionsQuery.cancel();
+    }
+    return force ? optionsQuery.refresh() : optionsQuery.ensureFresh();
   }
 
   function handleTypeChange(value: string | number | boolean | undefined) {
@@ -454,12 +466,6 @@ export function useOptionsPage() {
       sortOrder: query.sortOrder
     };
   }
-
-  const { isInitialLoading } = useV2ModuleRefresh({
-    moduleKey: 'options',
-    scope: 'options',
-    load: loadInitialData
-  });
 
   return {
     typeDefinitions,

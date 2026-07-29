@@ -1,20 +1,23 @@
-import { computed, reactive, ref } from 'vue';
-import { ElMessage } from 'element-plus/es/components/message/index.mjs';
+import { computed, reactive, ref, watch } from 'vue';
 import { getApiErrorMessage } from '@/api/client';
 import { useAuthStore } from '@/stores/auth';
 import { hasUserPermission } from '@/utils/permissions';
 import { idBusinessV2AccountsApi } from './api';
-import { useV2ModuleRefresh } from '@/v2/composables/useV2Query';
+import { ElMessage } from '@/v2/services/elementPlusMessage';
 import { parseCsv } from '@/v2/utils/csv';
 import {
+  calculateBalanceCost,
+  calculateExchangeRate,
   emptyAccountForm,
   isNonNegativeDecimal,
+  isNonNegativeExchangeRate,
   isZeroDecimal,
   normalizeDecimalInput,
   type AccountFormState
 } from './account-form';
 import { exportAccountRowsToCsv } from './account-export';
 import { formatAccountDate, formatAccountDecimal } from './account-format';
+import { normalizeAccountsListQuery, useAccountsListQuery } from './accounts-query';
 import {
   downloadAccountImportTemplate,
   prepareAccountImport,
@@ -34,8 +37,6 @@ export function useAccountsPage() {
   const authStore = useAuthStore();
   const items = ref<V2Account[]>([]);
   const total = ref(0);
-  const loading = ref(false);
-  const listError = ref('');
   const countryOptions = ref<V2OptionSelector[]>([]);
   const statusOptions = ref<V2OptionSelector[]>([]);
   const supplierOptions = ref<V2OptionSelector[]>([]);
@@ -58,7 +59,6 @@ export function useAccountsPage() {
   const revealTarget = ref<V2Account | null>(null);
   const revealDialogVisible = ref(false);
   const revealing = ref(false);
-  let loadSequence = 0;
 
   const query = reactive({
     page: 1,
@@ -133,6 +133,9 @@ export function useAccountsPage() {
   const balanceInputError = computed(() =>
     isNonNegativeDecimal(form.currentBalance) ? '' : '请输入最多 4 位小数的非负金额'
   );
+  const exchangeRateInputError = computed(() =>
+    isNonNegativeExchangeRate(form.exchangeRate) ? '' : '请输入最多 8 位小数的非负汇率'
+  );
   const balanceCostInputError = computed(() => {
     if (!isNonNegativeDecimal(form.balanceCostAmount)) {
       return '请输入最多 4 位小数的非负金额';
@@ -157,6 +160,7 @@ export function useAccountsPage() {
       !form.countryOptionId ||
       !form.statusOptionId ||
       Boolean(balanceInputError.value) ||
+      Boolean(exchangeRateInputError.value) ||
       Boolean(balanceCostInputError.value) ||
       (!editingItem.value &&
         !canAdjustBalance.value &&
@@ -166,66 +170,47 @@ export function useAccountsPage() {
         (!canAdjustBalance.value || form.balanceAdjustmentReason.trim().length < 2))
   );
 
-  async function loadInitialData() {
-    const requestSequence = ++loadSequence;
-    loading.value = true;
-    listError.value = '';
-    try {
-      const result = await idBusinessV2AccountsApi.bootstrap({
-        ...query,
-        keyword: query.keyword.trim() || undefined,
-        countryOptionId: query.countryOptionId || undefined,
-        statusOptionId: query.statusOptionId || undefined,
-        supplierOptionId: query.supplierOptionId || undefined,
-        recordStatus: query.recordStatus || undefined
-      });
-      if (requestSequence !== loadSequence) return;
-      items.value = result.list.items;
-      total.value = result.list.total;
-      countryOptions.value = result.options.countries;
-      statusOptions.value = result.options.statuses;
-      supplierOptions.value = result.options.suppliers;
-    } catch (error) {
-      if (requestSequence !== loadSequence) return;
-      listError.value = getApiErrorMessage(error);
-    } finally {
-      if (requestSequence === loadSequence) loading.value = false;
-    }
-    if (listError.value) throw new Error(listError.value);
-  }
+  const accountsQuery = useAccountsListQuery(() => normalizeAccountsListQuery(query));
+  watch(
+    accountsQuery.data,
+    (snapshot) => {
+      if (!snapshot) return;
+      items.value = snapshot.list.items;
+      total.value = snapshot.list.total;
+      countryOptions.value = snapshot.options.countries;
+      statusOptions.value = snapshot.options.statuses;
+      supplierOptions.value = snapshot.options.suppliers;
+    },
+    { immediate: true }
+  );
+  const loading = computed(
+    () => accountsQuery.isInitialLoading.value || accountsQuery.isRefreshing.value
+  );
+  const listError = computed(() =>
+    accountsQuery.error.value ? getApiErrorMessage(accountsQuery.error.value) : ''
+  );
+  const { hasLoadedOnce, isInitialLoading } = accountsQuery;
 
   async function loadAccounts() {
-    const requestSequence = ++loadSequence;
-    loading.value = true;
-    listError.value = '';
-    try {
-      const result = await idBusinessV2AccountsApi.list({
-        ...query,
-        keyword: query.keyword.trim() || undefined,
-        countryOptionId: query.countryOptionId || undefined,
-        statusOptionId: query.statusOptionId || undefined,
-        supplierOptionId: query.supplierOptionId || undefined,
-        recordStatus: query.recordStatus || undefined
-      });
-      if (requestSequence !== loadSequence) return;
-      items.value = result.items;
-      total.value = result.total;
-    } catch (error) {
-      if (requestSequence !== loadSequence) return;
-      listError.value = getApiErrorMessage(error);
-    } finally {
-      if (requestSequence === loadSequence) loading.value = false;
-    }
+    await accountsQuery.refresh();
+  }
+
+  function loadCurrentAccounts() {
+    void accountsQuery.ensureFresh();
   }
 
   function handleSearch() {
     query.page = 1;
-    void loadAccounts();
+    loadCurrentAccounts();
   }
 
   function handlePageSizeChange() {
     query.page = 1;
-    void loadAccounts();
+    loadCurrentAccounts();
+  }
+
+  function handlePageChange() {
+    loadCurrentAccounts();
   }
 
   function handleSortChange(sort: { prop?: string; order?: 'ascending' | 'descending' | null }) {
@@ -244,7 +229,7 @@ export function useAccountsPage() {
         : 'updatedAt';
     query.sortOrder = sort.order === 'descending' ? 'desc' : 'asc';
     query.page = 1;
-    void loadAccounts();
+    loadCurrentAccounts();
   }
 
   function downloadImportTemplate() {
@@ -383,6 +368,7 @@ export function useAccountsPage() {
       statusOptionId: item.statusOptionId,
       supplierOptionId: item.supplierOptionId ?? '',
       currentBalance: item.currentBalance,
+      exchangeRate: calculateExchangeRate(item.currentBalance, item.balanceCostAmount) ?? '0',
       balanceCostAmount: item.balanceCostAmount,
       balanceAdjustmentReason: '',
       purchaseCost: Number(item.purchaseCost),
@@ -390,6 +376,18 @@ export function useAccountsPage() {
       remark: item.remark ?? ''
     });
     drawerVisible.value = true;
+  }
+
+  function updateBalanceCostFromRate() {
+    const balanceCostAmount = calculateBalanceCost(form.currentBalance, form.exchangeRate);
+    if (balanceCostAmount !== null) {
+      form.balanceCostAmount = balanceCostAmount;
+    }
+  }
+
+  function getAccountExchangeRate(item: V2Account) {
+    if (isZeroDecimal(item.currentBalance)) return '-';
+    return calculateExchangeRate(item.currentBalance, item.balanceCostAmount) ?? '-';
   }
 
   async function submitForm() {
@@ -520,12 +518,6 @@ export function useAccountsPage() {
     }
   }
 
-  const { hasLoadedOnce, isInitialLoading } = useV2ModuleRefresh({
-    moduleKey: 'accounts',
-    scope: 'accounts',
-    load: loadInitialData
-  });
-
   return {
     items,
     total,
@@ -568,6 +560,7 @@ export function useAccountsPage() {
     revealFieldOptions,
     formStatusOptions,
     balanceInputError,
+    exchangeRateInputError,
     balanceCostInputError,
     balanceChanged,
     formDisabled,
@@ -575,12 +568,15 @@ export function useAccountsPage() {
     handleSearch,
     handleFilterChange: handleSearch,
     handlePageSizeChange,
+    handlePageChange,
     handleSortChange,
     handleImportFile,
     confirmImport,
     handleToolbarCommand,
     openCreate,
     openEdit,
+    updateBalanceCostFromRate,
+    getAccountExchangeRate,
     submitForm,
     openReveal,
     openSensitiveAccess,

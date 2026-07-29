@@ -2,6 +2,7 @@
   <el-drawer v-model="page.detailVisible" title="订单详情" size="min(680px, 94vw)">
     <V2AsyncRegion
       variant="section"
+      skeleton="detail"
       :loading="page.detailLoading"
       :resolved="Boolean(page.detail)"
       :error="page.detailError"

@@ -1,4 +1,5 @@
 import { exportRowsToCsv } from '@/utils/exportCsv';
+import { calculateExchangeRate } from './account-form';
 import type { V2Account } from './contracts';
 
 export function exportAccountRowsToCsv(rows: V2Account[]) {
@@ -13,6 +14,10 @@ export function exportAccountRowsToCsv(rows: V2Account[]) {
       { header: 'ID状态', value: (row) => row.status.name },
       { header: 'ID供应商', value: (row) => row.supplier?.name ?? '' },
       { header: '余额', value: (row) => row.currentBalance },
+      {
+        header: '汇率',
+        value: (row) => calculateExchangeRate(row.currentBalance, row.balanceCostAmount) ?? ''
+      },
       { header: '人民币成本', value: (row) => row.balanceCostAmount },
       { header: 'ID购买成本', value: (row) => row.purchaseCost },
       {

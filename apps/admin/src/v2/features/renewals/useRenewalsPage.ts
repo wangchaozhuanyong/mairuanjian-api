@@ -1,9 +1,14 @@
 import { computed, reactive, ref, watch } from 'vue';
-import { ElMessage } from 'element-plus/es/components/message/index.mjs';
 import { getApiErrorMessage } from '@/api/client';
 import { useAuthStore } from '@/stores/auth';
 import { hasUserPermission } from '@/utils/permissions';
-import { useV2ModuleRefresh } from '@/v2/composables/useV2Query';
+import {
+  createV2QueryKey,
+  getV2QueryData,
+  primeV2Query,
+  useV2ModuleQuery
+} from '@/v2/composables/useV2Query';
+import { ElMessage } from '@/v2/services/elementPlusMessage';
 import type { V2StatusStripItem } from '@/v2/components/V2StatusStrip.vue';
 import { calculateOneMonthInclusiveDueAt } from '@/v2/utils/subscriptionPeriod';
 import { idBusinessV2RenewalsApi } from './api';
@@ -12,7 +17,8 @@ import type {
   V2RenewalDueStatus,
   V2RenewalFilterOptions,
   V2RenewalWorkbenchItem,
-  V2RenewalWorkbenchQuery
+  V2RenewalWorkbenchQuery,
+  V2RenewalWorkbenchResult
 } from './contracts';
 
 const dueStatusOptions: Array<{ value: V2RenewalDueStatus; label: string }> = [
@@ -30,6 +36,28 @@ function isValidPositiveDecimal(value: string, scale: number) {
   return isValidNonNegativeDecimal(value, scale) && Number(value) > 0;
 }
 
+interface RenewalsReferenceOptions {
+  filters: V2RenewalFilterOptions;
+  manualRenewal: V2ManualRenewalOptions | null;
+}
+
+interface RenewalsPageSnapshot {
+  list: V2RenewalWorkbenchResult;
+  options: RenewalsReferenceOptions;
+}
+
+const RENEWALS_OPTIONS_SCOPE = 'renewals-options';
+const RENEWALS_OPTIONS_KEY = 'selectors';
+const EMPTY_FILTER_OPTIONS: V2RenewalFilterOptions = {
+  customers: [],
+  accounts: [],
+  services: []
+};
+const EMPTY_MANUAL_RENEWAL_OPTIONS: V2ManualRenewalOptions = {
+  settlementPlatforms: [],
+  services: []
+};
+
 export function useRenewalsPage() {
   const authStore = useAuthStore();
   const canRenew = computed(
@@ -37,21 +65,8 @@ export function useRenewalsPage() {
       hasUserPermission(authStore.user, 'apple.renewal_task.update') &&
       hasUserPermission(authStore.user, 'apple.order.create')
   );
-  const items = ref<V2RenewalWorkbenchItem[]>([]);
-  const total = ref(0);
-  const evaluatedAt = ref('');
-  const loading = ref(false);
-  const listError = ref('');
   const dueRange = ref<[string, string] | []>([]);
-  const filterOptions = reactive<V2RenewalFilterOptions>({
-    customers: [],
-    accounts: [],
-    services: []
-  });
-  const options = reactive<V2ManualRenewalOptions>({
-    settlementPlatforms: [],
-    services: []
-  });
+  const refreshedManualOptions = ref<V2ManualRenewalOptions | null>(null);
   const optionsLoading = ref(false);
   const optionsError = ref('');
   const drawerVisible = ref(false);
@@ -80,19 +95,86 @@ export function useRenewalsPage() {
     sortBy: 'dueAt' as NonNullable<V2RenewalWorkbenchQuery['sortBy']>,
     sortOrder: 'asc' as 'asc' | 'desc'
   });
-  let loadSequence = 0;
+
+  function getRenewalsListQuery(): V2RenewalWorkbenchQuery {
+    return {
+      ...query,
+      keyword: query.keyword.trim() || undefined,
+      customerId: query.customerId || undefined,
+      serviceOptionId: query.serviceOptionId || undefined,
+      accountId: query.accountId || undefined,
+      dueStatus: query.dueStatus || undefined,
+      dueFrom: dueRange.value[0] || undefined,
+      dueTo: dueRange.value[1] || undefined
+    };
+  }
+
+  const renewalsQuery = useV2ModuleQuery<RenewalsPageSnapshot>({
+    moduleKey: 'renewal-workbench',
+    scope: 'renewals',
+    key: () => createV2QueryKey(getRenewalsListQuery()),
+    keepPreviousData: true,
+    query: async ({ signal }) => {
+      const params = getRenewalsListQuery();
+      const cachedOptions = getV2QueryData<RenewalsReferenceOptions>(
+        RENEWALS_OPTIONS_SCOPE,
+        RENEWALS_OPTIONS_KEY,
+        { tier: 'reference' }
+      );
+      if (cachedOptions) {
+        return {
+          list: await idBusinessV2RenewalsApi.listWorkbench(params, { signal }),
+          options: cachedOptions
+        };
+      }
+
+      const result = await idBusinessV2RenewalsApi.bootstrapWorkbench(params, { signal });
+      primeV2Query({
+        scope: RENEWALS_OPTIONS_SCOPE,
+        key: RENEWALS_OPTIONS_KEY,
+        data: result.options
+      });
+      return {
+        list: result.list,
+        options: result.options
+      };
+    }
+  });
+
+  const items = computed(() => renewalsQuery.data.value?.list.items ?? []);
+  const total = computed(() => renewalsQuery.data.value?.list.total ?? 0);
+  const evaluatedAt = computed(() => renewalsQuery.data.value?.list.evaluatedAt ?? '');
+  const filterOptions = computed(
+    () => renewalsQuery.data.value?.options.filters ?? EMPTY_FILTER_OPTIONS
+  );
+  const options = computed(
+    () =>
+      refreshedManualOptions.value ??
+      renewalsQuery.data.value?.options.manualRenewal ??
+      EMPTY_MANUAL_RENEWAL_OPTIONS
+  );
+  const loading = computed(
+    () => renewalsQuery.isInitialLoading.value || renewalsQuery.isRefreshing.value
+  );
+  const listError = computed(() =>
+    renewalsQuery.error.value ? getApiErrorMessage(renewalsQuery.error.value) : ''
+  );
+  const { hasLoadedOnce, isInitialLoading } = renewalsQuery;
+  watch(renewalsQuery.refreshedAt, (current, previous) => {
+    if (current && previous && current !== previous) refreshedManualOptions.value = null;
+  });
 
   const availableServices = computed(() => {
     const countryId = selectedRenewal.value?.account.country.id;
     if (!countryId) return [];
-    return options.services.filter((service) => service.country?.id === countryId);
+    return options.value.services.filter((service) => service.country?.id === countryId);
   });
   const selectedManualService = computed(
     () => availableServices.value.find((service) => service.id === form.serviceOptionId) ?? null
   );
   const selectedPlatform = computed(
     () =>
-      options.settlementPlatforms.find(
+      options.value.settlementPlatforms.find(
         (platform) => platform.id === form.settlementPlatformOptionId
       ) ?? null
   );
@@ -170,49 +252,27 @@ export function useRenewalsPage() {
     }，并生成已完成订单和续费记录。`;
   });
 
-  async function loadInitialData() {
-    const sequence = ++loadSequence;
-    loading.value = true;
-    listError.value = '';
-    try {
-      const result = await idBusinessV2RenewalsApi.bootstrapWorkbench({
-        ...query,
-        keyword: query.keyword.trim() || undefined,
-        customerId: query.customerId || undefined,
-        serviceOptionId: query.serviceOptionId || undefined,
-        accountId: query.accountId || undefined,
-        dueStatus: query.dueStatus || undefined,
-        dueFrom: dueRange.value[0] || undefined,
-        dueTo: dueRange.value[1] || undefined
-      });
-      if (sequence !== loadSequence) return;
-      items.value = result.list.items;
-      total.value = result.list.total;
-      evaluatedAt.value = result.list.evaluatedAt;
-      Object.assign(filterOptions, result.options.filters);
-      if (result.options.manualRenewal) {
-        Object.assign(options, result.options.manualRenewal);
-      }
-    } catch (error) {
-      if (sequence !== loadSequence) return;
-      listError.value = getApiErrorMessage(error);
-    } finally {
-      if (sequence === loadSequence) loading.value = false;
-    }
-    if (listError.value) throw new Error(listError.value);
-  }
-
-  const { hasLoadedOnce, isInitialLoading } = useV2ModuleRefresh({
-    moduleKey: 'renewal-workbench',
-    scope: 'renewals',
-    load: loadInitialData
-  });
-
   async function loadManualRenewalOptions() {
     optionsLoading.value = true;
     optionsError.value = '';
     try {
-      Object.assign(options, await idBusinessV2RenewalsApi.listManualRenewalOptions());
+      const result = await idBusinessV2RenewalsApi.listManualRenewalOptions();
+      refreshedManualOptions.value = result;
+      const cachedOptions = getV2QueryData<RenewalsReferenceOptions>(
+        RENEWALS_OPTIONS_SCOPE,
+        RENEWALS_OPTIONS_KEY,
+        { tier: 'reference' }
+      );
+      if (cachedOptions) {
+        primeV2Query({
+          scope: RENEWALS_OPTIONS_SCOPE,
+          key: RENEWALS_OPTIONS_KEY,
+          data: {
+            ...cachedOptions,
+            manualRenewal: result
+          }
+        });
+      }
       if (drawerVisible.value && !form.balanceAmount) {
         applySelectedServiceAmount();
       }
@@ -224,40 +284,21 @@ export function useRenewalsPage() {
   }
 
   async function loadWorkbench() {
-    const sequence = ++loadSequence;
-    loading.value = true;
-    listError.value = '';
-    try {
-      const result = await idBusinessV2RenewalsApi.listWorkbench({
-        ...query,
-        keyword: query.keyword.trim() || undefined,
-        customerId: query.customerId || undefined,
-        serviceOptionId: query.serviceOptionId || undefined,
-        accountId: query.accountId || undefined,
-        dueStatus: query.dueStatus || undefined,
-        dueFrom: dueRange.value[0] || undefined,
-        dueTo: dueRange.value[1] || undefined
-      });
-      if (sequence !== loadSequence) return;
-      items.value = result.items;
-      total.value = result.total;
-      evaluatedAt.value = result.evaluatedAt;
-    } catch (error) {
-      if (sequence !== loadSequence) return;
-      listError.value = getApiErrorMessage(error);
-    } finally {
-      if (sequence === loadSequence) loading.value = false;
-    }
+    await renewalsQuery.refresh();
+  }
+
+  function loadCurrentWorkbench() {
+    void renewalsQuery.ensureFresh();
   }
 
   function handleSearch() {
     query.page = 1;
-    void loadWorkbench();
+    loadCurrentWorkbench();
   }
 
   function handleFilterChange() {
     query.page = 1;
-    void loadWorkbench();
+    loadCurrentWorkbench();
   }
 
   function selectDueStatus(key: string) {
@@ -268,7 +309,11 @@ export function useRenewalsPage() {
 
   function handlePageSizeChange() {
     query.page = 1;
-    void loadWorkbench();
+    loadCurrentWorkbench();
+  }
+
+  function handlePageChange() {
+    loadCurrentWorkbench();
   }
 
   function handleSortChange(sort: { prop?: string; order?: 'ascending' | 'descending' | null }) {
@@ -285,7 +330,7 @@ export function useRenewalsPage() {
       : 'dueAt';
     query.sortOrder = sort.order === 'descending' ? 'desc' : 'asc';
     query.page = 1;
-    void loadWorkbench();
+    loadCurrentWorkbench();
   }
 
   function openRenewalDrawer(renewal: V2RenewalWorkbenchItem) {
@@ -310,7 +355,7 @@ export function useRenewalsPage() {
     applySelectedServiceAmount();
     drawerVisible.value = true;
     confirmationVisible.value = false;
-    if (!options.services.length || optionsError.value) void loadManualRenewalOptions();
+    if (!options.value.services.length || optionsError.value) void loadManualRenewalOptions();
   }
 
   function handleRenewalOpenedAtChange(openedAt: Date | null) {
@@ -451,6 +496,7 @@ export function useRenewalsPage() {
     handleFilterChange,
     selectDueStatus,
     handlePageSizeChange,
+    handlePageChange,
     handleSortChange,
     openRenewalDrawer,
     handleRenewalOpenedAtChange,

@@ -1,5 +1,6 @@
 <template>
   <V2AsyncRegion
+    skeleton="table"
     :loading="page.loading || page.isInitialLoading"
     :resolved="page.hasLoadedOnce"
     :error="page.listError"
@@ -287,7 +288,7 @@
           :page-sizes="[10, 20, 50, 100]"
           layout="sizes, prev, pager, next"
           :total="page.total"
-          @current-change="page.loadOrders"
+          @current-change="page.handlePageChange"
           @size-change="page.handlePageSizeChange"
         />
       </footer>

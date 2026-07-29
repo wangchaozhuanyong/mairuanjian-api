@@ -4,26 +4,19 @@ import {
   type Session,
   type Subscription
 } from '@supabase/supabase-js';
+import { getSupabaseAuthConfig } from '@/auth/supabase-config';
 
-const supabaseUrl = String(import.meta.env.VITE_SUPABASE_URL ?? '').trim();
-const supabaseKey = String(
-  import.meta.env.VITE_SUPABASE_ANON_KEY ?? import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY ?? ''
-).trim();
+const supabaseConfig = getSupabaseAuthConfig();
 
-const supabase =
-  supabaseUrl && supabaseKey
-    ? createClient(supabaseUrl.replace(/\/$/, ''), supabaseKey, {
-        auth: {
-          autoRefreshToken: true,
-          detectSessionInUrl: false,
-          persistSession: true
-        }
-      })
-    : null;
-
-export function isSupabaseAuthConfigured() {
-  return Boolean(supabase);
-}
+const supabase = supabaseConfig
+  ? createClient(supabaseConfig.url, supabaseConfig.key, {
+      auth: {
+        autoRefreshToken: true,
+        detectSessionInUrl: false,
+        persistSession: true
+      }
+    })
+  : null;
 
 export async function getSupabaseSession() {
   if (!supabase) return null;

@@ -1,25 +1,58 @@
-import { computed, reactive, ref } from 'vue';
-import { ElMessage } from 'element-plus/es/components/message/index.mjs';
+import { computed, reactive, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { getApiErrorMessage } from '@/api/client';
 import { useAuthStore } from '@/stores/auth';
 import { hasUserPermission } from '@/utils/permissions';
-import { useV2ModuleRefresh } from '@/v2/composables/useV2Query';
+import {
+  createV2QueryKey,
+  getV2QueryData,
+  primeV2Query,
+  useV2ModuleQuery
+} from '@/v2/composables/useV2Query';
+import { ElMessage } from '@/v2/services/elementPlusMessage';
 import { idBusinessV2BalancesApi } from './api';
 import type {
   V2BalanceLedgerEntryType,
+  V2BalanceLedgerListQuery,
+  V2BalanceLedgerListResult,
   V2BalanceLedgerRecord,
   V2BalanceLedgerSortBy,
   V2GiftCardRecord,
+  V2GiftCardRecordListQuery,
+  V2GiftCardRecordListResult,
   V2GiftCardRecordSortBy,
   V2GiftCardRecordStatus,
   V2GiftCardReversalAction,
   V2OptionSelector
 } from './contracts';
 
-export function useTopupRecordsPage() {
-  type RecordsTab = 'giftCards' | 'ledger';
+type RecordsTab = 'giftCards' | 'ledger';
 
+interface RecordsReferenceOptions {
+  countries: V2OptionSelector[];
+  suppliers: V2OptionSelector[];
+}
+
+type RecordsPageSnapshot =
+  | {
+      tab: 'giftCards';
+      list: V2GiftCardRecordListResult;
+      options: RecordsReferenceOptions;
+    }
+  | {
+      tab: 'ledger';
+      list: V2BalanceLedgerListResult;
+      options: RecordsReferenceOptions;
+    };
+
+type RecordsRequest =
+  | ({ tab: 'giftCards' } & V2GiftCardRecordListQuery)
+  | ({ tab: 'ledger' } & V2BalanceLedgerListQuery);
+
+const RECORDS_OPTIONS_SCOPE = 'balance-record-options';
+const RECORDS_OPTIONS_KEY = 'selectors';
+
+export function useTopupRecordsPage() {
   const route = useRoute();
   const router = useRouter();
   const authStore = useAuthStore();
@@ -31,13 +64,9 @@ export function useTopupRecordsPage() {
   const topupSupplierOptions = ref<V2OptionSelector[]>([]);
   const giftCards = ref<V2GiftCardRecord[]>([]);
   const giftCardTotal = ref(0);
-  const giftCardLoading = ref(false);
-  const giftCardError = ref('');
   const giftCardResolved = ref(false);
   const ledgerEntries = ref<V2BalanceLedgerRecord[]>([]);
   const ledgerTotal = ref(0);
-  const ledgerLoading = ref(false);
-  const ledgerError = ref('');
   const ledgerResolved = ref(false);
   const metadataDrawerVisible = ref(false);
   const metadataSubmitting = ref(false);
@@ -50,8 +79,6 @@ export function useTopupRecordsPage() {
   } | null>(null);
   const reversalReason = ref('');
   const reversalIdempotencyKey = ref('');
-  let giftCardLoadSequence = 0;
-  let ledgerLoadSequence = 0;
 
   const filters = reactive({
     keyword: '',
@@ -80,15 +107,105 @@ export function useTopupRecordsPage() {
     remark: ''
   });
 
-  const activeLoading = computed(() =>
-    activeTab.value === 'giftCards' ? giftCardLoading.value : ledgerLoading.value
+  function getRecordsRequest(): RecordsRequest {
+    const common = {
+      keyword: filters.keyword.trim() || undefined,
+      accountId: filters.accountId || undefined,
+      countryOptionId: filters.countryOptionId || undefined,
+      supplierOptionId: filters.supplierOptionId || undefined,
+      dateFrom: filters.dateRange[0] || undefined,
+      dateTo: filters.dateRange[1] || undefined
+    };
+    return activeTab.value === 'giftCards'
+      ? {
+          tab: 'giftCards',
+          ...common,
+          page: giftCardQuery.page,
+          pageSize: giftCardQuery.pageSize,
+          status: giftCardQuery.status || undefined,
+          sortBy: giftCardQuery.sortBy,
+          sortOrder: giftCardQuery.sortOrder
+        }
+      : {
+          tab: 'ledger',
+          ...common,
+          page: ledgerQuery.page,
+          pageSize: ledgerQuery.pageSize,
+          entryType: ledgerQuery.entryType || undefined,
+          sortBy: ledgerQuery.sortBy,
+          sortOrder: ledgerQuery.sortOrder
+        };
+  }
+
+  const recordsQuery = useV2ModuleQuery<RecordsPageSnapshot>({
+    moduleKey: 'topup-records',
+    scope: 'balance-records',
+    key: () => createV2QueryKey(getRecordsRequest()),
+    keepPreviousData: true,
+    query: async ({ signal }) => {
+      const params = getRecordsRequest();
+      const cachedOptions = getV2QueryData<RecordsReferenceOptions>(
+        RECORDS_OPTIONS_SCOPE,
+        RECORDS_OPTIONS_KEY,
+        { tier: 'reference' }
+      );
+      if (!cachedOptions) {
+        const result = await idBusinessV2BalancesApi.bootstrapRecords(params, { signal });
+        primeV2Query({
+          scope: RECORDS_OPTIONS_SCOPE,
+          key: RECORDS_OPTIONS_KEY,
+          data: result.options
+        });
+        return result;
+      }
+      if (params.tab === 'giftCards') {
+        const { tab, ...listParams } = params;
+        void tab;
+        return {
+          tab: 'giftCards',
+          list: await idBusinessV2BalancesApi.listGiftCardRecords(listParams, { signal }),
+          options: cachedOptions
+        };
+      }
+      const { tab, ...listParams } = params;
+      void tab;
+      return {
+        tab: 'ledger',
+        list: await idBusinessV2BalancesApi.listBalanceLedger(listParams, { signal }),
+        options: cachedOptions
+      };
+    }
+  });
+  watch(
+    recordsQuery.data,
+    (snapshot) => {
+      if (!snapshot) return;
+      countryOptions.value = snapshot.options.countries;
+      topupSupplierOptions.value = snapshot.options.suppliers;
+      if (snapshot.tab === 'giftCards') {
+        giftCards.value = snapshot.list.items;
+        giftCardTotal.value = snapshot.list.total;
+        giftCardResolved.value = true;
+      } else {
+        ledgerEntries.value = snapshot.list.items;
+        ledgerTotal.value = snapshot.list.total;
+        ledgerResolved.value = true;
+      }
+    },
+    { immediate: true }
   );
+  const activeLoading = computed(
+    () => recordsQuery.isInitialLoading.value || recordsQuery.isRefreshing.value
+  );
+  const giftCardLoading = computed(() => activeTab.value === 'giftCards' && activeLoading.value);
+  const ledgerLoading = computed(() => activeTab.value === 'ledger' && activeLoading.value);
   const activeError = computed(() =>
-    activeTab.value === 'giftCards' ? giftCardError.value : ledgerError.value
+    recordsQuery.error.value ? getApiErrorMessage(recordsQuery.error.value) : ''
   );
   const activeResolved = computed(() =>
     activeTab.value === 'giftCards' ? giftCardResolved.value : ledgerResolved.value
   );
+  const { isInitialLoading } = recordsQuery;
   const reversalDialogTitle = computed(() =>
     pendingReversal.value?.action === 'redeemed' ? '确认标记被赎回' : '确认撤回礼品卡'
   );
@@ -104,140 +221,14 @@ export function useTopupRecordsPage() {
     } 扣减余额 ${formatDecimal(pending.giftCard.faceValue)}。`;
   });
 
-  async function loadInitialData() {
-    const selectedTab = activeTab.value;
-    const requestSequence =
-      selectedTab === 'giftCards' ? ++giftCardLoadSequence : ++ledgerLoadSequence;
-    if (selectedTab === 'giftCards') {
-      giftCardLoading.value = true;
-      giftCardError.value = '';
-    } else {
-      ledgerLoading.value = true;
-      ledgerError.value = '';
-    }
-    try {
-      const common = {
-        keyword: filters.keyword.trim() || undefined,
-        accountId: filters.accountId || undefined,
-        countryOptionId: filters.countryOptionId || undefined,
-        supplierOptionId: filters.supplierOptionId || undefined,
-        dateFrom: filters.dateRange[0] || undefined,
-        dateTo: filters.dateRange[1] || undefined
-      };
-      const result =
-        selectedTab === 'giftCards'
-          ? await idBusinessV2BalancesApi.bootstrapRecords({
-              tab: 'giftCards',
-              ...common,
-              page: giftCardQuery.page,
-              pageSize: giftCardQuery.pageSize,
-              status: giftCardQuery.status || undefined,
-              sortBy: giftCardQuery.sortBy,
-              sortOrder: giftCardQuery.sortOrder
-            })
-          : await idBusinessV2BalancesApi.bootstrapRecords({
-              tab: 'ledger',
-              ...common,
-              page: ledgerQuery.page,
-              pageSize: ledgerQuery.pageSize,
-              entryType: ledgerQuery.entryType || undefined,
-              sortBy: ledgerQuery.sortBy,
-              sortOrder: ledgerQuery.sortOrder
-            });
-      if (
-        (selectedTab === 'giftCards' && requestSequence !== giftCardLoadSequence) ||
-        (selectedTab === 'ledger' && requestSequence !== ledgerLoadSequence)
-      ) {
-        return;
-      }
-      countryOptions.value = result.options.countries;
-      topupSupplierOptions.value = result.options.suppliers;
-      if (result.tab === 'giftCards') {
-        giftCards.value = result.list.items;
-        giftCardTotal.value = result.list.total;
-        giftCardResolved.value = true;
-      } else {
-        ledgerEntries.value = result.list.items;
-        ledgerTotal.value = result.list.total;
-        ledgerResolved.value = true;
-      }
-    } catch (error) {
-      if (selectedTab === 'giftCards') {
-        if (requestSequence === giftCardLoadSequence) {
-          giftCardError.value = getApiErrorMessage(error);
-        }
-      } else if (requestSequence === ledgerLoadSequence) {
-        ledgerError.value = getApiErrorMessage(error);
-      }
-    } finally {
-      if (selectedTab === 'giftCards' && requestSequence === giftCardLoadSequence) {
-        giftCardLoading.value = false;
-      }
-      if (selectedTab === 'ledger' && requestSequence === ledgerLoadSequence) {
-        ledgerLoading.value = false;
-      }
-    }
-    if (activeError.value) throw new Error(activeError.value);
-  }
-
   async function loadGiftCards() {
-    const requestSequence = ++giftCardLoadSequence;
-    giftCardLoading.value = true;
-    giftCardError.value = '';
-    try {
-      const result = await idBusinessV2BalancesApi.listGiftCardRecords({
-        page: giftCardQuery.page,
-        pageSize: giftCardQuery.pageSize,
-        keyword: filters.keyword.trim() || undefined,
-        accountId: filters.accountId || undefined,
-        countryOptionId: filters.countryOptionId || undefined,
-        supplierOptionId: filters.supplierOptionId || undefined,
-        status: giftCardQuery.status || undefined,
-        dateFrom: filters.dateRange[0] || undefined,
-        dateTo: filters.dateRange[1] || undefined,
-        sortBy: giftCardQuery.sortBy,
-        sortOrder: giftCardQuery.sortOrder
-      });
-      if (requestSequence !== giftCardLoadSequence) return;
-      giftCards.value = result.items;
-      giftCardTotal.value = result.total;
-      giftCardResolved.value = true;
-    } catch (error) {
-      if (requestSequence !== giftCardLoadSequence) return;
-      giftCardError.value = getApiErrorMessage(error);
-    } finally {
-      if (requestSequence === giftCardLoadSequence) giftCardLoading.value = false;
-    }
+    if (activeTab.value !== 'giftCards') return;
+    await recordsQuery.refresh();
   }
 
   async function loadBalanceLedger() {
-    const requestSequence = ++ledgerLoadSequence;
-    ledgerLoading.value = true;
-    ledgerError.value = '';
-    try {
-      const result = await idBusinessV2BalancesApi.listBalanceLedger({
-        page: ledgerQuery.page,
-        pageSize: ledgerQuery.pageSize,
-        keyword: filters.keyword.trim() || undefined,
-        accountId: filters.accountId || undefined,
-        countryOptionId: filters.countryOptionId || undefined,
-        supplierOptionId: filters.supplierOptionId || undefined,
-        entryType: ledgerQuery.entryType || undefined,
-        dateFrom: filters.dateRange[0] || undefined,
-        dateTo: filters.dateRange[1] || undefined,
-        sortBy: ledgerQuery.sortBy,
-        sortOrder: ledgerQuery.sortOrder
-      });
-      if (requestSequence !== ledgerLoadSequence) return;
-      ledgerEntries.value = result.items;
-      ledgerTotal.value = result.total;
-      ledgerResolved.value = true;
-    } catch (error) {
-      if (requestSequence !== ledgerLoadSequence) return;
-      ledgerError.value = getApiErrorMessage(error);
-    } finally {
-      if (requestSequence === ledgerLoadSequence) ledgerLoading.value = false;
-    }
+    if (activeTab.value !== 'ledger') return;
+    await recordsQuery.refresh();
   }
 
   function loadActiveTab() {
@@ -246,13 +237,13 @@ export function useTopupRecordsPage() {
 
   function handleTabChange() {
     syncRouteScope();
-    void loadActiveTab();
+    void recordsQuery.ensureFresh();
   }
 
   function handleSearch() {
     giftCardQuery.page = 1;
     ledgerQuery.page = 1;
-    void loadActiveTab();
+    void recordsQuery.ensureFresh();
   }
 
   function handleFilterChange() {
@@ -278,7 +269,7 @@ export function useTopupRecordsPage() {
       sortBy: 'createdAt',
       sortOrder: 'desc'
     });
-    void loadActiveTab();
+    void recordsQuery.ensureFresh();
   }
 
   function clearAccountScope() {
@@ -287,7 +278,7 @@ export function useTopupRecordsPage() {
     giftCardQuery.page = 1;
     ledgerQuery.page = 1;
     syncRouteScope();
-    void loadActiveTab();
+    void recordsQuery.ensureFresh();
   }
 
   function syncRouteScope() {
@@ -301,12 +292,20 @@ export function useTopupRecordsPage() {
 
   function handleGiftCardPageSizeChange() {
     giftCardQuery.page = 1;
-    void loadGiftCards();
+    void recordsQuery.ensureFresh();
   }
 
   function handleLedgerPageSizeChange() {
     ledgerQuery.page = 1;
-    void loadBalanceLedger();
+    void recordsQuery.ensureFresh();
+  }
+
+  function handleGiftCardPageChange() {
+    void recordsQuery.ensureFresh();
+  }
+
+  function handleLedgerPageChange() {
+    void recordsQuery.ensureFresh();
   }
 
   function handleGiftCardSortChange(sort: {
@@ -328,7 +327,7 @@ export function useTopupRecordsPage() {
         : 'statusChangedAt';
     giftCardQuery.sortOrder = sort.order === 'ascending' ? 'asc' : 'desc';
     giftCardQuery.page = 1;
-    void loadGiftCards();
+    void recordsQuery.ensureFresh();
   }
 
   function handleLedgerSortChange(sort: {
@@ -348,7 +347,7 @@ export function useTopupRecordsPage() {
         : 'createdAt';
     ledgerQuery.sortOrder = sort.order === 'ascending' ? 'asc' : 'desc';
     ledgerQuery.page = 1;
-    void loadBalanceLedger();
+    void recordsQuery.ensureFresh();
   }
 
   function openMetadataDrawer(giftCard: V2GiftCardRecord) {
@@ -408,7 +407,7 @@ export function useTopupRecordsPage() {
       );
       reversalDialogVisible.value = false;
       pendingReversal.value = null;
-      await Promise.all([loadGiftCards(), loadBalanceLedger()]);
+      await loadGiftCards();
     } catch (error) {
       ElMessage.error(getApiErrorMessage(error));
     } finally {
@@ -515,12 +514,6 @@ export function useTopupRecordsPage() {
     return typeof normalized === 'string' ? normalized.trim().slice(0, maximumLength) : '';
   }
 
-  const { isInitialLoading } = useV2ModuleRefresh({
-    moduleKey: 'topup-records',
-    scope: 'balance-records',
-    load: loadInitialData
-  });
-
   return {
     canAdjustBalance,
     activeTab,
@@ -559,6 +552,8 @@ export function useTopupRecordsPage() {
     clearAccountScope,
     handleGiftCardPageSizeChange,
     handleLedgerPageSizeChange,
+    handleGiftCardPageChange,
+    handleLedgerPageChange,
     handleGiftCardSortChange,
     handleLedgerSortChange,
     openMetadataDrawer,

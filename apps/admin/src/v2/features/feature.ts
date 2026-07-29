@@ -41,6 +41,7 @@ export interface V2FeatureManifest {
   permission?: string;
   kind: V2ModuleKind;
   loadingTier: V2QueryTier;
+  keepAlive?: boolean;
   filters: readonly V2FilterDefinition[];
   columns: readonly V2TableColumnDefinition[];
   loadView: V2ViewLoader;
