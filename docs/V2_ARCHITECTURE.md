@@ -604,9 +604,10 @@ GET /api/id-business-v2/renewals/workbench/filter-options
 ```
 
 两个接口都要求 `apple.renewal_task.view` 权限。默认查询条件由状态服务的
-`buildRenewalWorkbenchWhere` 生成，只包含到期时间不晚于服务端当前时间加 7 天的活动记录，以及
-显式已到期记录；取消、异常、无到期时间和 7 天以后的正常记录不会进入默认工作台。指定到期状态时，
-继续调用同一状态服务的 `buildWhere`，保证 1 小时、23 小时、7 天和已到期筛选互不重叠。
+到期规则与全局预警设置共同生成，只包含预警天数内即将到期的活动记录和已到期记录；预警默认 3 天，
+可设置为 1–365 天。取消、异常和无到期时间记录不会进入工作台。指定到期状态时继续调用同一状态
+服务的 `buildWhere`，保证 1 小时、23 小时、7 天和已到期筛选互不重叠；指定到期日期范围时则允许
+查看任意日期的活动或已到期记录。
 
 列表支持分页、排序、关键词、客户、业务、ID、到期状态和到期日期。关键词匹配订单号、客户名、业务
 名、脱敏 Apple ID 和脱敏客户网站账号。返回字段对应 Excel 工作台需要的排序、客户、ID账号、客户
@@ -617,6 +618,23 @@ Apple ID 密文、密码、礼品卡或幂等键。
 前端续费页直接调用上述接口，并提供桌面表格和移动列表。V2602 严格保持只读，不提供充值、开通、
 取消、人工标记成功或 Apple 官网动作入口；这些写操作必须分别等待 V2603 至 V2607 的真实事务、
 权限、执行证据和失败反馈完成后再开放。本任务不新增数据库表、字段或迁移。
+
+续费预警设置和顶部汇总接口为：
+
+```text
+GET   /api/id-business-v2/renewals/warning-settings
+PATCH /api/id-business-v2/renewals/warning-settings
+GET   /api/id-business-v2/renewals/warning-summary
+```
+
+读取接口要求 `apple.renewal_task.view`。修改设置同时要求 `apple.renewal_task.view`、
+`apple.renewal_task.update` 和 `notification.rule.manage`，只接受 1–365 的整数天数并写操作日志。
+设置复用 `notification_rules` 中事件码 `id_business_v2.renewal.due_warning` 的系统规则，不新增
+Schema 或迁移。`warning-summary` 只返回计数及最多 5 条脱敏预览，前端在应用壳挂载后读取，每
+60 秒和窗口重新聚焦时刷新；该汇总不是未读通知日志，也不触发 Telegram、邮件或其他外部发送。
+
+任意日期范围只放宽列表查看。页面对 7 天以后的记录禁用续费按钮，手工续费接口仍使用固定
+`buildRenewalWorkbenchWhere` 在服务端复核 7 天安全窗口，预警天数不会改变写操作权限或范围。
 
 ### 11.3 手工续费录单（当前方案）
 

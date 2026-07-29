@@ -175,15 +175,62 @@
           <div class="v2-notification">
             <button
               type="button"
-              aria-label="查看通知"
+              :aria-label="
+                renewalWarningCount
+                  ? `查看通知，当前 ${renewalWarningCount} 条续费提醒`
+                  : '查看通知'
+              "
               :aria-expanded="notificationOpen"
-              @click="notificationOpen = !notificationOpen"
+              @click="toggleNotification"
             >
               <el-icon><Bell /></el-icon>
+              <span v-if="renewalWarningCount" class="v2-notification__badge">
+                {{ renewalWarningCount > 99 ? '99+' : renewalWarningCount }}
+              </span>
             </button>
             <div v-if="notificationOpen" class="v2-notification__panel">
-              <strong>系统通知</strong>
-              <span>业务提醒会在对应工作台中显示。</span>
+              <header>
+                <strong>续费到期提醒</strong>
+                <small v-if="renewalWarningSummary">
+                  提前 {{ renewalWarningSummary.warningDays }} 天
+                </small>
+              </header>
+              <p v-if="!canViewRenewalWarnings">当前账号无权查看续费提醒。</p>
+              <p v-else-if="renewalWarningInitialLoading && !renewalWarningSummary">
+                正在读取提醒…
+              </p>
+              <template v-else-if="renewalWarningSummary">
+                <div class="v2-notification__counts">
+                  <span>
+                    <small>即将到期</small>
+                    <strong>{{ renewalWarningSummary.upcomingCount }}</strong>
+                  </span>
+                  <span>
+                    <small>已到期</small>
+                    <strong>{{ renewalWarningSummary.expiredCount }}</strong>
+                  </span>
+                </div>
+                <ul v-if="renewalWarningSummary.items.length">
+                  <li v-for="item in renewalWarningSummary.items" :key="item.id">
+                    <div>
+                      <strong>{{ item.customer.name }}</strong>
+                      <span>{{ item.account.appleIdMasked }} · {{ item.service.name }}</span>
+                    </div>
+                    <small :class="`is-${item.warningState}`">
+                      {{ item.warningState === 'expired' ? '已到期' : '即将到期' }}
+                      · {{ formatWarningDueAt(item.dueAt) }}
+                    </small>
+                  </li>
+                </ul>
+                <p v-else>当前没有续费到期提醒。</p>
+                <AppButton variant="primary" size="small" @click="openRenewalWarnings">
+                  打开续费操作台
+                </AppButton>
+              </template>
+              <p v-else>提醒暂时无法加载，请稍后重试。</p>
+              <small v-if="renewalWarningError" class="v2-notification__error">
+                刷新失败，已保留上次成功结果。
+              </small>
             </div>
           </div>
           <div class="v2-topbar__account">
@@ -268,6 +315,8 @@ import AppButton from '@/components/ui/AppButton.vue';
 import type { V2RoutePrefetchIntent } from '@/runtime/performance';
 import { useAuthStore } from '@/stores/auth';
 import { hasUserPermission } from '@/utils/permissions';
+import { idBusinessV2RenewalsApi } from '@/v2/api/renewals';
+import type { V2RenewalWarningSummary } from '@/v2/types/renewals';
 import { v2ModuleDefinitions, v2NavigationSections } from '@/v2/config/modules';
 import { getPreferredV2Theme, persistV2Theme, type V2Theme } from '@/v2/theme';
 import {
@@ -275,7 +324,7 @@ import {
   setV2RouteNavigationState,
   v2RouteNavigationState
 } from '@/v2/router/routes';
-import { clearV2QueryCache, v2QueryActivity } from '@/v2/composables/useV2Query';
+import { clearV2QueryCache, useV2Query, v2QueryActivity } from '@/v2/composables/useV2Query';
 import { createV2RoutePrefetchController } from '@/v2/runtime/routePrefetch';
 import '@/v2/styles/v2.css';
 
@@ -283,6 +332,7 @@ const V2_PAGE_CACHE_LIMIT = Math.max(
   1,
   v2ModuleDefinitions.filter((module) => 'keepAlive' in module && module.keepAlive === true).length
 );
+const RENEWAL_WARNING_REFRESH_EVENT = 'v2:renewal-warning-refresh';
 const route = useRoute();
 const router = useRouter();
 const authStore = useAuthStore();
@@ -320,6 +370,7 @@ const queryActivityLabel = computed(() => {
 });
 const scrollPositions = new Map<string, number>();
 let keyboardNavigation = false;
+let renewalWarningRefreshTimer: number | undefined;
 const visibleNavigationSections = computed(() =>
   v2NavigationSections
     .map((section) => ({
@@ -348,6 +399,19 @@ const operatorInitial = computed(() => authStore.displayName.trim().slice(0, 1) 
 const operatorRole = computed(() =>
   authStore.user?.roles?.includes('admin') ? '管理员' : '运营成员'
 );
+const canViewRenewalWarnings = computed(() =>
+  hasUserPermission(authStore.user, 'apple.renewal_task.view')
+);
+const renewalWarningQuery = useV2Query<V2RenewalWarningSummary>({
+  scope: 'renewal-warning-summary',
+  key: 'global',
+  tier: 'live',
+  query: ({ signal }) => idBusinessV2RenewalsApi.getWarningSummary({ signal })
+});
+const renewalWarningSummary = computed(() => renewalWarningQuery.data.value);
+const renewalWarningCount = computed(() => renewalWarningSummary.value?.totalCount ?? 0);
+const renewalWarningInitialLoading = computed(() => renewalWarningQuery.isInitialLoading.value);
+const renewalWarningError = computed(() => renewalWarningQuery.error.value);
 
 watch(
   () => route.fullPath,
@@ -438,6 +502,46 @@ function setTheme(theme: V2Theme) {
   persistV2Theme(theme);
 }
 
+function refreshRenewalWarnings(force = false) {
+  if (!canViewRenewalWarnings.value) return;
+  void (force ? renewalWarningQuery.refresh() : renewalWarningQuery.ensureFresh());
+}
+
+function handleWindowFocus() {
+  refreshRenewalWarnings();
+}
+
+function handleRenewalWarningRefresh() {
+  refreshRenewalWarnings(true);
+}
+
+function toggleNotification() {
+  notificationOpen.value = !notificationOpen.value;
+  if (notificationOpen.value) refreshRenewalWarnings(true);
+}
+
+async function openRenewalWarnings() {
+  notificationOpen.value = false;
+  const path = '/v2/workbench/renewals';
+  if (route.path !== path) {
+    beginNavigation(path);
+    await router.push(path);
+  }
+}
+
+function formatWarningDueAt(value: string | null) {
+  if (!value) return '-';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return '-';
+  return new Intl.DateTimeFormat('zh-CN', {
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false
+  }).format(date);
+}
+
 function handleKeydown(event: KeyboardEvent) {
   if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
     event.preventDefault();
@@ -484,9 +588,20 @@ async function logout() {
 
 onMounted(() => {
   window.addEventListener('keydown', handleKeydown);
+  window.addEventListener('focus', handleWindowFocus);
+  window.addEventListener(RENEWAL_WARNING_REFRESH_EVENT, handleRenewalWarningRefresh);
+  refreshRenewalWarnings();
+  renewalWarningRefreshTimer = window.setInterval(() => {
+    refreshRenewalWarnings(true);
+  }, 60_000);
 });
 onBeforeUnmount(() => {
   routePrefetch.dispose();
   window.removeEventListener('keydown', handleKeydown);
+  window.removeEventListener('focus', handleWindowFocus);
+  window.removeEventListener(RENEWAL_WARNING_REFRESH_EVENT, handleRenewalWarningRefresh);
+  if (renewalWarningRefreshTimer !== undefined) {
+    window.clearInterval(renewalWarningRefreshTimer);
+  }
 });
 </script>

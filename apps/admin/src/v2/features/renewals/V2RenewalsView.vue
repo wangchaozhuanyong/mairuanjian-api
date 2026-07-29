@@ -2,9 +2,9 @@
   <section class="v2-records-page">
     <V2StatusStrip
       :items="renewalStatusStripItems"
-      :active-key="query.dueStatus"
-      aria-label="当前页续费到期分布"
-      @select="selectDueStatus"
+      :active-key="activeWarningScope"
+      aria-label="续费到期预警汇总"
+      @select="selectWarningScope"
     />
 
     <section class="v2-records-toolbar v2-renewals-toolbar" aria-label="续费记录筛选">
@@ -16,20 +16,32 @@
         @keyup.enter="handleSearch"
         @clear="handleSearch"
       />
-      <el-select
-        v-model="query.dueStatus"
-        clearable
-        placeholder="全部到期状态"
-        aria-label="筛选到期状态"
-        @change="handleFilterChange"
-      >
-        <el-option
-          v-for="option in dueStatusOptions"
-          :key="option.value"
-          :label="option.label"
-          :value="option.value"
+      <div class="v2-renewal-time-filters">
+        <el-select
+          v-model="query.dueStatus"
+          clearable
+          placeholder="全部到期状态"
+          aria-label="筛选到期状态"
+          @change="handleTimeFilterChange"
+        >
+          <el-option
+            v-for="option in dueStatusOptions"
+            :key="option.value"
+            :label="option.label"
+            :value="option.value"
+          />
+        </el-select>
+        <el-date-picker
+          v-model="dueRange"
+          type="daterange"
+          value-format="YYYY-MM-DD"
+          range-separator="至"
+          start-placeholder="到期开始"
+          end-placeholder="到期结束"
+          aria-label="自行设定到期日期范围"
+          @change="handleTimeFilterChange"
         />
-      </el-select>
+      </div>
       <V2FilterDisclosure>
         <el-select
           v-model="query.customerId"
@@ -76,18 +88,17 @@
             :value="option.id"
           />
         </el-select>
-        <el-date-picker
-          v-model="dueRange"
-          type="daterange"
-          value-format="YYYY-MM-DD"
-          range-separator="至"
-          start-placeholder="到期开始"
-          end-placeholder="到期结束"
-          aria-label="筛选到期日期"
-          @change="handleFilterChange"
-        />
       </V2FilterDisclosure>
       <div class="v2-records-toolbar__actions">
+        <AppButton
+          v-if="canManageWarning"
+          variant="ghost"
+          title="设置续费提前预警天数"
+          @click="openWarningSettings"
+        >
+          <el-icon><Setting /></el-icon>
+          预警设置
+        </AppButton>
         <AppButton variant="ghost" :disabled="loading" title="刷新续费记录" @click="loadWorkbench">
           <el-icon><Refresh /></el-icon>
           刷新
@@ -117,12 +128,13 @@
           class="v2-records-table"
           :data="items"
           row-key="id"
+          :row-class-name="renewalRowClassName"
           @sort-change="handleSortChange"
         >
           <template #empty>
             <div class="v2-records-empty">
               <strong>暂无续费待办</strong>
-              <span>当前没有 7 天内到期或已经到期的开通记录</span>
+              <span>{{ emptyDescription }}</span>
             </div>
           </template>
 
@@ -159,23 +171,28 @@
           </el-table-column>
           <el-table-column label="状态" width="116" fixed="right">
             <template #default="{ row }">
-              <el-tag :type="statusType(row.status.code)" effect="plain">
-                {{ row.status.label }}
-              </el-tag>
+              <span class="v2-renewal-status">
+                <el-tag :type="statusType(row.status.code)" effect="plain">
+                  {{ row.status.label }}
+                </el-tag>
+                <span v-if="row.warningState === 'upcoming' && row.status.code === 'active'">
+                  预警
+                </span>
+              </span>
             </template>
           </el-table-column>
           <el-table-column label="操作" width="126" fixed="right">
             <template #default="{ row }">
               <el-tooltip
-                :disabled="!row.pendingLegacyOperation"
-                content="该 ID 还有旧任务待处理，需先关闭旧任务"
+                :disabled="!renewalActionDisabledReason(row)"
+                :content="renewalActionDisabledReason(row)"
               >
                 <span>
                   <AppButton
                     v-if="canRenew"
                     size="small"
                     variant="primary"
-                    :disabled="Boolean(row.pendingLegacyOperation)"
+                    :disabled="Boolean(row.pendingLegacyOperation) || !row.withinActionWindow"
                     title="录入续费订单"
                     @click="openRenewalDrawer(row)"
                   >
@@ -190,7 +207,15 @@
         </el-table>
 
         <div class="v2-records-mobile-list">
-          <article v-for="item in items" :key="item.id" class="v2-records-mobile-item">
+          <article
+            v-for="item in items"
+            :key="item.id"
+            class="v2-records-mobile-item"
+            :class="{
+              'is-renewal-warning': item.warningState === 'upcoming',
+              'is-renewal-expired': item.warningState === 'expired'
+            }"
+          >
             <header>
               <div>
                 <strong>{{ item.customer.name }}</strong>
@@ -224,8 +249,8 @@
                 v-if="canRenew"
                 size="small"
                 variant="primary"
-                :disabled="Boolean(item.pendingLegacyOperation)"
-                title="录入续费订单"
+                :disabled="Boolean(item.pendingLegacyOperation) || !item.withinActionWindow"
+                :title="renewalActionDisabledReason(item) || '录入续费订单'"
                 @click="openRenewalDrawer(item)"
               >
                 <el-icon><CirclePlus /></el-icon>
@@ -259,6 +284,67 @@
       </section>
     </V2AsyncRegion>
 
+    <el-dialog
+      v-model="warningSettingsVisible"
+      title="续费到期预警设置"
+      width="min(460px, 92vw)"
+      :close-on-click-modal="!warningSettingsSaving"
+      :close-on-press-escape="!warningSettingsSaving"
+    >
+      <section class="v2-renewal-warning-settings">
+        <el-alert
+          type="info"
+          :closable="false"
+          show-icon
+          title="此设置全局生效"
+          :description="`设为 ${warningDaysInput} 天后，工作台和右上角提醒会显示未来 ${warningDaysInput} 天内到期的记录；已到期记录会单独统计。`"
+        />
+        <p v-if="warningSettingsLoading" class="v2-renewal-warning-settings__state">
+          正在读取当前设置…
+        </p>
+        <el-alert
+          v-else-if="warningSettingsError"
+          type="error"
+          :closable="false"
+          show-icon
+          :title="warningSettingsError"
+        />
+        <label v-else>
+          <span>提前预警天数</span>
+          <el-input-number
+            v-model="warningDaysInput"
+            :min="warningSettings.minWarningDays"
+            :max="warningSettings.maxWarningDays"
+            :step="1"
+            step-strictly
+            controls-position="right"
+            aria-label="提前预警天数"
+          />
+        </label>
+        <small>
+          可设置 {{ warningSettings.minWarningDays }}–{{ warningSettings.maxWarningDays }} 天。
+          实际录入续费仍只允许处理 7 天内到期或已到期记录。
+        </small>
+      </section>
+      <template #footer>
+        <AppButton
+          variant="ghost"
+          :disabled="warningSettingsSaving"
+          @click="warningSettingsVisible = false"
+        >
+          取消
+        </AppButton>
+        <AppButton
+          variant="primary"
+          :loading="warningSettingsSaving"
+          :disabled="warningSettingsLoading || Boolean(warningSettingsError)"
+          @click="saveWarningSettings"
+        >
+          保存设置
+        </AppButton>
+      </template>
+    </el-dialog>
+
     <V2RenewalOrderDrawer
       v-model="drawerVisible"
       v-model:confirmation-visible="confirmationVisible"
@@ -290,7 +376,7 @@
 </template>
 
 <script setup lang="ts">
-import { CirclePlus, Refresh, Search } from '@element-plus/icons-vue';
+import { CirclePlus, Refresh, Search, Setting } from '@element-plus/icons-vue';
 import AppButton from '@/components/ui/AppButton.vue';
 import V2AsyncRegion from '@/v2/components/V2AsyncRegion.vue';
 import V2FilterDisclosure from '@/v2/components/V2FilterDisclosure.vue';
@@ -303,12 +389,19 @@ import '@/v2/styles/renewals.css';
 const {
   dueStatusOptions,
   canRenew,
+  canManageWarning,
   items,
   total,
   evaluatedAt,
   loading,
   listError,
   dueRange,
+  warningSettings,
+  warningSettingsVisible,
+  warningSettingsLoading,
+  warningSettingsSaving,
+  warningSettingsError,
+  warningDaysInput,
   filterOptions,
   options,
   optionsLoading,
@@ -325,17 +418,24 @@ const {
   balanceAfterPreview,
   canSubmitRenewal,
   renewalStatusStripItems,
+  activeWarningScope,
+  emptyDescription,
   confirmationMessage,
   hasLoadedOnce,
   isInitialLoading,
   loadWorkbench,
   handleSearch,
   handleFilterChange,
-  selectDueStatus,
+  handleTimeFilterChange,
+  selectWarningScope,
   handlePageSizeChange,
   handlePageChange,
   handleSortChange,
   openRenewalDrawer,
+  renewalActionDisabledReason,
+  renewalRowClassName,
+  openWarningSettings,
+  saveWarningSettings,
   handleRenewalOpenedAtChange,
   handleSettlementPlatformChange,
   openConfirmation,

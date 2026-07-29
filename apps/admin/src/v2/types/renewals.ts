@@ -7,6 +7,9 @@ export type V2RenewalDueStatus =
   | 'due_within_7_days'
   | 'expired';
 
+export type V2RenewalStatusCode = V2RenewalDueStatus | 'active';
+export type V2RenewalWarningState = 'upcoming' | 'expired';
+
 export interface V2RenewalWorkbenchItem {
   id: string;
   orderId: string;
@@ -39,11 +42,13 @@ export interface V2RenewalWorkbenchItem {
   openedAt: string;
   dueAt: string | null;
   status: {
-    code: V2RenewalDueStatus;
+    code: V2RenewalStatusCode;
     label: string;
     hoursRemaining: number | null;
     daysRemaining: number | null;
   };
+  warningState: V2RenewalWarningState | null;
+  withinActionWindow: boolean;
   pendingLegacyOperation: {
     id: string;
     operationType: 'topup' | 'open' | 'cancel';
@@ -60,11 +65,49 @@ export interface V2RenewalWorkbenchQuery extends V2PageQuery {
   dueStatus?: V2RenewalDueStatus | '';
   dueFrom?: string;
   dueTo?: string;
+  warningOnly?: boolean;
   sortBy?: 'customer' | 'account' | 'currentBalance' | 'service' | 'openedAt' | 'dueAt';
   sortOrder?: 'asc' | 'desc';
 }
 
 export interface V2RenewalWorkbenchResult extends PaginatedResult<V2RenewalWorkbenchItem> {
+  warningSummary: V2RenewalWarningCounts;
+  evaluatedAt: string;
+}
+
+export interface V2RenewalWarningCounts {
+  warningDays: number;
+  upcomingCount: number;
+  expiredCount: number;
+  totalCount: number;
+}
+
+export interface V2RenewalWarningSettings {
+  warningDays: number;
+  defaultWarningDays: number;
+  minWarningDays: number;
+  maxWarningDays: number;
+  updatedAt: string | null;
+}
+
+export interface V2RenewalWarningSummary extends V2RenewalWarningSettings, V2RenewalWarningCounts {
+  items: Array<{
+    id: string;
+    customer: {
+      id: string;
+      name: string;
+    };
+    account: {
+      id: string;
+      appleIdMasked: string;
+    };
+    service: {
+      id: string;
+      name: string;
+    };
+    dueAt: string | null;
+    warningState: V2RenewalWarningState;
+  }>;
   evaluatedAt: string;
 }
 
