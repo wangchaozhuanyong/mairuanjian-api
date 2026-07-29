@@ -16,6 +16,7 @@ const pagesHeaders = fileURLToPath(new URL('./dist-v2/_headers', import.meta.url
 
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, workspaceRoot, '');
+  const isCloudflareWorkersBuild = process.env.V2_BUILD_TARGET === 'cloudflare-workers';
   const apiProxyTarget =
     process.env.VITE_DEV_API_PROXY_TARGET ||
     env.VITE_DEV_API_PROXY_TARGET ||
@@ -72,7 +73,13 @@ export default defineConfig(({ mode }) => {
           if (existsSync(legacyPagesWorker)) {
             unlinkSync(legacyPagesWorker);
           }
-          writeFileSync(pagesRedirects, '/* /index.html 200\n', 'utf8');
+          if (isCloudflareWorkersBuild) {
+            if (existsSync(pagesRedirects)) {
+              unlinkSync(pagesRedirects);
+            }
+          } else {
+            writeFileSync(pagesRedirects, '/* /index.html 200\n', 'utf8');
+          }
           writeFileSync(
             pagesHeaders,
             [

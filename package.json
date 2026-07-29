@@ -17,7 +17,7 @@
     "dev:v2-admin": "npm run dev:v2 --workspace @apple-business/admin",
     "build": "npm run build --workspaces --if-present",
     "build:v2": "npm run build:v2 --workspace @apple-business/api && npm run build:v2 --workspace @apple-business/admin",
-    "build:cloudflare-free": "npm run prisma:generate --workspace @apple-business/api && npm run build:cloudflare --workspace @apple-business/api && npm run build:v2 --workspace @apple-business/admin",
+    "build:cloudflare-free": "npm run build --workspace @apple-business/shared && npm run prisma:generate --workspace @apple-business/api && npm run build:cloudflare --workspace @apple-business/api && V2_BUILD_TARGET=cloudflare-workers npm run build:v2 --workspace @apple-business/admin",
     "build:supabase-v2-api": "npm run prisma:generate --workspace @apple-business/api && npm run build:cloudflare --workspace @apple-business/api && node scripts/build-supabase-v2-api.mjs",
     "build:supabase-v2-api:perf": "npm run prisma:generate --workspace @apple-business/api && npm run build:cloudflare --workspace @apple-business/api && node scripts/build-supabase-v2-api.mjs --function-name=v2-api-perf",
     "supabase:local:migrate": "DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:54322/postgres?schema=public npm run prisma:migrate:deploy --workspace @apple-business/api",
