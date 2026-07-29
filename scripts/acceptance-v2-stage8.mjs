@@ -55,11 +55,10 @@ async function main() {
   let resultSummary = null;
 
   async function request(path, options = {}) {
-    const isFormData = options.body instanceof FormData;
     const response = await fetch(`${apiBaseUrl}${path}`, {
       ...options,
       headers: {
-        ...(!isFormData ? { 'content-type': 'application/json' } : {}),
+        'content-type': 'application/json',
         ...(token ? { authorization: `Bearer ${token}` } : {}),
         ...(options.headers ?? {})
       }
@@ -218,16 +217,16 @@ async function main() {
     objectIds.add(account.id);
 
     const giftCardCode = `V2508-${suffix}-CARD-3000`;
-    const creditForm = new FormData();
-    creditForm.set('code', giftCardCode);
-    creditForm.set('faceValue', '30');
-    creditForm.set('exchangeRate', '3');
-    creditForm.set('supplierOptionId', topupSupplier.id);
-    creditForm.set('idempotencyKey', `credit-${suffix}`);
-    creditForm.set('remark', 'Stage 8 开通记录验收余额');
     const credit = await api(`/id-business-v2/gift-cards/${account.id}/credits`, {
       method: 'POST',
-      body: creditForm
+      body: JSON.stringify({
+        code: giftCardCode,
+        faceValue: '30',
+        exchangeRate: '3',
+        supplierOptionId: topupSupplier.id,
+        idempotencyKey: `credit-${suffix}`,
+        remark: 'Stage 8 开通记录验收余额'
+      })
     });
     giftCardIds.push(credit.giftCard.id);
     objectIds.add(credit.giftCard.id);

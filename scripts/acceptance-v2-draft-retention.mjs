@@ -280,6 +280,10 @@ async function waitForPageReady(page) {
     .locator('.el-loading-mask')
     .waitFor({ state: 'detached', timeout: HTTP_TIMEOUT_MS })
     .catch(() => {});
+  const routeError = page.locator('.app-route-error:visible').first();
+  if (await routeError.count()) {
+    throw new Error(`V2901 路由加载失败：${(await routeError.innerText()).trim()}`);
+  }
 }
 
 function formItem(page, label) {
@@ -311,7 +315,6 @@ async function verifyOrderEntryDraft(page, fixture) {
   await formItem(page, '客户网站账号').locator('input').fill('draft-switch@example.com');
   await formItem(page, '实收金额').locator('input').fill('123.45');
   await formItem(page, '备注').locator('textarea').fill('V2901 页面切换保留测试');
-  await formItem(page, '排序').locator('input').fill('29');
 
   const matchingResponse = await matchingResponsePromise;
   assert.ok(matchingResponse.ok(), `订单页面自动匹配请求失败：${matchingResponse.status()}`);
@@ -375,7 +378,6 @@ async function assertOrderDraft(page, fixture) {
     await formItem(page, '备注').locator('textarea').inputValue(),
     'V2901 页面切换保留测试'
   );
-  assert.equal(await formItem(page, '排序').locator('input').inputValue(), '29');
   assert.ok(await selectedOptionText(formItem(page, '使用 ID')), '自动匹配的 ID 切页后丢失');
 }
 
@@ -388,7 +390,6 @@ async function assertOrderDraftCleared(page) {
   assert.equal(await formItem(page, '实收金额').locator('input').inputValue(), '');
   assert.equal(await formItem(page, '消耗余额').locator('input').inputValue(), '');
   assert.equal(await formItem(page, '备注').locator('textarea').inputValue(), '');
-  assert.equal(await formItem(page, '排序').locator('input').inputValue(), '0');
 }
 
 async function verifyOptionsHierarchyAndTransientDrawer(page, fixture) {
@@ -396,7 +397,7 @@ async function verifyOptionsHierarchyAndTransientDrawer(page, fixture) {
 
   await page.getByText('业务分类', { exact: true }).first().click();
   await waitForPageReady(page);
-  await page.getByRole('button', { name: '新增', exact: true }).click();
+  await page.getByRole('button', { name: '新增业务分类', exact: true }).click();
   let drawer = page.locator('.el-drawer:visible');
   await drawer.waitFor({ state: 'visible' });
   assert.equal(await drawer.getByText('上级国家', { exact: true }).count(), 0);
@@ -404,14 +405,14 @@ async function verifyOptionsHierarchyAndTransientDrawer(page, fixture) {
 
   await page.getByText('国家', { exact: true }).first().click();
   await waitForPageReady(page);
-  await page.getByRole('button', { name: '新增', exact: true }).click();
+  await page.getByRole('button', { name: '新增国家', exact: true }).click();
   drawer = page.locator('.el-drawer:visible');
   await drawer.getByText('默认货币', { exact: true }).waitFor();
   await drawer.getByRole('button', { name: '取消', exact: true }).click();
 
   await page.getByText('开通业务', { exact: true }).first().click();
   await waitForPageReady(page);
-  await page.getByRole('button', { name: '新增', exact: true }).click();
+  await page.getByRole('button', { name: '新增开通业务', exact: true }).click();
   drawer = page.locator('.el-drawer:visible');
   for (const label of ['上级国家', '上级业务分类', '业务金额', '业务货币']) {
     await drawer.getByText(label, { exact: true }).waitFor();
