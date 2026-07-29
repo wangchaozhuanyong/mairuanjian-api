@@ -6,6 +6,7 @@ import {
   IdBusinessV2ActivationStatusService,
   type IdBusinessV2ActivationDueStatus
 } from '../activations/public-api';
+import { IdBusinessV2RenewalWarningService } from './id-business-v2-renewal-warning.service';
 
 export type IdBusinessV2RenewalDueStatus = Extract<
   IdBusinessV2ActivationDueStatus,
@@ -20,6 +21,7 @@ export interface ListIdBusinessV2RenewalsQuery extends PaginationQuery {
   dueStatus?: string;
   dueFrom?: string;
   dueTo?: string;
+  warningOnly?: string;
   sortBy?: string;
   sortOrder?: string;
 }
@@ -101,15 +103,18 @@ type RenewalRecord = Prisma.IdBusinessV2ActivationGetPayload<{
 export class IdBusinessV2RenewalsService {
   constructor(
     private readonly prisma: PrismaService,
-    private readonly activationStatusService: IdBusinessV2ActivationStatusService
+    private readonly activationStatusService: IdBusinessV2ActivationStatusService,
+    private readonly renewalWarningService: IdBusinessV2RenewalWarningService
   ) {}
 
   async listWorkbench(query: ListIdBusinessV2RenewalsQuery) {
     const pagination = getPagination(query);
     const keyword = this.normalizeKeyword(query.keyword);
     const dueStatus = this.parseDueStatus(query.dueStatus);
+    const warningOnly = this.parseBooleanFlag(query.warningOnly, '仅看预警');
     const now = new Date();
     const dueDateRange = this.parseDateRange(query.dueFrom, query.dueTo);
+    const warningSettings = await this.renewalWarningService.getSettings();
     const dueCondition = dueStatus
       ? ({
           AND: [
@@ -121,14 +126,16 @@ export class IdBusinessV2RenewalsService {
             this.activationStatusService.buildWhere(dueStatus, now)
           ]
         } satisfies Prisma.IdBusinessV2ActivationWhereInput)
-      : this.activationStatusService.buildRenewalWorkbenchWhere(now);
-    const where: Prisma.IdBusinessV2ActivationWhereInput = {
+      : dueDateRange
+        ? this.renewalWarningService.buildAllDueWhere()
+        : warningOnly
+          ? this.renewalWarningService.buildUpcomingWarningWhere(now, warningSettings.warningDays)
+          : this.renewalWarningService.buildDefaultWorkbenchWhere(now, warningSettings.warningDays);
+    const baseWhere: Prisma.IdBusinessV2ActivationWhereInput = {
       customerId: this.normalizeOptionalUuid(query.customerId, '客户') ?? undefined,
       serviceOptionId: this.normalizeOptionalUuid(query.serviceOptionId, '业务') ?? undefined,
       accountId: this.normalizeOptionalUuid(query.accountId, '苹果 ID') ?? undefined,
-      dueAt: dueDateRange,
       AND: [
-        dueCondition,
         ...(keyword
           ? [
               {
@@ -161,8 +168,21 @@ export class IdBusinessV2RenewalsService {
           : [])
       ]
     };
+    const where: Prisma.IdBusinessV2ActivationWhereInput = {
+      AND: [
+        baseWhere,
+        dueCondition,
+        ...(dueDateRange
+          ? [
+              {
+                dueAt: dueDateRange
+              } satisfies Prisma.IdBusinessV2ActivationWhereInput
+            ]
+          : [])
+      ]
+    };
 
-    const [items, total] = await Promise.all([
+    const [items, total, warningCounts] = await Promise.all([
       this.prisma.idBusinessV2Activation.findMany({
         where,
         include: RENEWAL_INCLUDE,
@@ -170,20 +190,25 @@ export class IdBusinessV2RenewalsService {
         take: pagination.take,
         orderBy: this.buildOrderBy(query)
       }),
-      this.prisma.idBusinessV2Activation.count({ where })
+      this.prisma.idBusinessV2Activation.count({ where }),
+      this.renewalWarningService.getWarningCounts(baseWhere, now, warningSettings.warningDays)
     ]);
 
     return {
-      items: items.map((item) => this.toResponse(item, now)),
+      items: items.map((item) => this.toResponse(item, now, warningSettings.warningDays)),
       total,
       page: pagination.page,
       pageSize: pagination.pageSize,
+      warningSummary: {
+        warningDays: warningSettings.warningDays,
+        ...warningCounts
+      },
       evaluatedAt: now
     };
   }
 
   async listFilterOptions() {
-    const actionableWhere = this.activationStatusService.buildRenewalWorkbenchWhere(new Date());
+    const actionableWhere = this.renewalWarningService.buildAllDueWhere();
     const [customers, accounts, services] = await Promise.all([
       this.prisma.idBusinessV2Customer.findMany({
         where: {
@@ -263,6 +288,13 @@ export class IdBusinessV2RenewalsService {
     throw new BadRequestException('续费到期状态无效');
   }
 
+  private parseBooleanFlag(value: unknown, label: string) {
+    const normalized = this.normalizeNullableString(value);
+    if (!normalized || normalized === 'false') return false;
+    if (normalized === 'true') return true;
+    throw new BadRequestException(`${label}参数格式无效`);
+  }
+
   private parseDateRange(
     fromValue: unknown,
     toValue: unknown
@@ -317,13 +349,14 @@ export class IdBusinessV2RenewalsService {
     return String(value).trim() || null;
   }
 
-  private toResponse(item: RenewalRecord, evaluatedAt: Date) {
+  private toResponse(item: RenewalRecord, evaluatedAt: Date, warningDays: number) {
     const pendingOperation =
       item.renewalOperations.find((operation) =>
         ['waiting_worker', 'processing', 'waiting_verification', 'waiting_manual'].includes(
           operation.status
         )
       ) ?? null;
+    const status = this.activationStatusService.resolve(item.status, item.dueAt, evaluatedAt);
     return {
       id: item.id,
       orderId: item.orderId,
@@ -340,7 +373,14 @@ export class IdBusinessV2RenewalsService {
       maskedWebsiteAccount: item.order.websiteAccountMasked,
       openedAt: item.openedAt,
       dueAt: item.dueAt,
-      status: this.activationStatusService.resolve(item.status, item.dueAt, evaluatedAt),
+      status,
+      warningState: this.renewalWarningService.resolveWarningState(
+        item.status,
+        item.dueAt,
+        evaluatedAt,
+        warningDays
+      ),
+      withinActionWindow: status.code !== 'active',
       pendingLegacyOperation: pendingOperation,
       updatedAt: item.updatedAt
     };

@@ -16,10 +16,12 @@ import type {
   V2ManualRenewalOptions,
   V2RenewalDueStatus,
   V2RenewalFilterOptions,
+  V2RenewalStatusCode,
   V2RenewalWorkbenchItem,
   V2RenewalWorkbenchQuery,
   V2RenewalWorkbenchResult
 } from './contracts';
+import { useRenewalWarningSettings } from './useRenewalWarningSettings';
 
 const dueStatusOptions: Array<{ value: V2RenewalDueStatus; label: string }> = [
   { value: 'due_within_1_hour', label: '1小时内到期' },
@@ -48,6 +50,7 @@ interface RenewalsPageSnapshot {
 
 const RENEWALS_OPTIONS_SCOPE = 'renewals-options';
 const RENEWALS_OPTIONS_KEY = 'selectors';
+const RENEWAL_WARNING_REFRESH_EVENT = 'v2:renewal-warning-refresh';
 const EMPTY_FILTER_OPTIONS: V2RenewalFilterOptions = {
   customers: [],
   accounts: [],
@@ -66,6 +69,7 @@ export function useRenewalsPage() {
       hasUserPermission(authStore.user, 'apple.order.create')
   );
   const dueRange = ref<[string, string] | []>([]);
+  const warningOnly = ref(false);
   const refreshedManualOptions = ref<V2ManualRenewalOptions | null>(null);
   const optionsLoading = ref(false);
   const optionsError = ref('');
@@ -105,7 +109,8 @@ export function useRenewalsPage() {
       accountId: query.accountId || undefined,
       dueStatus: query.dueStatus || undefined,
       dueFrom: dueRange.value[0] || undefined,
-      dueTo: dueRange.value[1] || undefined
+      dueTo: dueRange.value[1] || undefined,
+      warningOnly: warningOnly.value || undefined
     };
   }
 
@@ -140,10 +145,39 @@ export function useRenewalsPage() {
       };
     }
   });
+  const {
+    canManageWarning,
+    warningSettings,
+    warningSettingsVisible,
+    warningSettingsLoading,
+    warningSettingsSaving,
+    warningSettingsError,
+    warningDaysInput,
+    openWarningSettings,
+    saveWarningSettings
+  } = useRenewalWarningSettings({
+    onSaved: async () => {
+      warningOnly.value = false;
+      query.dueStatus = '';
+      dueRange.value = [];
+      query.page = 1;
+      await renewalsQuery.refresh();
+    }
+  });
 
   const items = computed(() => renewalsQuery.data.value?.list.items ?? []);
   const total = computed(() => renewalsQuery.data.value?.list.total ?? 0);
   const evaluatedAt = computed(() => renewalsQuery.data.value?.list.evaluatedAt ?? '');
+  const warningSummary = computed(
+    () =>
+      renewalsQuery.data.value?.list.warningSummary ?? {
+        warningDays: warningSettings.warningDays,
+        upcomingCount: 0,
+        expiredCount: 0,
+        totalCount: 0
+      }
+  );
+  const warningDays = computed(() => warningSummary.value.warningDays);
   const filterOptions = computed(
     () => renewalsQuery.data.value?.options.filters ?? EMPTY_FILTER_OPTIONS
   );
@@ -198,6 +232,7 @@ export function useRenewalsPage() {
     if (
       !renewal ||
       renewal.pendingLegacyOperation ||
+      !renewal.withinActionWindow ||
       !form.serviceOptionId ||
       !form.openedAt ||
       !form.dueAt ||
@@ -224,22 +259,35 @@ export function useRenewalsPage() {
     );
   });
   const renewalStatusStripItems = computed<V2StatusStripItem[]>(() => {
-    const counts = new Map<V2RenewalDueStatus, number>();
-    for (const item of items.value) {
-      counts.set(item.status.code, (counts.get(item.status.code) ?? 0) + 1);
+    return [
+      {
+        key: 'warning',
+        label: `未来 ${warningDays.value} 天预警`,
+        count: warningSummary.value.upcomingCount,
+        tone: 'warning'
+      },
+      {
+        key: 'expired',
+        label: '已到期',
+        count: warningSummary.value.expiredCount,
+        tone: 'danger'
+      }
+    ];
+  });
+  const activeWarningScope = computed(() => {
+    if (warningOnly.value) return 'warning';
+    if (query.dueStatus === 'expired') return 'expired';
+    return '';
+  });
+  const emptyDescription = computed(() => {
+    if (dueRange.value.length) return '当前设定的到期日期范围内没有数据';
+    if (warningOnly.value) return `当前没有未来 ${warningDays.value} 天内到期的开通记录`;
+    if (query.dueStatus) {
+      return `当前没有“${
+        dueStatusOptions.find((option) => option.value === query.dueStatus)?.label ?? '所选状态'
+      }”记录`;
     }
-    const tones: Record<V2RenewalDueStatus, V2StatusStripItem['tone']> = {
-      due_within_1_hour: 'danger',
-      due_within_23_hours: 'warning',
-      due_within_7_days: 'primary',
-      expired: 'danger'
-    };
-    return dueStatusOptions.map((option) => ({
-      key: option.value,
-      label: option.value === 'expired' ? option.label : option.label.replace('到期', ''),
-      count: counts.get(option.value) ?? 0,
-      tone: tones[option.value]
-    }));
+    return `当前没有未来 ${warningDays.value} 天内到期或已经到期的开通记录`;
   });
   const confirmationMessage = computed(() => {
     const renewal = selectedRenewal.value;
@@ -301,9 +349,22 @@ export function useRenewalsPage() {
     loadCurrentWorkbench();
   }
 
-  function selectDueStatus(key: string) {
-    const dueStatus = key as V2RenewalDueStatus;
-    query.dueStatus = query.dueStatus === dueStatus ? '' : dueStatus;
+  function handleTimeFilterChange() {
+    warningOnly.value = false;
+    handleFilterChange();
+  }
+
+  function selectWarningScope(key: string) {
+    dueRange.value = [];
+    if (key === 'warning') {
+      const shouldEnable = !warningOnly.value;
+      warningOnly.value = shouldEnable;
+      query.dueStatus = '';
+    } else if (key === 'expired') {
+      const shouldClear = !warningOnly.value && query.dueStatus === 'expired';
+      warningOnly.value = false;
+      query.dueStatus = shouldClear ? '' : 'expired';
+    }
     handleFilterChange();
   }
 
@@ -334,7 +395,7 @@ export function useRenewalsPage() {
   }
 
   function openRenewalDrawer(renewal: V2RenewalWorkbenchItem) {
-    if (!canRenew.value || renewal.pendingLegacyOperation) return;
+    if (!canRenew.value || renewal.pendingLegacyOperation || !renewal.withinActionWindow) return;
     const now = new Date();
     now.setSeconds(0, 0);
     const sourceDueAt = renewal.dueAt ? new Date(renewal.dueAt) : now;
@@ -356,6 +417,18 @@ export function useRenewalsPage() {
     drawerVisible.value = true;
     confirmationVisible.value = false;
     if (!options.value.services.length || optionsError.value) void loadManualRenewalOptions();
+  }
+
+  function renewalActionDisabledReason(renewal: V2RenewalWorkbenchItem) {
+    if (renewal.pendingLegacyOperation) return '该 ID 还有旧任务待处理，需先关闭旧任务';
+    if (!renewal.withinActionWindow) return '可查看任意日期，但仅支持为 7 天内到期或已到期记录续费';
+    return '';
+  }
+
+  function renewalRowClassName({ row }: { row: V2RenewalWorkbenchItem }) {
+    if (row.warningState === 'expired') return 'is-renewal-expired';
+    if (row.warningState === 'upcoming') return 'is-renewal-warning';
+    return '';
   }
 
   function handleRenewalOpenedAtChange(openedAt: Date | null) {
@@ -407,6 +480,7 @@ export function useRenewalsPage() {
       confirmationVisible.value = false;
       drawerVisible.value = false;
       await loadWorkbench();
+      window.dispatchEvent(new Event(RENEWAL_WARNING_REFRESH_EVENT));
     } catch (error) {
       ElMessage.error(getApiErrorMessage(error));
     } finally {
@@ -457,7 +531,7 @@ export function useRenewalsPage() {
     }).format(date);
   }
 
-  function statusType(status: V2RenewalDueStatus) {
+  function statusType(status: V2RenewalStatusCode) {
     if (status === 'expired' || status === 'due_within_1_hour') return 'danger';
     if (status === 'due_within_23_hours') return 'warning';
     return 'info';
@@ -466,12 +540,19 @@ export function useRenewalsPage() {
   return {
     dueStatusOptions,
     canRenew,
+    canManageWarning,
     items,
     total,
     evaluatedAt,
     loading,
     listError,
     dueRange,
+    warningSettings,
+    warningSettingsVisible,
+    warningSettingsLoading,
+    warningSettingsSaving,
+    warningSettingsError,
+    warningDaysInput,
     filterOptions,
     options,
     optionsLoading,
@@ -488,17 +569,24 @@ export function useRenewalsPage() {
     balanceAfterPreview,
     canSubmitRenewal,
     renewalStatusStripItems,
+    activeWarningScope,
+    emptyDescription,
     confirmationMessage,
     hasLoadedOnce,
     isInitialLoading,
     loadWorkbench,
     handleSearch,
     handleFilterChange,
-    selectDueStatus,
+    handleTimeFilterChange,
+    selectWarningScope,
     handlePageSizeChange,
     handlePageChange,
     handleSortChange,
     openRenewalDrawer,
+    renewalActionDisabledReason,
+    renewalRowClassName,
+    openWarningSettings,
+    saveWarningSettings,
     handleRenewalOpenedAtChange,
     handleSettlementPlatformChange,
     openConfirmation,

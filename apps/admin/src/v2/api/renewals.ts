@@ -5,6 +5,8 @@ import type {
   V2ManualRenewalPayload,
   V2ManualRenewalResult,
   V2RenewalFilterOptions,
+  V2RenewalWarningSettings,
+  V2RenewalWarningSummary,
   V2RenewalWorkbenchQuery,
   V2RenewalWorkbenchResult
 } from '@/v2/types/renewals';
@@ -43,6 +45,30 @@ export const idBusinessV2RenewalsApi = {
       http.get('/id-business-v2/renewals/workbench/manual-renewal-options')
     );
   },
+  getWarningSettings(options: ApiRequestOptions = {}) {
+    return request<V2RenewalWarningSettings>(
+      http.get('/id-business-v2/renewals/warning-settings', {
+        signal: options.signal
+      })
+    );
+  },
+  updateWarningSettings(warningDays: number) {
+    return withV2QueryInvalidation(
+      request<V2RenewalWarningSettings>(
+        http.patch('/id-business-v2/renewals/warning-settings', {
+          warningDays
+        })
+      ),
+      ['renewals', 'renewal-warning-settings', 'renewal-warning-summary']
+    );
+  },
+  getWarningSummary(options: ApiRequestOptions = {}) {
+    return request<V2RenewalWarningSummary>(
+      http.get('/id-business-v2/renewals/warning-summary', {
+        signal: options.signal
+      })
+    );
+  },
   createManualRenewal(activationId: string, payload: V2ManualRenewalPayload) {
     return withV2QueryInvalidation(
       request<V2ManualRenewalResult>(
@@ -55,7 +81,8 @@ export const idBusinessV2RenewalsApi = {
         'balances',
         'balance-records',
         'activations',
-        'order-entry-options'
+        'order-entry-options',
+        'renewal-warning-summary'
       ]
     );
   }

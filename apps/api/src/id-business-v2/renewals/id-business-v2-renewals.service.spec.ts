@@ -2,6 +2,7 @@ import { BadRequestException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { IdBusinessV2ActivationStatusService } from '../activations/public-api';
+import { IdBusinessV2RenewalWarningService } from './id-business-v2-renewal-warning.service';
 import { IdBusinessV2RenewalsService } from './id-business-v2-renewals.service';
 
 const customerId = '11111111-1111-4111-8111-111111111111';
@@ -73,10 +74,14 @@ describe('IdBusinessV2RenewalsService', () => {
     },
     idBusinessV2Option: {
       findMany: vi.fn()
+    },
+    notificationRule: {
+      findUnique: vi.fn()
     }
   };
   const statusService = new IdBusinessV2ActivationStatusService();
-  const service = new IdBusinessV2RenewalsService(prisma as never, statusService);
+  const warningService = new IdBusinessV2RenewalWarningService(prisma as never);
+  const service = new IdBusinessV2RenewalsService(prisma as never, statusService, warningService);
 
   beforeEach(() => {
     vi.clearAllMocks();
@@ -84,6 +89,7 @@ describe('IdBusinessV2RenewalsService', () => {
     vi.setSystemTime(now);
     prisma.idBusinessV2Activation.findMany.mockResolvedValue([makeRenewal()]);
     prisma.idBusinessV2Activation.count.mockResolvedValue(1);
+    prisma.notificationRule.findUnique.mockResolvedValue(null);
     prisma.idBusinessV2Customer.findMany.mockResolvedValue([{ id: customerId, name: '测试客户' }]);
     prisma.idBusinessV2Account.findMany.mockResolvedValue([
       { id: accountId, appleIdMasked: 'us***@example.com' }
@@ -127,9 +133,17 @@ describe('IdBusinessV2RenewalsService', () => {
           status: {
             code: 'due_within_23_hours',
             label: '23小时内到期'
-          }
+          },
+          warningState: 'upcoming',
+          withinActionWindow: true
         }
-      ]
+      ],
+      warningSummary: {
+        warningDays: 3,
+        upcomingCount: 1,
+        expiredCount: 1,
+        totalCount: 2
+      }
     });
     expect(JSON.stringify(result)).not.toContain('Encrypted');
     expect(JSON.stringify(result)).not.toContain('Hash');
@@ -184,7 +198,7 @@ describe('IdBusinessV2RenewalsService', () => {
     expect(JSON.stringify(result)).not.toContain('workerMessage');
   });
 
-  it('defaults to due within seven days or expired and applies pagination and sorting', async () => {
+  it('defaults to the configured warning window or expired and applies pagination and sorting', async () => {
     await service.listWorkbench({
       page: '2',
       pageSize: '10',
@@ -196,7 +210,7 @@ describe('IdBusinessV2RenewalsService', () => {
     expect(call.skip).toBe(10);
     expect(call.take).toBe(10);
     expect(call.orderBy).toEqual([{ account: { currentBalance: 'desc' } }, { id: 'asc' }]);
-    expect(call.where.AND[0]).toEqual({
+    expect(call.where.AND[1]).toEqual({
       AND: [
         {
           renewedBy: {
@@ -210,7 +224,7 @@ describe('IdBusinessV2RenewalsService', () => {
               status: 'active',
               dueAt: {
                 not: null,
-                lte: new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000)
+                lte: new Date(now.getTime() + 3 * 24 * 60 * 60 * 1000)
               }
             }
           ]
@@ -231,18 +245,14 @@ describe('IdBusinessV2RenewalsService', () => {
     });
 
     const call = prisma.idBusinessV2Activation.findMany.mock.calls[0]?.[0];
-    expect(call.where).toEqual(
+    expect(call.where.AND[0]).toEqual(
       expect.objectContaining({
         customerId,
         accountId,
-        serviceOptionId,
-        dueAt: {
-          gte: new Date('2026-07-26T00:00:00.000Z'),
-          lte: new Date('2026-07-27T23:59:59.999Z')
-        }
+        serviceOptionId
       })
     );
-    expect(call.where.AND[0]).toEqual({
+    expect(call.where.AND[1]).toEqual({
       AND: [
         {
           renewedBy: {
@@ -258,7 +268,82 @@ describe('IdBusinessV2RenewalsService', () => {
         }
       ]
     });
-    expect(call.where.AND[1].OR).toHaveLength(5);
+    expect(call.where.AND[0].AND[0].OR).toHaveLength(5);
+    expect(call.where.AND[2]).toEqual({
+      dueAt: {
+        gte: new Date('2026-07-26T00:00:00.000Z'),
+        lte: new Date('2026-07-27T23:59:59.999Z')
+      }
+    });
+  });
+
+  it('allows an arbitrary date range for viewing without widening the seven-day action window', async () => {
+    prisma.idBusinessV2Activation.findMany.mockResolvedValueOnce([
+      {
+        ...makeRenewal(),
+        dueAt: new Date('2026-08-05T12:00:00.000Z')
+      }
+    ]);
+
+    const result = await service.listWorkbench({
+      dueFrom: '2026-08-01',
+      dueTo: '2026-08-10'
+    });
+
+    const call = prisma.idBusinessV2Activation.findMany.mock.calls[0]?.[0];
+    expect(call.where.AND[1]).toEqual({
+      AND: [
+        {
+          renewedBy: {
+            is: null
+          }
+        },
+        {
+          OR: [
+            { status: 'expired' },
+            {
+              status: 'active',
+              dueAt: {
+                not: null
+              }
+            }
+          ]
+        }
+      ]
+    });
+    expect(result.items[0]).toMatchObject({
+      status: {
+        code: 'active',
+        label: '正常'
+      },
+      warningState: null,
+      withinActionWindow: false
+    });
+  });
+
+  it('supports an upcoming-warning-only filter and rejects malformed flags', async () => {
+    await service.listWorkbench({ warningOnly: 'true' });
+
+    const call = prisma.idBusinessV2Activation.findMany.mock.calls[0]?.[0];
+    expect(call.where.AND[1]).toEqual({
+      AND: [
+        {
+          renewedBy: {
+            is: null
+          }
+        },
+        {
+          status: 'active',
+          dueAt: {
+            gt: now,
+            lte: new Date(now.getTime() + 3 * 24 * 60 * 60 * 1000)
+          }
+        }
+      ]
+    });
+    await expect(service.listWorkbench({ warningOnly: 'yes' })).rejects.toBeInstanceOf(
+      BadRequestException
+    );
   });
 
   it('returns only masked filter options linked to actionable renewals', async () => {
