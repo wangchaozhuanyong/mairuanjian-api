@@ -2,7 +2,7 @@ import { ConflictException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import type { IdBusinessV2Order } from '@prisma/client';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { IdBusinessV2BalanceCalculatorService } from '../balances/id-business-v2-balance-calculator.service';
+import { IdBusinessV2BalanceCalculatorService } from '../balances/public-api';
 import { IdBusinessV2OrderLifecycleService } from './id-business-v2-order-lifecycle.service';
 
 const orderId = '11111111-1111-4111-8111-111111111111';

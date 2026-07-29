@@ -8,24 +8,19 @@ import { Prisma as PrismaNamespace } from '@prisma/client';
 import type { Prisma } from '@prisma/client';
 import type { AuthenticatedUser } from '../../auth/auth.types';
 import { PrismaService } from '../../common/prisma/prisma.service';
-import { IdBusinessV2ActivationStatusService } from '../activations/id-business-v2-activation-status.service';
-import { IdBusinessV2BalanceCalculatorService } from '../balances/id-business-v2-balance-calculator.service';
-import { IdBusinessV2OrderEntryService } from '../orders/id-business-v2-order-entry.service';
-import { IdBusinessV2OrdersService } from '../orders/id-business-v2-orders.service';
+import { IdBusinessV2ActivationStatusService } from '../activations/public-api';
+import { IdBusinessV2BalanceCalculatorService } from '../balances/public-api';
+import { IdBusinessV2OrderEntryService, IdBusinessV2OrdersService } from '../orders/public-api';
 import type { CreateIdBusinessV2ManualRenewalDto } from './dto/create-id-business-v2-manual-renewal.dto';
 import { ACTIVE_RENEWAL_OPERATION_STATUSES } from './id-business-v2-renewal-operation.constants';
-
-interface NormalizedManualRenewal {
-  serviceOptionId: string;
-  settlementPlatformOptionId: string | null;
-  platformOrderNo: string | null;
-  receivedAmount: PrismaNamespace.Decimal;
-  balanceAmount: PrismaNamespace.Decimal;
-  openedAt: Date;
-  dueAt: Date;
-  idempotencyKey: string;
-  remark: string | null;
-}
+import {
+  buildManualRenewalReplayResult,
+  isUniqueConstraintError,
+  MANUAL_RENEWAL_REPLAY_INCLUDE,
+  normalizeManualRenewalInput,
+  normalizeUuid,
+  toManualRenewalLedgerResponse
+} from './id-business-v2-manual-renewal-support';
 
 interface LockedAccount {
   id: string;
@@ -34,28 +29,8 @@ interface LockedAccount {
   purchaseCost: PrismaNamespace.Decimal;
 }
 
-const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-const IDEMPOTENCY_KEY_PATTERN = /^[A-Za-z0-9._:-]{8,100}$/;
-const DECIMAL_PATTERN = /^\d+(\.\d{1,4})?$/;
 const MAX_AMOUNT = new PrismaNamespace.Decimal('99999999999999.9999');
 const ROUNDING_MODE = PrismaNamespace.Decimal.ROUND_HALF_UP;
-
-const REPLAY_INCLUDE = {
-  activation: true,
-  balanceLedger: {
-    where: {
-      entryType: 'order_consumption' as const
-    },
-    take: 1,
-    orderBy: {
-      createdAt: 'asc' as const
-    }
-  }
-} satisfies Prisma.IdBusinessV2OrderInclude;
-
-type ReplayOrder = Prisma.IdBusinessV2OrderGetPayload<{
-  include: typeof REPLAY_INCLUDE;
-}>;
 
 @Injectable()
 export class IdBusinessV2ManualRenewalService {
@@ -159,8 +134,8 @@ export class IdBusinessV2ManualRenewalService {
     dto: CreateIdBusinessV2ManualRenewalDto,
     operator?: AuthenticatedUser
   ) {
-    const activationId = this.normalizeUuid(activationIdValue, '续费记录');
-    const input = this.normalizeInput(activationId, dto);
+    const activationId = normalizeUuid(activationIdValue, '续费记录');
+    const input = normalizeManualRenewalInput(activationId, dto);
     let result: {
       orderId: string;
       activation: {
@@ -197,10 +172,10 @@ export class IdBusinessV2ManualRenewalService {
           where: {
             idempotencyKey: input.idempotencyKey
           },
-          include: REPLAY_INCLUDE
+          include: MANUAL_RENEWAL_REPLAY_INCLUDE
         });
         if (replay) {
-          return this.buildReplayResult(replay, input);
+          return buildManualRenewalReplayResult(replay, input);
         }
 
         await this.lockActivation(tx, activationId);
@@ -518,23 +493,23 @@ export class IdBusinessV2ManualRenewalService {
         };
       });
     } catch (error) {
-      if (!this.isUniqueConstraintError(error)) throw error;
+      if (!isUniqueConstraintError(error)) throw error;
       const replay = await this.prisma.idBusinessV2Order.findUnique({
         where: {
           idempotencyKey: input.idempotencyKey
         },
-        include: REPLAY_INCLUDE
+        include: MANUAL_RENEWAL_REPLAY_INCLUDE
       });
       if (!replay) {
         throw new ConflictException('平台订单号已存在或续费刚被其他请求处理，请刷新后核对');
       }
-      result = this.buildReplayResult(replay, input);
+      result = buildManualRenewalReplayResult(replay, input);
     }
 
     return {
       order: await this.ordersService.get(result.orderId),
       activation: result.activation,
-      ledgerEntry: this.toLedgerResponse(result.ledgerEntry),
+      ledgerEntry: toManualRenewalLedgerResponse(result.ledgerEntry),
       balance: {
         before: result.ledgerEntry.balanceBefore.toString(),
         consumed: result.ledgerEntry.balanceAmount.toString(),
@@ -556,58 +531,6 @@ export class IdBusinessV2ManualRenewalService {
         nextStep: 'completed' as const
       }
     };
-  }
-
-  private buildReplayResult(order: ReplayOrder, input: NormalizedManualRenewal) {
-    const activation = order.activation;
-    const ledgerEntry = order.balanceLedger[0];
-    this.assertReplayMatches(order, activation, ledgerEntry, input);
-    return {
-      orderId: order.id,
-      activation: activation!,
-      ledgerEntry: ledgerEntry!,
-      profitAmount: order.profitAmount!,
-      idempotentReplay: true
-    };
-  }
-
-  private assertReplayMatches(
-    order: ReplayOrder,
-    activation: ReplayOrder['activation'],
-    ledgerEntry: ReplayOrder['balanceLedger'][number] | undefined,
-    input: NormalizedManualRenewal
-  ) {
-    const commonFieldsMatch =
-      order.serviceOptionId === input.serviceOptionId &&
-      order.settlementPlatformOptionId === input.settlementPlatformOptionId &&
-      order.platformOrderNo === input.platformOrderNo &&
-      order.receivedAmount.equals(input.receivedAmount) &&
-      order.balanceAmount.equals(input.balanceAmount) &&
-      order.openedAt?.getTime() === input.openedAt.getTime() &&
-      order.dueAt?.getTime() === input.dueAt.getTime() &&
-      order.remark === input.remark;
-    const completionEvidenceValid =
-      order.status === 'completed' &&
-      !order.deletedAt &&
-      order.profitAmount !== null &&
-      activation !== null &&
-      activation.orderId === order.id &&
-      activation.customerId === order.customerId &&
-      activation.accountId === order.accountId &&
-      activation.serviceOptionId === order.serviceOptionId &&
-      ledgerEntry !== undefined &&
-      ledgerEntry.orderId === order.id &&
-      ledgerEntry.accountId === order.accountId &&
-      ledgerEntry.entryType === 'order_consumption' &&
-      ledgerEntry.direction === 'debit' &&
-      ledgerEntry.balanceAmount.equals(order.balanceAmount) &&
-      ledgerEntry.costAmount.equals(order.balanceCostAmount);
-    if (!commonFieldsMatch) {
-      throw new ConflictException('幂等键已用于其他手工续费内容，请刷新后重新提交');
-    }
-    if (!completionEvidenceValid) {
-      throw new ConflictException('续费订单缺少完整扣款或开通证据，请人工核对');
-    }
   }
 
   private async lockActivation(tx: Prisma.TransactionClient, activationId: string) {
@@ -640,138 +563,5 @@ export class IdBusinessV2ManualRenewalService {
       throw new ConflictException('ID 不存在、已停用或已删除');
     }
     return rows[0];
-  }
-
-  private normalizeInput(
-    activationId: string,
-    dto: CreateIdBusinessV2ManualRenewalDto
-  ): NormalizedManualRenewal {
-    const serviceOptionId = this.normalizeUuid(dto.serviceOptionId, '续费业务');
-    const settlementPlatformOptionId = this.normalizeOptionalUuid(
-      dto.settlementPlatformOptionId,
-      '结算平台'
-    );
-    const platformOrderNo = this.normalizeOptionalString(dto.platformOrderNo, '平台订单号', 160);
-    if (platformOrderNo && !settlementPlatformOptionId) {
-      throw new BadRequestException('填写平台订单号时必须选择结算平台');
-    }
-    const receivedAmount = this.normalizeAmount(dto.receivedAmount, '实收金额', true);
-    const balanceAmount = this.normalizeAmount(dto.balanceAmount, '消耗余额', false);
-    const openedAt = this.normalizeDate(dto.openedAt, '续费开始时间');
-    const dueAt = this.normalizeDate(dto.dueAt, '续费到期时间');
-    if (dueAt.getTime() <= openedAt.getTime()) {
-      throw new BadRequestException('续费到期时间必须晚于开始时间');
-    }
-    if (dueAt.getTime() <= Date.now()) {
-      throw new BadRequestException('续费到期时间必须晚于当前时间');
-    }
-    return {
-      serviceOptionId,
-      settlementPlatformOptionId,
-      platformOrderNo,
-      receivedAmount,
-      balanceAmount,
-      openedAt,
-      dueAt,
-      idempotencyKey: `manual_renewal:${activationId}:${this.normalizeIdempotencyKey(dto.idempotencyKey)}`,
-      remark: this.normalizeOptionalString(dto.remark, '备注', 2000)
-    };
-  }
-
-  private normalizeUuid(value: unknown, label: string) {
-    const normalized = typeof value === 'string' ? value.trim() : '';
-    if (!UUID_PATTERN.test(normalized)) {
-      throw new BadRequestException(`${label}格式无效`);
-    }
-    return normalized;
-  }
-
-  private normalizeOptionalUuid(value: unknown, label: string) {
-    if (value === undefined || value === null || value === '') return null;
-    return this.normalizeUuid(value, label);
-  }
-
-  private normalizeOptionalString(value: unknown, label: string, maxLength: number) {
-    if (value === undefined || value === null) return null;
-    if (typeof value !== 'string' && typeof value !== 'number') {
-      throw new BadRequestException(`${label}格式无效`);
-    }
-    const normalized = String(value).trim();
-    if (normalized.length > maxLength) {
-      throw new BadRequestException(`${label}不能超过 ${maxLength} 个字符`);
-    }
-    return normalized || null;
-  }
-
-  private normalizeAmount(value: unknown, label: string, allowZero: boolean) {
-    const normalized =
-      typeof value === 'string' || typeof value === 'number' ? String(value).trim() : '';
-    if (!DECIMAL_PATTERN.test(normalized)) {
-      throw new BadRequestException(`${label}必须是最多 4 位小数的非负数`);
-    }
-    const amount = new PrismaNamespace.Decimal(normalized);
-    if ((!allowZero && amount.lessThanOrEqualTo(0)) || (allowZero && amount.lessThan(0))) {
-      throw new BadRequestException(`${label}${allowZero ? '不能为负数' : '必须大于 0'}`);
-    }
-    if (amount.greaterThan(MAX_AMOUNT)) {
-      throw new BadRequestException(`${label}数值过大`);
-    }
-    return amount;
-  }
-
-  private normalizeDate(value: unknown, label: string) {
-    if (typeof value !== 'string' || !value.trim()) {
-      throw new BadRequestException(`${label}不能为空`);
-    }
-    const date = new Date(value);
-    if (Number.isNaN(date.getTime())) {
-      throw new BadRequestException(`${label}格式无效`);
-    }
-    return date;
-  }
-
-  private normalizeIdempotencyKey(value: unknown) {
-    const normalized = typeof value === 'string' ? value.trim() : '';
-    if (!IDEMPOTENCY_KEY_PATTERN.test(normalized)) {
-      throw new BadRequestException('幂等键必须是 8 至 100 位字母、数字或 ._:-');
-    }
-    return normalized;
-  }
-
-  private toLedgerResponse(entry: {
-    id: string;
-    accountId: string;
-    balanceAmount: PrismaNamespace.Decimal;
-    costAmount: PrismaNamespace.Decimal;
-    balanceBefore: PrismaNamespace.Decimal;
-    balanceAfter: PrismaNamespace.Decimal;
-    costBefore: PrismaNamespace.Decimal;
-    costAfter: PrismaNamespace.Decimal;
-    averageCostBefore: PrismaNamespace.Decimal;
-    averageCostAfter: PrismaNamespace.Decimal;
-    createdAt: Date;
-  }) {
-    return {
-      id: entry.id,
-      accountId: entry.accountId,
-      balanceAmount: entry.balanceAmount.toString(),
-      costAmount: entry.costAmount.toString(),
-      balanceBefore: entry.balanceBefore.toString(),
-      balanceAfter: entry.balanceAfter.toString(),
-      costBefore: entry.costBefore.toString(),
-      costAfter: entry.costAfter.toString(),
-      averageCostBefore: entry.averageCostBefore.toString(),
-      averageCostAfter: entry.averageCostAfter.toString(),
-      createdAt: entry.createdAt
-    };
-  }
-
-  private isUniqueConstraintError(error: unknown) {
-    return (
-      typeof error === 'object' &&
-      error !== null &&
-      'code' in error &&
-      (error as { code?: unknown }).code === 'P2002'
-    );
   }
 }

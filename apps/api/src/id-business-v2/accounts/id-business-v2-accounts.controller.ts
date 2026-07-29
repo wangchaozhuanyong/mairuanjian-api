@@ -16,7 +16,7 @@ import type { CreateIdBusinessV2AccountDto } from './dto/create-id-business-v2-a
 import type { ImportIdBusinessV2AccountsDto } from './dto/import-id-business-v2-accounts.dto';
 import type { RevealIdBusinessV2AccountSecretDto } from './dto/reveal-id-business-v2-account-secret.dto';
 import type { UpdateIdBusinessV2AccountDto } from './dto/update-id-business-v2-account.dto';
-import { IdBusinessV2OptionsService } from '../options/id-business-v2-options.service';
+import { IdBusinessV2OptionsService } from '../options/public-api';
 import { IdBusinessV2AccountsService } from './id-business-v2-accounts.service';
 
 interface RequestWithAuditMeta {

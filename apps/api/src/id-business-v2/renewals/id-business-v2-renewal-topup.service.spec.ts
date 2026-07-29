@@ -1,7 +1,7 @@
 import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { IdBusinessV2ActivationStatusService } from '../activations/id-business-v2-activation-status.service';
+import { IdBusinessV2ActivationStatusService } from '../activations/public-api';
 import { IdBusinessV2RenewalTopupService } from './id-business-v2-renewal-topup.service';
 
 const activationId = '11111111-1111-4111-8111-111111111111';

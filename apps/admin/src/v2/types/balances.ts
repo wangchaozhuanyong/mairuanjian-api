@@ -1,3 +1,4 @@
+import type { PaginatedResult, V2PageQuery } from '@apple-business/shared';
 import type { V2OptionSelector } from './options';
 
 export type V2TopupBalancePreset = '' | 'zero' | 'positive_under_20' | 'custom';
@@ -34,17 +35,11 @@ export interface V2TopupWorkbenchItem {
   serviceDataAvailable: true;
 }
 
-export interface V2TopupWorkbenchListResult {
-  items: V2TopupWorkbenchItem[];
-  total: number;
-  page: number;
-  pageSize: number;
+export interface V2TopupWorkbenchListResult extends PaginatedResult<V2TopupWorkbenchItem> {
   evaluatedAt: string;
 }
 
-export interface V2TopupWorkbenchListQuery {
-  page?: number;
-  pageSize?: number;
+export interface V2TopupWorkbenchListQuery extends V2PageQuery {
   countryOptionId?: string;
   balancePreset?: Exclude<V2TopupBalancePreset, ''>;
   balanceMin?: string;
@@ -231,9 +226,7 @@ export interface V2GiftCardRecord {
   updatedAt: string;
 }
 
-export interface V2GiftCardRecordListQuery {
-  page?: number;
-  pageSize?: number;
+export interface V2GiftCardRecordListQuery extends V2PageQuery {
   keyword?: string;
   accountId?: string;
   countryOptionId?: string;
@@ -245,12 +238,7 @@ export interface V2GiftCardRecordListQuery {
   sortOrder?: 'asc' | 'desc';
 }
 
-export interface V2GiftCardRecordListResult {
-  items: V2GiftCardRecord[];
-  total: number;
-  page: number;
-  pageSize: number;
-}
+export type V2GiftCardRecordListResult = PaginatedResult<V2GiftCardRecord>;
 
 export interface V2GiftCardMetadataPayload {
   supplierOptionId?: string | null;
@@ -320,9 +308,7 @@ export interface V2BalanceLedgerRecord {
   createdAt: string;
 }
 
-export interface V2BalanceLedgerListQuery {
-  page?: number;
-  pageSize?: number;
+export interface V2BalanceLedgerListQuery extends V2PageQuery {
   keyword?: string;
   accountId?: string;
   countryOptionId?: string;
@@ -334,9 +320,4 @@ export interface V2BalanceLedgerListQuery {
   sortOrder?: 'asc' | 'desc';
 }
 
-export interface V2BalanceLedgerListResult {
-  items: V2BalanceLedgerRecord[];
-  total: number;
-  page: number;
-  pageSize: number;
-}
+export type V2BalanceLedgerListResult = PaginatedResult<V2BalanceLedgerRecord>;

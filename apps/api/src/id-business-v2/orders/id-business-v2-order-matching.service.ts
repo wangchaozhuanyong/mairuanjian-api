@@ -2,7 +2,7 @@ import { BadRequestException, Injectable } from '@nestjs/common';
 import { Prisma as PrismaNamespace } from '@prisma/client';
 import type { Prisma } from '@prisma/client';
 import { PrismaService } from '../../common/prisma/prisma.service';
-import { IdBusinessV2BalanceCalculatorService } from '../balances/id-business-v2-balance-calculator.service';
+import { IdBusinessV2BalanceCalculatorService } from '../balances/public-api';
 
 export interface FindIdBusinessV2OrderCandidatesQuery {
   serviceOptionId?: string;

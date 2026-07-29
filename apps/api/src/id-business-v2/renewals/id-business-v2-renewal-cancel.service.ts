@@ -9,7 +9,7 @@ import type { IdBusinessV2RenewalOperation, Prisma } from '@prisma/client';
 import { createHash } from 'node:crypto';
 import type { AuthenticatedUser } from '../../auth/auth.types';
 import { PrismaService } from '../../common/prisma/prisma.service';
-import { IdBusinessV2ActivationStatusService } from '../activations/id-business-v2-activation-status.service';
+import { IdBusinessV2ActivationStatusService } from '../activations/public-api';
 import type { CreateIdBusinessV2RenewalCancelRequestDto } from './dto/create-id-business-v2-renewal-cancel-request.dto';
 import { ACTIVE_RENEWAL_OPERATION_STATUSES } from './id-business-v2-renewal-operation.constants';
 

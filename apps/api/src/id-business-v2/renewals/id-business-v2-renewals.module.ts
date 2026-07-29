@@ -1,7 +1,7 @@
 import { Module } from '@nestjs/common';
-import { IdBusinessV2ActivationsModule } from '../activations/id-business-v2-activations.module';
-import { IdBusinessV2BalancesModule } from '../balances/id-business-v2-balances.module';
-import { IdBusinessV2OrdersModule } from '../orders/id-business-v2-orders.module';
+import { IdBusinessV2ActivationsModule } from '../activations/public-api';
+import { IdBusinessV2BalancesModule } from '../balances/public-api';
+import { IdBusinessV2OrdersModule } from '../orders/public-api';
 import { IdBusinessV2ManualRenewalService } from './id-business-v2-manual-renewal.service';
 import { IdBusinessV2RenewalsController } from './id-business-v2-renewals.controller';
 import { IdBusinessV2RenewalsService } from './id-business-v2-renewals.service';

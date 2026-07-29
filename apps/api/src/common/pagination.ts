@@ -1,9 +1,7 @@
 import { BadRequestException } from '@nestjs/common';
+import type { PaginationQueryContract } from '@apple-business/shared';
 
-export interface PaginationQuery {
-  page?: number | string;
-  pageSize?: number | string;
-}
+export type PaginationQuery = PaginationQueryContract;
 
 export interface PaginationOptions {
   page: number;

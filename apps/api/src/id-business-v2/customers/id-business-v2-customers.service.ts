@@ -11,7 +11,7 @@ import { FieldEncryptionService } from '../../common/crypto/field-encryption.ser
 import { getPagination, type PaginationQuery } from '../../common/pagination';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { verifySensitiveAccessApproval } from '../../common/sensitive-access-approval';
-import { IdBusinessV2OptionsService } from '../options/id-business-v2-options.service';
+import { IdBusinessV2OptionsService } from '../options/public-api';
 import type { CreateIdBusinessV2CustomerDto } from './dto/create-id-business-v2-customer.dto';
 import type { RevealIdBusinessV2CustomerPhoneDto } from './dto/reveal-id-business-v2-customer-phone.dto';
 import type { UpdateIdBusinessV2CustomerDto } from './dto/update-id-business-v2-customer.dto';

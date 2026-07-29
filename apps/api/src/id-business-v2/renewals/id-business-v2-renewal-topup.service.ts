@@ -8,12 +8,12 @@ import type { IdBusinessV2RenewalOperation } from '@prisma/client';
 import { createHash } from 'node:crypto';
 import type { AuthenticatedUser } from '../../auth/auth.types';
 import { PrismaService } from '../../common/prisma/prisma.service';
-import { IdBusinessV2ActivationStatusService } from '../activations/id-business-v2-activation-status.service';
-import type { ConfirmIdBusinessV2GiftCardCreditDto } from '../gift-cards/dto/confirm-id-business-v2-gift-card-credit.dto';
+import { IdBusinessV2ActivationStatusService } from '../activations/public-api';
 import {
+  type ConfirmIdBusinessV2GiftCardCreditDto,
   type CreditTransactionHookContext,
   IdBusinessV2GiftCardCreditService
-} from '../gift-cards/id-business-v2-gift-card-credit.service';
+} from '../gift-cards/public-api';
 import { ACTIVE_RENEWAL_OPERATION_STATUSES } from './id-business-v2-renewal-operation.constants';
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;

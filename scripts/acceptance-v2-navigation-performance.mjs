@@ -60,7 +60,7 @@ function checkSourceContracts() {
   const pageState = read('apps/admin/src/v2/components/V2PageState.vue');
   const asyncRegion = read('apps/admin/src/v2/components/V2AsyncRegion.vue');
   const optionsApi = read('apps/admin/src/v2/api/options.ts');
-  const optionsView = read('apps/admin/src/v2/views/V2OptionsView.vue');
+  const optionsView = read('apps/admin/src/v2/features/options/V2OptionsView.vue');
 
   assert.match(html, /class="v2-boot"/, 'V2 HTML 缺少同步启动外壳');
   assert.doesNotMatch(entry, /element-plus\/dist\/index\.css/, 'V2 仍在加载 Element Plus 全量 CSS');

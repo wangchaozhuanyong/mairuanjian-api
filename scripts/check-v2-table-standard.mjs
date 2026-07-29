@@ -1,11 +1,10 @@
 #!/usr/bin/env node
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 
 const rootDir = process.cwd();
-const routesPath = 'apps/admin/src/v2/router/routes.ts';
-const modulesPath = 'apps/admin/src/v2/config/modules.ts';
+const featuresPath = 'apps/admin/src/v2/features';
 const schemaPath = 'apps/api/prisma/schema.prisma';
 const migrationPath =
   'apps/api/prisma/migrations/20260728120000_v2_remove_business_sort_order/migration.sql';
@@ -14,35 +13,40 @@ const issues = [];
 
 runSelfTests();
 
-const routesSource = read(routesPath);
-const modulesSource = read(modulesPath);
-const routedViews = [
-  ...new Set(
-    [...routesSource.matchAll(/import\('@\/v2\/views\/(V2[A-Za-z0-9]+View\.vue)'\)/g)].map(
-      (match) => match[1]
-    )
-  )
-];
+const featureManifests = readdirSync(path.join(rootDir, featuresPath), { withFileTypes: true })
+  .filter((entry) => entry.isDirectory())
+  .map((entry) => `${featuresPath}/${entry.name}/manifest.ts`)
+  .filter((projectPath) => existsSync(path.join(rootDir, projectPath)))
+  .map((projectPath) => ({ projectPath, source: read(projectPath) }));
+const modulesSource = featureManifests.map(({ source }) => source).join('\n');
+const routedViewEntries = featureManifests
+  .map(({ projectPath, source }) => {
+    const view = source.match(
+      /loadView:\s*\(\)\s*=>\s*import\('\.\/(V2[A-Za-z0-9]+View\.vue)'\)/
+    )?.[1];
+    return view ? { view, projectPath: `${path.posix.dirname(projectPath)}/${view}` } : null;
+  })
+  .filter(Boolean);
+const routedViews = [...new Set(routedViewEntries.map(({ view }) => view))];
 
-if (!routedViews.length) issues.push(`${routesPath}: 没有发现 V2 路由业务页面`);
+if (!routedViews.length) issues.push(`${featuresPath}: 没有发现 V2 路由业务页面`);
 if (/label:\s*['"][^'"]*(?:\/|／)[^'"]*['"]/.test(modulesSource)) {
-  issues.push(`${modulesPath}: 列定义禁止使用斜杠合并独立业务字段`);
+  issues.push(`${featuresPath}: 列定义禁止使用斜杠合并独立业务字段`);
 }
 const configuredSortColumns = [...modulesSource.matchAll(/key:\s*'sortOrder',\s*label:\s*'排序'/g)];
 if (configuredSortColumns.length !== 1) {
-  issues.push(`${modulesPath}: 仅选项设置允许且必须保留一个排序列定义`);
+  issues.push(`${featuresPath}: 仅选项设置允许且必须保留一个排序列定义`);
 }
-const optionsModuleStart = modulesSource.indexOf("    key: 'options',");
+const optionsModuleStart = modulesSource.indexOf("  key: 'options',");
 if (
   optionsModuleStart < 0 ||
   modulesSource.indexOf("key: 'sortOrder', label: '排序'", optionsModuleStart) < 0
 ) {
-  issues.push(`${modulesPath}: 选项设置列定义必须保留排序`);
+  issues.push(`${featuresPath}: 选项设置列定义必须保留排序`);
 }
 
 let tableCount = 0;
-for (const view of routedViews) {
-  const projectPath = `apps/admin/src/v2/views/${view}`;
+for (const { view, projectPath } of routedViewEntries) {
   const source = read(projectPath);
   const viewIssues = validateViewSource(source, view === 'V2OptionsView.vue');
   tableCount += extractTableBlocks(source).length;
@@ -131,13 +135,15 @@ if (/id_business_v2_options[\s\S]*DROP COLUMN "sort_order"/.test(migrationSource
   issues.push(`${migrationPath}: 禁止删除选项设置的 sort_order`);
 }
 
-const optionsViewSource = read('apps/admin/src/v2/views/V2OptionsView.vue');
+const optionsViewPath = 'apps/admin/src/v2/features/options/V2OptionsView.vue';
+const optionsFormPath = 'apps/admin/src/v2/features/options/components/V2OptionFormDrawer.vue';
+const optionsViewSource = `${read(optionsViewPath)}\n${read(optionsFormPath)}`;
 for (const [snippet, message] of [
   ['prop="sortOrder" label="排序"', '选项设置必须保留排序列'],
-  ['v-model="form.sortOrder"', '选项设置必须保留排序输入']
+  ['v-model:sort-order="form.sortOrder"', '选项设置必须保留排序输入']
 ]) {
   if (!optionsViewSource.includes(snippet)) {
-    issues.push(`apps/admin/src/v2/views/V2OptionsView.vue: ${message}`);
+    issues.push(`${optionsViewPath}: ${message}`);
   }
 }
 

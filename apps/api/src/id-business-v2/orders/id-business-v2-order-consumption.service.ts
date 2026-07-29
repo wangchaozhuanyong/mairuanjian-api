@@ -3,7 +3,7 @@ import { Prisma as PrismaNamespace } from '@prisma/client';
 import type { Prisma } from '@prisma/client';
 import type { AuthenticatedUser } from '../../auth/auth.types';
 import { PrismaService } from '../../common/prisma/prisma.service';
-import { IdBusinessV2BalanceCalculatorService } from '../balances/id-business-v2-balance-calculator.service';
+import { IdBusinessV2BalanceCalculatorService } from '../balances/public-api';
 import type { ConsumeIdBusinessV2OrderDto } from './dto/consume-id-business-v2-order.dto';
 import { IdBusinessV2OrderLockService } from './id-business-v2-order-lock.service';
 import { IdBusinessV2OrdersService } from './id-business-v2-orders.service';

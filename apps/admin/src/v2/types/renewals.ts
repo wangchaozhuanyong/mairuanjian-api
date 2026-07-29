@@ -1,3 +1,4 @@
+import type { PaginatedResult, V2PageQuery } from '@apple-business/shared';
 import type { V2Order } from './orders';
 
 export type V2RenewalDueStatus =
@@ -51,9 +52,7 @@ export interface V2RenewalWorkbenchItem {
   updatedAt: string;
 }
 
-export interface V2RenewalWorkbenchQuery {
-  page?: number;
-  pageSize?: number;
+export interface V2RenewalWorkbenchQuery extends V2PageQuery {
   keyword?: string;
   customerId?: string;
   serviceOptionId?: string;
@@ -65,11 +64,7 @@ export interface V2RenewalWorkbenchQuery {
   sortOrder?: 'asc' | 'desc';
 }
 
-export interface V2RenewalWorkbenchResult {
-  items: V2RenewalWorkbenchItem[];
-  total: number;
-  page: number;
-  pageSize: number;
+export interface V2RenewalWorkbenchResult extends PaginatedResult<V2RenewalWorkbenchItem> {
   evaluatedAt: string;
 }
 

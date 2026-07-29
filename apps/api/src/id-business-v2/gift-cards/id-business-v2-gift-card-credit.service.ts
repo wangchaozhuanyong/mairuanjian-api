@@ -10,8 +10,8 @@ import { randomUUID } from 'node:crypto';
 import type { AuthenticatedUser } from '../../auth/auth.types';
 import { FieldEncryptionService } from '../../common/crypto/field-encryption.service';
 import { PrismaService } from '../../common/prisma/prisma.service';
-import { IdBusinessV2BalanceCalculatorService } from '../balances/id-business-v2-balance-calculator.service';
-import { IdBusinessV2ExchangeRateQueryService } from '../exchange-rates/id-business-v2-exchange-rate-query.service';
+import { IdBusinessV2BalanceCalculatorService } from '../balances/public-api';
+import { IdBusinessV2ExchangeRateQueryService } from '../exchange-rates/public-api';
 import type { ConfirmIdBusinessV2GiftCardCreditDto } from './dto/confirm-id-business-v2-gift-card-credit.dto';
 
 interface LockedAccountRow {
