@@ -1,57 +1,56 @@
 #!/usr/bin/env node
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 
 const rootDir = process.cwd();
-const routesPath = 'apps/admin/src/v2/router/routes.ts';
-const modulesPath = 'apps/admin/src/v2/config/modules.ts';
+const featuresPath = 'apps/admin/src/v2/features';
 const asyncRegionPath = 'apps/admin/src/v2/components/V2AsyncRegion.vue';
-const routesSource = read(routesPath);
-const modulesSource = read(modulesPath);
 const asyncRegionSource = read(asyncRegionPath);
-const moduleDefinitionsSource = modulesSource.slice(
-  modulesSource.indexOf('export const v2ModuleDefinitions'),
-  modulesSource.indexOf('] as const satisfies readonly V2ModuleDefinition[];')
-);
 const allowedTiers = new Set(['critical', 'operational', 'reference', 'live']);
 const issues = [];
 
 runSelfTests();
 
-const routedViews = [
-  ...routesSource.matchAll(/import\('@\/v2\/views\/(V2[A-Za-z0-9]+View\.vue)'\)/g)
-].map((match) => match[1]);
+const featureManifests = readdirSync(path.join(rootDir, featuresPath), { withFileTypes: true })
+  .filter((entry) => entry.isDirectory())
+  .map((entry) => `${featuresPath}/${entry.name}/manifest.ts`)
+  .filter((projectPath) => existsSync(path.join(rootDir, projectPath)))
+  .map((projectPath) => ({ projectPath, source: read(projectPath) }));
+const routedViewEntries = featureManifests
+  .map(({ projectPath, source }) => {
+    const view = source.match(
+      /loadView:\s*\(\)\s*=>\s*import\('\.\/(V2[A-Za-z0-9]+View\.vue)'\)/
+    )?.[1];
+    return view ? { view, projectPath: `${path.posix.dirname(projectPath)}/${view}` } : null;
+  })
+  .filter(Boolean);
+const routedViews = routedViewEntries.map(({ view }) => view);
 const uniqueRoutedViews = [...new Set(routedViews)];
-const moduleKeys = [...moduleDefinitionsSource.matchAll(/^\s{4}key: '([a-z0-9-]+)',\s*$/gm)].map(
-  (match) => match[1]
-);
+const moduleKeys = featureManifests
+  .map(({ source }) => source.match(/^\s{2}key: '([a-z0-9-]+)',\s*$/m)?.[1])
+  .filter(Boolean);
 
-if (!uniqueRoutedViews.length) issues.push(`${routesPath}: 没有发现 V2 路由业务页面`);
+if (!uniqueRoutedViews.length) issues.push(`${featuresPath}: 没有发现 V2 路由业务页面`);
 if (uniqueRoutedViews.length !== moduleKeys.length) {
   issues.push(
-    `${routesPath}: 路由页面数 ${uniqueRoutedViews.length} 与模块数 ${moduleKeys.length} 不一致`
+    `${featuresPath}: 路由页面数 ${uniqueRoutedViews.length} 与模块数 ${moduleKeys.length} 不一致`
   );
 }
 
-for (const key of moduleKeys) {
-  const start = moduleDefinitionsSource.indexOf(`    key: '${key}',`);
-  const nextStarts = moduleKeys
-    .map((candidate) => moduleDefinitionsSource.indexOf(`    key: '${candidate}',`, start + 1))
-    .filter((index) => index > start);
-  const end = nextStarts.length ? Math.min(...nextStarts) : moduleDefinitionsSource.length;
-  const block = moduleDefinitionsSource.slice(start, end);
-  const tier = block.match(/loadingTier: '([^']+)'/)?.[1];
+for (const { projectPath, source } of featureManifests) {
+  const key = source.match(/^\s{2}key: '([a-z0-9-]+)',\s*$/m)?.[1] ?? projectPath;
+  const tier = source.match(/loadingTier: '([^']+)'/)?.[1];
   if (!tier || !allowedTiers.has(tier)) {
-    issues.push(`${modulesPath}: 模块 ${key} 缺少有效 loadingTier`);
+    issues.push(`${projectPath}: 模块 ${key} 缺少有效 loadingTier`);
   }
 }
 
 const registeredModuleKeys = new Set();
-for (const view of uniqueRoutedViews) {
-  const projectPath = `apps/admin/src/v2/views/${view}`;
-  const source = read(projectPath);
-  const viewIssues = validateViewSource(source);
+for (const { projectPath } of routedViewEntries) {
+  const viewSource = read(projectPath);
+  const source = collectLocalSources(projectPath).join('\n');
+  const viewIssues = validateViewSource(source, viewSource);
   for (const issue of viewIssues) issues.push(`${projectPath}: ${issue}`);
 
   const moduleKey = source.match(/moduleKey:\s*'([a-z0-9-]+)'/)?.[1];
@@ -66,7 +65,7 @@ for (const view of uniqueRoutedViews) {
 
 for (const key of moduleKeys) {
   if (!registeredModuleKeys.has(key)) {
-    issues.push(`${modulesPath}: 模块 ${key} 没有使用统一刷新入口的路由页面`);
+    issues.push(`${featuresPath}: 模块 ${key} 没有使用统一刷新入口的路由页面`);
   }
 }
 
@@ -99,7 +98,7 @@ if (issues.length) {
   );
 }
 
-function validateViewSource(source) {
+function validateViewSource(source, pageSource = source) {
   const viewIssues = [];
   const required = [
     ['V2AsyncRegion', '没有使用 V2AsyncRegion'],
@@ -118,7 +117,7 @@ function validateViewSource(source) {
     [/\bv2-[^"']*(?:loading-overlay|switch-loading|page-loading)/, '禁止页面专用加载遮罩']
   ];
   for (const [pattern, message] of forbidden) {
-    if (pattern.test(source)) viewIssues.push(message);
+    if (pattern.test(pageSource)) viewIssues.push(message);
   }
   return viewIssues;
 }
@@ -141,4 +140,25 @@ function runSelfTests() {
 
 function read(projectPath) {
   return readFileSync(path.join(rootDir, projectPath), 'utf8');
+}
+
+function collectLocalSources(projectPath, visited = new Set()) {
+  if (visited.has(projectPath)) return [];
+  visited.add(projectPath);
+
+  const source = read(projectPath);
+  const sources = [source];
+  const importPattern = /from\s+['"](\.[^'"]+)['"]/g;
+  for (const match of source.matchAll(importPattern)) {
+    const importPath = match[1];
+    const basePath = path.posix.normalize(
+      path.posix.join(path.posix.dirname(projectPath), importPath)
+    );
+    const candidates = path.posix.extname(basePath)
+      ? [basePath]
+      : [`${basePath}.ts`, `${basePath}.vue`, `${basePath}/index.ts`];
+    const resolvedPath = candidates.find((candidate) => existsSync(path.join(rootDir, candidate)));
+    if (resolvedPath) sources.push(...collectLocalSources(resolvedPath, visited));
+  }
+  return sources;
 }

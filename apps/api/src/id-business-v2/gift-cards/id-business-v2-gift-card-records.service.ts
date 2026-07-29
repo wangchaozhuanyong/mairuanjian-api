@@ -7,7 +7,7 @@ import type {
 import type { AuthenticatedUser } from '../../auth/auth.types';
 import { getPagination, type PaginationQuery } from '../../common/pagination';
 import { PrismaService } from '../../common/prisma/prisma.service';
-import { IdBusinessV2OptionsService } from '../options/id-business-v2-options.service';
+import { IdBusinessV2OptionsService } from '../options/public-api';
 import type { UpdateIdBusinessV2GiftCardMetadataDto } from './dto/update-id-business-v2-gift-card-metadata.dto';
 
 export interface ListIdBusinessV2GiftCardRecordsQuery extends PaginationQuery {

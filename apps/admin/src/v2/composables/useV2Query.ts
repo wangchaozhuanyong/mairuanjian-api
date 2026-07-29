@@ -11,8 +11,9 @@ import {
 } from 'vue';
 import { abortAllV2Requests } from '@/v2/api/requestControl';
 import { getV2ModuleDefinition, type V2ModuleKey } from '@/v2/config/modules';
+import type { V2QueryTier } from '@/v2/features/feature';
 
-export type V2QueryTier = 'critical' | 'operational' | 'reference' | 'live';
+export type { V2QueryTier } from '@/v2/features/feature';
 
 export interface V2QueryContext {
   signal: AbortSignal;

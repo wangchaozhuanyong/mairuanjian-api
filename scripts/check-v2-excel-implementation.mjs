@@ -17,23 +17,31 @@ const checks = [
   },
   {
     name: 'topup-workbench-opens-complete-account-records',
-    file: 'apps/admin/src/v2/views/V2TopupWorkbenchView.vue',
+    files: [
+      'apps/admin/src/v2/features/topups/V2TopupWorkbenchView.vue',
+      'apps/admin/src/v2/features/topups/useTopupWorkbenchPage.ts',
+      'apps/admin/src/v2/features/topups/components/V2TopupWorkbenchList.vue'
+    ],
     includes: [
       "openAccountRecords(row, 'giftCards')",
       "openAccountRecords(row, 'ledger')",
       "path: '/v2/records/topups'",
       'accountId: account.id',
-      'row.historicalServices.length',
+      'item.historicalServices.length',
       'row.currentServices.length'
     ],
     excludes: ['<el-tag type="info" effect="plain">未接入</el-tag>']
   },
   {
     name: 'topup-credit-is-manual-json-only',
-    file: 'apps/admin/src/v2/views/V2TopupWorkbenchView.vue',
+    files: [
+      'apps/admin/src/v2/features/topups/V2TopupWorkbenchView.vue',
+      'apps/admin/src/v2/features/topups/useTopupWorkbenchPage.ts',
+      'apps/admin/src/v2/features/topups/components/V2TopupWorkbenchDialogs.vue'
+    ],
     includes: [
-      '人工确认入账',
       '请手工核对卡号、面值、汇率和供应商',
+      'confirm-text="确认入账"',
       'placeholder="手工输入礼品卡号"',
       'idBusinessV2BalancesApi.confirmGiftCardCredit'
     ],
@@ -47,7 +55,10 @@ const checks = [
   },
   {
     name: 'topup-records-apply-and-display-account-scope',
-    file: 'apps/admin/src/v2/views/V2TopupRecordsView.vue',
+    files: [
+      'apps/admin/src/v2/features/topup-records/V2TopupRecordsView.vue',
+      'apps/admin/src/v2/features/topup-records/useTopupRecordsPage.ts'
+    ],
     includes: [
       'readAccountId(route.query.accountId)',
       'accountId: filters.accountId || undefined',
@@ -58,18 +69,22 @@ const checks = [
   },
   {
     name: 'renewals-use-permission-guarded-manual-order-entry',
-    file: 'apps/admin/src/v2/views/V2RenewalsView.vue',
+    files: [
+      'apps/admin/src/v2/features/renewals/V2RenewalsView.vue',
+      'apps/admin/src/v2/features/renewals/useRenewalsPage.ts',
+      'apps/admin/src/v2/features/renewals/components/V2RenewalOrderDrawer.vue'
+    ],
     includes: [
       "hasUserPermission(authStore.user, 'apple.renewal_task.update')",
       "hasUserPermission(authStore.user, 'apple.order.create')",
       '@click="openRenewalDrawer(row)"',
       'title="录入续费订单"',
-      'selectedRenewal.customer.id',
-      'selectedRenewal.account.appleIdMasked',
-      'selectedRenewal.account.country.name',
-      'selectedRenewal.maskedWebsiteAccount',
-      'selectedRenewal.account.currentBalance',
-      'v-model="form.serviceOptionId"',
+      'renewal.customer.id',
+      'renewal.account.appleIdMasked',
+      'renewal.account.country.name',
+      'renewal.maskedWebsiteAccount',
+      'renewal.account.currentBalance',
+      'v-model:service-option-id="form.serviceOptionId"',
       'idBusinessV2RenewalsApi.createManualRenewal',
       '立即扣减系统 ID 余额',
       'result.balance.before',
@@ -143,7 +158,7 @@ let failures = 0;
 for (const check of checks) {
   let source = '';
   try {
-    source = readFileSync(check.file, 'utf8');
+    source = (check.files ?? [check.file]).map((file) => readFileSync(file, 'utf8')).join('\n');
   } catch (error) {
     failures += 1;
     console.error(`[FAIL] ${check.name}: ${error.message}`);

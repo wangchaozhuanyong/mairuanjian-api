@@ -71,12 +71,7 @@ export interface V2OptionSelector {
   currencyCode: string | null;
 }
 
-export interface V2OptionListResult {
-  items: V2Option[];
-  total: number;
-  page: number;
-  pageSize: number;
-}
+export type V2OptionListResult = PaginatedResult<V2Option>;
 
 export interface V2OptionTypesResult {
   items: V2OptionTypeDefinition[];
@@ -92,9 +87,7 @@ export interface V2OptionBootstrapResult {
   generatedAt: string;
 }
 
-export interface V2OptionListQuery {
-  page?: number;
-  pageSize?: number;
+export interface V2OptionListQuery extends V2PageQuery {
   keyword?: string;
   type?: V2OptionType;
   status?: V2OptionStatus | '';
@@ -118,3 +111,4 @@ export interface CreateV2OptionInput {
 }
 
 export type UpdateV2OptionInput = Omit<CreateV2OptionInput, 'type'>;
+import type { PaginatedResult, V2PageQuery } from '@apple-business/shared';

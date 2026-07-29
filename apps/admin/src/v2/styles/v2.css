@@ -1313,11 +1313,20 @@
   }
 }
 
-@media (max-width: 940px) {
+@media (max-width: 1100px) {
   .v2-global-search,
   .v2-query-activity,
   .v2-topbar__account-copy {
     display: none;
+  }
+
+  .v2-theme-switcher button span {
+    display: none;
+  }
+
+  .v2-theme-switcher button {
+    width: 30px;
+    padding-inline: 0;
   }
 }
 
@@ -1394,6 +1403,33 @@
     display: inline-flex;
   }
 
+  .v2-navigation__parent,
+  .v2-navigation__item,
+  .v2-shell .app-button.el-button,
+  .v2-shell .el-input__wrapper,
+  .v2-shell .el-select__wrapper,
+  .v2-shell .el-date-editor.el-input__wrapper,
+  .v2-shell .el-input-number,
+  .v2-shell .el-switch,
+  .v2-shell .el-tabs__item {
+    min-height: 44px;
+  }
+
+  .v2-shell .app-button--icon.el-button,
+  .v2-shell .el-pagination button,
+  .v2-shell .el-pagination .el-pager li,
+  .v2-shell .feature-help {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .v2-menu-button.app-button.el-button,
+  .v2-notification > button {
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+  }
+
   .v2-query-activity,
   .v2-topbar__account > span,
   .v2-theme-switcher button span {
@@ -1401,8 +1437,13 @@
   }
 
   .v2-theme-switcher button {
-    width: 30px;
+    width: 44px;
+    min-height: 44px;
     padding-inline: 0;
+  }
+
+  .v2-topbar__account .app-button--ghost.el-button {
+    min-height: 44px;
   }
 
   .v2-content {

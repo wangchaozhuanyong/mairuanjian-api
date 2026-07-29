@@ -46,7 +46,7 @@ const checks = [
     file: 'apps/api/src/id-business-v2/gift-cards/id-business-v2-gift-cards.module.ts',
     includes: [
       "import { AuditLogsModule } from '../../audit-logs/audit-logs.module'",
-      "import { IdBusinessV2OptionsModule } from '../options/id-business-v2-options.module'",
+      "import { IdBusinessV2OptionsModule } from '../options/public-api'",
       'IdBusinessV2GiftCardCreditService',
       'IdBusinessV2GiftCardRecordsService',
       'IdBusinessV2GiftCardReversalService'
@@ -55,13 +55,13 @@ const checks = [
   },
   {
     name: 'v2-gift-card-credit-ui-requires-manual-confirmation',
-    file: 'apps/admin/src/v2/views/V2TopupWorkbenchView.vue',
+    file: 'apps/admin/src/v2/features/topups/V2TopupWorkbenchView.vue',
     includes: [
       'openCreditDrawer(row)',
       '请手工核对卡号、面值、汇率和供应商',
       'placeholder="手工输入礼品卡号"',
       'confirm-text="确认入账"',
-      ':confirm-disabled="!canConfirmCredit"',
+      ':confirm-disabled="!page.canConfirmCredit"',
       '<V2ConfirmDialog',
       'openCreditConfirmation',
       'idBusinessV2BalancesApi.confirmGiftCardCredit'
@@ -118,12 +118,12 @@ const checks = [
   },
   {
     name: 'v2-gift-card-reversal-ui-requires-reason-and-confirmation',
-    file: 'apps/admin/src/v2/views/V2TopupWorkbenchView.vue',
+    file: 'apps/admin/src/v2/features/topups/V2TopupWorkbenchView.vue',
     includes: [
       'title="处理可标记被赎回或撤回的礼品卡"',
       'openReversalDrawer(row)',
       'openReversalConfirmation',
-      ':confirm-disabled="reversalReason.trim().length < 2"',
+      ':confirm-disabled="page.reversalReason.trim().length < 2"',
       'idBusinessV2BalancesApi.reverseGiftCard',
       'reversalIdempotencyKey'
     ]
@@ -163,7 +163,7 @@ const checks = [
   },
   {
     name: 'v2-gift-card-records-api-and-ui-use-real-query-and-reversal-paths',
-    file: 'apps/admin/src/v2/views/V2TopupRecordsView.vue',
+    file: 'apps/admin/src/v2/features/topup-records/V2TopupRecordsView.vue',
     includes: [
       '完整加卡和余额流水均按该 ID 筛选',
       'idBusinessV2BalancesApi.listGiftCardRecords',
@@ -177,11 +177,11 @@ const checks = [
   },
   {
     name: 'v2-gift-card-records-page-is-routed-as-ready',
-    file: 'apps/admin/src/v2/router/routes.ts',
+    file: 'apps/admin/src/v2/features/topup-records/manifest.ts',
     includes: [
-      "import('@/v2/views/V2TopupRecordsView.vue')",
-      "'topup-records'",
-      'component: getModuleView(module.key)'
+      "import('./V2TopupRecordsView.vue')",
+      "key: 'topup-records'",
+      "permission: 'apple.balance.view'"
     ]
   },
   {
@@ -263,7 +263,7 @@ const checks = [
   },
   {
     name: 'v2-order-management-page-uses-real-order-api',
-    file: 'apps/admin/src/v2/views/V2OrdersView.vue',
+    file: 'apps/admin/src/v2/features/orders/V2OrdersView.vue',
     includes: [
       'idBusinessV2OrdersApi.list',
       'idBusinessV2OrdersApi.get',
@@ -282,12 +282,8 @@ const checks = [
   },
   {
     name: 'v2-order-management-page-is-routed-as-ready',
-    file: 'apps/admin/src/v2/router/routes.ts',
-    includes: [
-      "import('@/v2/views/V2OrdersView.vue')",
-      "'orders'",
-      'component: getModuleView(module.key)'
-    ]
+    file: 'apps/admin/src/v2/features/orders/manifest.ts',
+    includes: ["import('./V2OrdersView.vue')", "key: 'orders'", "permission: 'apple.order.view'"]
   },
   {
     name: 'v2-order-matching-api-is-readonly-and-create-permission-guarded',
@@ -406,7 +402,7 @@ const checks = [
       "status: 'pending'",
       'calculatePlatformFee',
       'fieldEncryptionService.encrypt(input.websiteAccount)',
-      'fieldEncryptionService.hash(websiteAccount)',
+      'hash(websiteAccount)',
       "action: 'id_business_v2.order.create_pending'",
       "nextStep: 'waiting_balance_consumption'",
       "error as { code?: unknown }).code === 'P2002'"
@@ -432,7 +428,7 @@ const checks = [
   },
   {
     name: 'v2-order-entry-page-runs-real-consumption-and-preserves-failed-retry',
-    file: 'apps/admin/src/v2/views/V2OrderEntryView.vue',
+    file: 'apps/admin/src/v2/features/order-entry/V2OrderEntryView.vue',
     includes: [
       'idBusinessV2OrdersApi.getEntryOptions',
       'idBusinessV2OrdersApi.findMatchingCandidates',
@@ -506,7 +502,7 @@ const checks = [
   },
   {
     name: 'v2-order-management-only-offers-real-consumption-for-pending-orders',
-    file: 'apps/admin/src/v2/views/V2OrdersView.vue',
+    file: 'apps/admin/src/v2/features/orders/V2OrdersView.vue',
     includes: [
       'row.operations.canConsume',
       'idBusinessV2OrdersApi.consumeBalance',
@@ -571,7 +567,7 @@ const checks = [
   },
   {
     name: 'v2-order-lifecycle-ui-uses-server-operations-real-apis-and-explicit-balance-boundary',
-    file: 'apps/admin/src/v2/views/V2OrdersView.vue',
+    file: 'apps/admin/src/v2/features/orders/V2OrdersView.vue',
     includes: [
       'order.operations.canEdit',
       'order.operations.canRefund',
@@ -709,7 +705,7 @@ const checks = [
   },
   {
     name: 'v2-renewal-workbench-page-uses-real-api-and-manual-entry',
-    file: 'apps/admin/src/v2/views/V2RenewalsView.vue',
+    file: 'apps/admin/src/v2/features/renewals/V2RenewalsView.vue',
     includes: [
       'idBusinessV2RenewalsApi.listWorkbench',
       'idBusinessV2RenewalsApi.bootstrapWorkbench',
@@ -724,16 +720,16 @@ const checks = [
   },
   {
     name: 'v2-renewal-workbench-page-is-routed-ready-and-permission-guarded',
-    file: 'apps/admin/src/v2/router/routes.ts',
+    file: 'apps/admin/src/v2/features/renewals/manifest.ts',
     includes: [
-      "import('@/v2/views/V2RenewalsView.vue')",
-      "'renewal-workbench'",
-      'component: getModuleView(module.key)'
+      "import('./V2RenewalsView.vue')",
+      "key: 'renewal-workbench'",
+      "permission: 'apple.renewal_task.view'"
     ]
   },
   {
     name: 'v2-renewal-workbench-module-requires-view-permission',
-    file: 'apps/admin/src/v2/config/modules.ts',
+    file: 'apps/admin/src/v2/features/renewals/manifest.ts',
     includes: [
       "key: 'renewal-workbench'",
       "route: '/v2/workbench/renewals'",
@@ -798,7 +794,7 @@ const checks = [
   },
   {
     name: 'v2-manual-renewal-ui-is-permission-guarded-confirmed-and-truthful',
-    file: 'apps/admin/src/v2/views/V2RenewalsView.vue',
+    file: 'apps/admin/src/v2/features/renewals/V2RenewalsView.vue',
     includes: [
       "hasUserPermission(authStore.user, 'apple.renewal_task.update')",
       "hasUserPermission(authStore.user, 'apple.order.create')",
@@ -894,13 +890,13 @@ const checks = [
   },
   {
     name: 'v2-manual-renewal-ui-prefills-existing-data-and-shows-real-deduction',
-    file: 'apps/admin/src/v2/views/V2RenewalsView.vue',
+    file: 'apps/admin/src/v2/features/renewals/V2RenewalsView.vue',
     includes: [
       "hasUserPermission(authStore.user, 'apple.renewal_task.update')",
       "hasUserPermission(authStore.user, 'apple.order.create')",
-      'selectedRenewal.customer.id',
-      'selectedRenewal.account.appleIdMasked',
-      'selectedRenewal.maskedWebsiteAccount',
+      'renewal.customer.id',
+      'renewal.account.appleIdMasked',
+      'renewal.maskedWebsiteAccount',
       'form.serviceOptionId',
       'idBusinessV2RenewalsApi.createManualRenewal',
       '确认续费并扣减余额',
@@ -977,7 +973,7 @@ const checks = [
   },
   {
     name: 'v2-renewal-page-does-not-expose-cancel-topup-or-worker-actions',
-    file: 'apps/admin/src/v2/views/V2RenewalsView.vue',
+    file: 'apps/admin/src/v2/features/renewals/V2RenewalsView.vue',
     includes: ['idBusinessV2RenewalsApi.createManualRenewal', '录入续费订单'],
     excludes: [
       'idBusinessV2RenewalsApi.createCancelRequest',
@@ -1114,7 +1110,7 @@ const checks = [
   },
   {
     name: 'v2-renewal-ui-shows-manual-entry-and-real-balance-result',
-    file: 'apps/admin/src/v2/views/V2RenewalsView.vue',
+    file: 'apps/admin/src/v2/features/renewals/V2RenewalsView.vue',
     includes: [
       '录入续费订单',
       'idBusinessV2RenewalsApi.createManualRenewal',
@@ -1126,7 +1122,7 @@ const checks = [
   },
   {
     name: 'v2-renewal-ui-keeps-apple-automation-out-of-the-manual-flow',
-    file: 'apps/admin/src/v2/views/V2RenewalsView.vue',
+    file: 'apps/admin/src/v2/features/renewals/V2RenewalsView.vue',
     includes: ['录入续费订单', '确认续费并扣减余额', 'apple.order.create'],
     excludes: ['官网证据', 'workerRuntime', '一次性验证码', '设备确认', '默认验证通过']
   },
@@ -1148,7 +1144,7 @@ const checks = [
       'this.prisma.$transaction',
       'FOR UPDATE',
       'idempotencyKey: input.idempotencyKey',
-      'buildReplayResult',
+      'buildManualRenewalReplayResult',
       "entryType: 'order_consumption'",
       "'id_business_v2.renewal.manual.complete'",
       'manualAccountingCompleted: true'
@@ -1167,7 +1163,7 @@ const checks = [
   },
   {
     name: 'v2-manual-renewal-ui-reports-only-persisted-accounting-success',
-    file: 'apps/admin/src/v2/views/V2RenewalsView.vue',
+    file: 'apps/admin/src/v2/features/renewals/V2RenewalsView.vue',
     includes: [
       'idBusinessV2RenewalsApi.createManualRenewal',
       'result.idempotentReplay',
@@ -1305,7 +1301,7 @@ const checks = [
   },
   {
     name: 'v2-manual-renewal-ui-shows-real-order-and-balance-result',
-    file: 'apps/admin/src/v2/views/V2RenewalsView.vue',
+    file: 'apps/admin/src/v2/features/renewals/V2RenewalsView.vue',
     includes: [
       'result.order.orderNo',
       'result.balance.before',
@@ -1384,7 +1380,7 @@ const checks = [
     name: 'v2-binance-otc-module-is-registered-without-reusing-legacy-exchange-service',
     file: 'apps/api/src/id-business-v2/id-business-v2.module.ts',
     includes: [
-      "import { IdBusinessV2ExchangeRatesModule } from './exchange-rates/id-business-v2-exchange-rates.module'",
+      "import { IdBusinessV2ExchangeRatesModule } from './exchange-rates/public-api'",
       'IdBusinessV2ExchangeRatesModule'
     ],
     excludes: ["from '../exchange-rates/exchange-rates.module'"]
@@ -1778,7 +1774,7 @@ const checks = [
   },
   {
     name: 'v2-exchange-rate-page-shows-real-success-failure-history-and-permission-gated-collection',
-    file: 'apps/admin/src/v2/views/V2ExchangeRatesView.vue',
+    file: 'apps/admin/src/v2/features/exchange-rates/V2ExchangeRatesView.vue',
     includes: [
       '最后成功中间价',
       "overview?.latestRun?.status === 'failed'",
@@ -1821,7 +1817,7 @@ const checks = [
   },
   {
     name: 'v2-activation-page-uses-real-read-api-without-manual-success',
-    file: 'apps/admin/src/v2/views/V2ActivationsView.vue',
+    file: 'apps/admin/src/v2/features/activations/V2ActivationsView.vue',
     includes: [
       'idBusinessV2ActivationsApi.list',
       'idBusinessV2ActivationsApi.get',
@@ -1835,11 +1831,11 @@ const checks = [
   },
   {
     name: 'v2-activation-page-is-routed-ready-and-permission-guarded',
-    file: 'apps/admin/src/v2/router/routes.ts',
+    file: 'apps/admin/src/v2/features/activations/manifest.ts',
     includes: [
-      "import('@/v2/views/V2ActivationsView.vue')",
-      "'activation-records'",
-      'component: getModuleView(module.key)'
+      "import('./V2ActivationsView.vue')",
+      "key: 'activation-records'",
+      "permission: 'apple.activation.view'"
     ]
   },
   {
@@ -1860,11 +1856,11 @@ const checks = [
   },
   {
     name: 'v2-order-entry-route-is-ready-and-permission-guarded',
-    file: 'apps/admin/src/v2/router/routes.ts',
+    file: 'apps/admin/src/v2/features/order-entry/manifest.ts',
     includes: [
-      "import('@/v2/views/V2OrderEntryView.vue')",
-      "'order-entry'",
-      'component: getModuleView(module.key)'
+      "import('./V2OrderEntryView.vue')",
+      "key: 'order-entry'",
+      "permission: 'apple.order.create'"
     ]
   },
   {
@@ -7361,13 +7357,13 @@ const checks = [
   },
   {
     name: 'v2-sensitive-buttons-use-independent-field-permissions-and-reasons',
-    file: 'apps/admin/src/v2/views/V2AccountsView.vue',
+    file: 'apps/admin/src/v2/features/accounts/V2AccountsView.vue',
     includes: [
-      'v-if="canRevealAppleId"',
-      '(row.hasPassword && canRevealPassword)',
-      '(row.hasPhone && canRevealPhone)',
-      '(row.hasSecurityInfo && canRevealSecurity)',
-      '@click="openSensitiveAccess(row)"',
+      'page.canRevealAppleId',
+      '(row.hasPassword && page.canRevealPassword)',
+      '(row.hasPhone && page.canRevealPhone)',
+      '(row.hasSecurityInfo && page.canRevealSecurity)',
+      '@click="page.openSensitiveAccess(row)"',
       'const revealFieldOptions',
       'target.hasPassword && canRevealPassword.value',
       'target.hasPhone && canRevealPhone.value',
@@ -7376,7 +7372,7 @@ const checks = [
       "hasUserPermission(authStore.user, 'apple.secret.view_password')",
       "hasUserPermission(authStore.user, 'apple.secret.view_phone')",
       "hasUserPermission(authStore.user, 'apple.secret.view_security')",
-      ':disabled="!revealForm.field || !revealForm.reason.trim()"',
+      ':disabled="!page.revealForm.field || !page.revealForm.reason.trim()"',
       'idBusinessV2AccountsApi.revealSecret'
     ]
   },
@@ -7673,6 +7669,47 @@ const archivedV2AutomationChecks = checks.filter((check) =>
   isArchivedV2AutomationCheck(check.name)
 );
 const activeChecks = checks.filter((check) => !isArchivedV2AutomationCheck(check.name));
+const modularBackendCompanions = new Map([
+  [
+    'apps/api/src/id-business-v2/accounts/id-business-v2-accounts.service.ts',
+    [
+      'apps/api/src/id-business-v2/accounts/id-business-v2-account-import.ts',
+      'apps/api/src/id-business-v2/accounts/id-business-v2-account-support.ts'
+    ]
+  ],
+  [
+    'apps/api/src/id-business-v2/options/id-business-v2-options.service.ts',
+    [
+      'apps/api/src/id-business-v2/options/id-business-v2-option-input.ts',
+      'apps/api/src/id-business-v2/options/id-business-v2-option-query.ts',
+      'apps/api/src/id-business-v2/options/id-business-v2-option-support.ts'
+    ]
+  ],
+  [
+    'apps/api/src/id-business-v2/orders/id-business-v2-order-lock.service.ts',
+    ['apps/api/src/id-business-v2/orders/id-business-v2-order-lock-support.ts']
+  ],
+  [
+    'apps/api/src/id-business-v2/orders/id-business-v2-order-entry.service.ts',
+    ['apps/api/src/id-business-v2/orders/id-business-v2-order-entry-support.ts']
+  ],
+  [
+    'apps/api/src/id-business-v2/orders/id-business-v2-order-lifecycle.service.ts',
+    ['apps/api/src/id-business-v2/orders/id-business-v2-order-lifecycle-support.ts']
+  ],
+  [
+    'apps/api/src/id-business-v2/renewals/id-business-v2-manual-renewal.service.ts',
+    ['apps/api/src/id-business-v2/renewals/id-business-v2-manual-renewal-support.ts']
+  ],
+  [
+    'apps/api/src/id-business-v2/renewals/id-business-v2-renewal-settlement.service.ts',
+    [
+      'apps/api/src/id-business-v2/renewals/id-business-v2-renewal-settlement-operations.ts',
+      'apps/api/src/id-business-v2/renewals/id-business-v2-renewal-settlement-support.ts',
+      'apps/api/src/id-business-v2/renewals/id-business-v2-renewal-settlement-types.ts'
+    ]
+  ]
+]);
 
 function readProjectFile(file) {
   const filePath = path.join(rootDir, file);
@@ -7683,8 +7720,29 @@ function readProjectFile(file) {
   return fs.readFileSync(filePath, 'utf8');
 }
 
+function readCheckSource(check) {
+  const sourceFiles = new Set([check.file, ...(modularBackendCompanions.get(check.file) ?? [])]);
+  if (/^apps\/admin\/src\/v2\/features\/[^/]+\/V2[^/]+View\.vue$/.test(check.file)) {
+    const featureDirectory = path.dirname(path.join(rootDir, check.file));
+    for (const filePath of findSourceFiles(featureDirectory)) {
+      sourceFiles.add(path.relative(rootDir, filePath));
+    }
+  }
+  return [...sourceFiles].map(readProjectFile).join('\n');
+}
+
+function findSourceFiles(directory) {
+  return fs.readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
+    const filePath = path.join(directory, entry.name);
+    if (entry.isDirectory()) return findSourceFiles(filePath);
+    return /\.(?:css|ts|vue)$/.test(entry.name) && !entry.name.endsWith('.spec.ts')
+      ? [filePath]
+      : [];
+  });
+}
+
 for (const check of activeChecks) {
-  const source = readProjectFile(check.file);
+  const source = readCheckSource(check);
 
   for (const text of check.includes ?? []) {
     if (!source.includes(text)) {

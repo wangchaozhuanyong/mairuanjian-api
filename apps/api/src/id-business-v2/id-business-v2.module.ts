@@ -1,13 +1,13 @@
 import { Module } from '@nestjs/common';
-import { IdBusinessV2AccountsModule } from './accounts/id-business-v2-accounts.module';
-import { IdBusinessV2ActivationsModule } from './activations/id-business-v2-activations.module';
-import { IdBusinessV2BalancesModule } from './balances/id-business-v2-balances.module';
-import { IdBusinessV2CustomersModule } from './customers/id-business-v2-customers.module';
-import { IdBusinessV2ExchangeRatesModule } from './exchange-rates/id-business-v2-exchange-rates.module';
-import { IdBusinessV2GiftCardsModule } from './gift-cards/id-business-v2-gift-cards.module';
-import { IdBusinessV2OptionsModule } from './options/id-business-v2-options.module';
-import { IdBusinessV2OrdersModule } from './orders/id-business-v2-orders.module';
-import { IdBusinessV2RenewalsModule } from './renewals/id-business-v2-renewals.module';
+import { IdBusinessV2AccountsModule } from './accounts/public-api';
+import { IdBusinessV2ActivationsModule } from './activations/public-api';
+import { IdBusinessV2BalancesModule } from './balances/public-api';
+import { IdBusinessV2CustomersModule } from './customers/public-api';
+import { IdBusinessV2ExchangeRatesModule } from './exchange-rates/public-api';
+import { IdBusinessV2GiftCardsModule } from './gift-cards/public-api';
+import { IdBusinessV2OptionsModule } from './options/public-api';
+import { IdBusinessV2OrdersModule } from './orders/public-api';
+import { IdBusinessV2RenewalsModule } from './renewals/public-api';
 
 @Module({
   imports: [

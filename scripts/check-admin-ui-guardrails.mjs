@@ -97,9 +97,16 @@ const v2StatusStripSource = readProjectFile('apps/admin/src/v2/components/V2Stat
 const v2SectionHeadingSource = readProjectFile('apps/admin/src/v2/components/V2SectionHeading.vue');
 const v2PaginationLabelSource = readProjectFile('apps/admin/src/v2/directives/paginationLabel.ts');
 const v2LoginSource = readProjectFile('apps/admin/src/v2/views/V2LoginView.vue');
-const v2OrderEntrySource = readProjectFile('apps/admin/src/v2/views/V2OrderEntryView.vue');
-const v2OptionsSource = readProjectFile('apps/admin/src/v2/views/V2OptionsView.vue');
-const v2TopupRecordsSource = readProjectFile('apps/admin/src/v2/views/V2TopupRecordsView.vue');
+const v2OrderEntrySource = readProjectFile(
+  'apps/admin/src/v2/features/order-entry/V2OrderEntryView.vue'
+);
+const v2OptionsSource = [
+  readProjectFile('apps/admin/src/v2/features/options/V2OptionsView.vue'),
+  readProjectFile('apps/admin/src/v2/features/options/options.css')
+].join('\n');
+const v2TopupRecordsSource = readProjectFile(
+  'apps/admin/src/v2/features/topup-records/V2TopupRecordsView.vue'
+);
 const uiDesignSource = readProjectFile('docs/UI_DESIGN.md');
 const v2PaginationViewsMissingLabel = v2ViewFiles
   .filter((filePath) => {

@@ -65,13 +65,13 @@ const sourceChecks = [
   },
   {
     name: 'v2-exchange-page-separates-automatic-and-manual-history',
-    file: 'apps/admin/src/v2/views/V2ExchangeRatesView.vue',
+    file: 'apps/admin/src/v2/features/exchange-rates/V2ExchangeRatesView.vue',
     includes: ['立即采集', '自动采集记录', '人工记录', '采集设置', '数据保留'],
     excludes: ['员工手工录入']
   },
   {
     name: 'v2-topup-page-is-manual-without-image-or-ocr',
-    file: 'apps/admin/src/v2/views/V2TopupWorkbenchView.vue',
+    file: 'apps/admin/src/v2/features/topups/V2TopupWorkbenchView.vue',
     includes: ['人工确认入账', 'placeholder="手工输入礼品卡号"'],
     excludes: ['ocr-candidates', 'el-upload', 'recognizeGiftCard']
   },
@@ -140,12 +140,12 @@ const sourceChecks = [
   },
   {
     name: 'v2-exchange-polling-follows-page-activation',
-    file: 'apps/admin/src/v2/views/V2ExchangeRatesView.vue',
+    file: 'apps/admin/src/v2/features/exchange-rates/V2ExchangeRatesView.vue',
     includes: ['onActivated(startPolling);', 'onDeactivated(stopPolling);']
   },
   {
     name: 'v2-order-entry-pauses-deferred-work-without-clearing-draft',
-    file: 'apps/admin/src/v2/views/V2OrderEntryView.vue',
+    file: 'apps/admin/src/v2/features/order-entry/V2OrderEntryView.vue',
     includes: ['function stopDeferredTasks()', 'onDeactivated(stopDeferredTasks);'],
     excludes: ['onDeactivated(resetForm)']
   },

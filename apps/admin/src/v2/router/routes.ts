@@ -3,11 +3,12 @@ import type { Component } from 'vue';
 import type { RouteRecordRaw } from 'vue-router';
 import { preloadElementPlusComponents, V2_WORKSPACE_COMPONENTS } from '@/plugins/element-plus';
 import { v2ModuleDefinitions } from '@/v2/config/modules';
+import type { V2ViewLoader } from '@/v2/features/feature';
 
 export type V2RouteLoadState = 'idle' | 'pending' | 'ready' | 'error';
 
 type V2RouteModule = { default: Component };
-type V2RouteLoader = () => Promise<V2RouteModule>;
+type V2RouteLoader = V2ViewLoader;
 
 interface V2RouteLoaderRecord {
   loader: V2RouteLoader;
@@ -58,39 +59,15 @@ function createWorkspaceLoader(key: string, importer: V2RouteLoader) {
   });
 }
 
-const moduleLoaders = {
-  'topup-workbench': createWorkspaceLoader(
-    'topup-workbench',
-    () => import('@/v2/views/V2TopupWorkbenchView.vue')
-  ),
-  'topup-records': createWorkspaceLoader(
-    'topup-records',
-    () => import('@/v2/views/V2TopupRecordsView.vue')
-  ),
-  accounts: createWorkspaceLoader('accounts', () => import('@/v2/views/V2AccountsView.vue')),
-  'activation-records': createWorkspaceLoader(
-    'activation-records',
-    () => import('@/v2/views/V2ActivationsView.vue')
-  ),
-  customers: createWorkspaceLoader('customers', () => import('@/v2/views/V2CustomersView.vue')),
-  'exchange-rates': createWorkspaceLoader(
-    'exchange-rates',
-    () => import('@/v2/views/V2ExchangeRatesView.vue')
-  ),
-  'order-entry': createWorkspaceLoader(
-    'order-entry',
-    () => import('@/v2/views/V2OrderEntryView.vue')
-  ),
-  orders: createWorkspaceLoader('orders', () => import('@/v2/views/V2OrdersView.vue')),
-  options: createWorkspaceLoader('options', () => import('@/v2/views/V2OptionsView.vue')),
-  'renewal-workbench': createWorkspaceLoader(
-    'renewal-workbench',
-    () => import('@/v2/views/V2RenewalsView.vue')
-  )
-} satisfies Record<string, V2RouteLoader>;
+const moduleLoaders = new Map<string, V2RouteLoader>(
+  v2ModuleDefinitions.map((module) => [
+    module.key,
+    createWorkspaceLoader(module.key, module.loadView)
+  ])
+);
 
 function getModuleView(key: string): V2RouteLoader {
-  const loader = moduleLoaders[key as keyof typeof moduleLoaders];
+  const loader = moduleLoaders.get(key);
   if (loader) return loader;
   throw new Error(`未配置的 V2 业务页面：${key}`);
 }
