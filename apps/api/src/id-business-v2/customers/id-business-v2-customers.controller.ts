@@ -15,7 +15,7 @@ import type { AuthenticatedUser } from '../../auth/auth.types';
 import type { CreateIdBusinessV2CustomerDto } from './dto/create-id-business-v2-customer.dto';
 import type { RevealIdBusinessV2CustomerPhoneDto } from './dto/reveal-id-business-v2-customer-phone.dto';
 import type { UpdateIdBusinessV2CustomerDto } from './dto/update-id-business-v2-customer.dto';
-import { IdBusinessV2OptionsService } from '../options/id-business-v2-options.service';
+import { IdBusinessV2OptionsService } from '../options/public-api';
 import { IdBusinessV2CustomersService } from './id-business-v2-customers.service';
 
 interface RequestWithAuditMeta {

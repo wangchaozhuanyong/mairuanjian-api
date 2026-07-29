@@ -1,6 +1,6 @@
 import { Controller, Get, Query } from '@nestjs/common';
 import { RequirePermissions } from '../../auth/auth.decorators';
-import { IdBusinessV2OptionsService } from '../options/id-business-v2-options.service';
+import { IdBusinessV2OptionsService } from '../options/public-api';
 import { IdBusinessV2TopupWorkbenchService } from './id-business-v2-topup-workbench.service';
 
 @Controller('id-business-v2/balances')

@@ -4,17 +4,10 @@
     :class="`v2-page-state--${state}`"
     :aria-busy="state === 'loading'"
   >
-    <div v-if="state === 'loading'" class="v2-page-state__skeleton" aria-hidden="true">
-      <div class="v2-page-state__skeleton-toolbar">
-        <span class="v2-page-state__skeleton-search" />
-        <span v-for="index in 3" :key="`filter-${index}`" />
-        <span class="v2-page-state__skeleton-action" />
-      </div>
-      <div class="v2-page-state__skeleton-table">
-        <span class="v2-page-state__skeleton-head" />
-        <span v-for="index in 8" :key="`row-${index}`" />
-      </div>
-    </div>
+    <template v-if="state === 'loading'">
+      <span class="v2-sr-only" role="status" aria-live="polite">{{ title }}</span>
+      <V2ContentSkeleton :kind="skeleton" />
+    </template>
     <template v-else>
       <strong>{{ title }}</strong>
       <span v-if="message">{{ message }}</span>
@@ -24,9 +17,19 @@
 </template>
 
 <script setup lang="ts">
-defineProps<{
-  state: 'loading' | 'empty' | 'error' | 'forbidden';
-  title: string;
-  message?: string;
-}>();
+import V2ContentSkeleton from './V2ContentSkeleton.vue';
+import type { V2SkeletonKind } from './loadingVisuals';
+
+withDefaults(
+  defineProps<{
+    state: 'loading' | 'empty' | 'error' | 'forbidden';
+    title: string;
+    message?: string;
+    skeleton?: V2SkeletonKind;
+  }>(),
+  {
+    message: '',
+    skeleton: 'table'
+  }
+);
 </script>

@@ -69,6 +69,12 @@ export default [
     }
   },
   {
+    files: ['apps/admin/src/v2/features/**/components/*.vue'],
+    rules: {
+      'vue/no-mutating-props': ['error', { shallowOnly: true }]
+    }
+  },
+  {
     files: ['scripts/acceptance-v2-navigation-performance.mjs'],
     languageOptions: {
       globals: {

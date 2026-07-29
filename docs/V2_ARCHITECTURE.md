@@ -47,6 +47,14 @@ V2 不是旧业务模块的换皮页面。第一阶段使用独立命名空间�
 
 模块只能通过明确的 Service 接口协作，不能跨模块直接修改对方的数据表。
 
+### 2.1 后端公开接口
+
+每个 `apps/api/src/id-business-v2/<domain>` 业务域必须提供 `public-api.ts`。其他业务域只能从该文件
+导入 Module、Service 和公开类型，禁止引用对方目录中的具体实现文件。业务域之间不允许形成循环依赖。
+
+大型 Service 按“编排、查询、校验/计算、持久化”职责逐步拆分。新 Service 默认不超过 600 行；
+现有超限文件使用只减不增的行数预算，拆分后必须同步收紧预算。
+
 ## 3. 数据一致性原则
 
 - 所有金额、余额、成本和汇率使用 Decimal。
@@ -101,8 +109,34 @@ V2 不是旧业务模块的换皮页面。第一阶段使用独立命名空间�
 
 V2 路由页面的加载状态、缓存命中、后台刷新、失败保留、空状态和局部操作必须遵守
 [`V2_LOADING_STANDARD.md`](./V2_LOADING_STANDARD.md)。新增页面必须使用 `V2AsyncRegion`、
-`useV2ModuleRefresh` 和模块级 `loadingTier`，并通过 `npm run check:v2-loading-standard`；不允许
-重新引入页面专用骨架、遮罩或 `v-loading`。
+显式内容形状骨架、`useV2ModuleQuery` 和模块级 `loadingTier`，并通过
+`npm run check:v2-loading-standard`；读取刷新只允许区域顶部单一进度反馈，不允许重新引入页面
+专用骨架、浮动刷新卡片、遮罩、`v-loading` 或全路由 KeepAlive。
+
+路由代码只在悬停、键盘聚焦或确认点击等明确意图下预取；预取不调用业务 API，并在省流量、2G、
+离线或后台标签页中停用。Chunk 首次启动失败按构建版本最多自动刷新一次，稳定页面错误交给 Router
+保留当前内容，用户明确重试后重载目标地址以清除失败模块记录。性能时间线明确拆分应用挂载、鉴权
+结束、路由代码就绪和业务数据就绪；
+`afterEach` 不再冒充页面数据已返回。
+
+### 6.1 前端 feature 结构
+
+每个路由业务页面归属 `apps/admin/src/v2/features/<feature>`，至少包含：
+
+```text
+<feature>/
+├── manifest.ts
+├── api.ts
+├── contracts.ts
+└── V2...View.vue
+```
+
+- `manifest.ts` 是标题、路由、权限、加载等级、筛选和表格字段的唯一注册入口。
+- `registry.ts` 统一生成导航和路由，禁止在不同文件重复维护模块清单。
+- 页面只从当前 feature 的 `api.ts` 和 `contracts.ts` 读取业务客户端与类型。
+- 仅属于一个 feature 的抽屉、弹窗和子组件放在该 feature 的 `components/`。
+- 新页面默认不超过 500 行；现有超限页面使用只减不增的行数预算。
+- 新增或调整模块必须通过 `npm run check:v2-module-architecture` 和前端 Vitest。
 
 ## 7. 第三阶段选项设置
 

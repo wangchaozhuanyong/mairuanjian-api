@@ -1,7 +1,7 @@
 import { ConflictException, ForbiddenException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { IdBusinessV2BalanceCalculatorService } from '../balances/id-business-v2-balance-calculator.service';
+import { IdBusinessV2BalanceCalculatorService } from '../balances/public-api';
 import { IdBusinessV2AccountsService } from './id-business-v2-accounts.service';
 
 const operator = {

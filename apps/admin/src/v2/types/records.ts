@@ -1,3 +1,4 @@
+import type { PaginatedResult, V2PageQuery } from '@apple-business/shared';
 import type { V2OptionSelector } from './options';
 
 export type V2RecordStatus = 'active' | 'disabled';
@@ -25,16 +26,9 @@ export interface V2Customer {
   updatedAt: string;
 }
 
-export interface V2CustomerListResult {
-  items: V2Customer[];
-  total: number;
-  page: number;
-  pageSize: number;
-}
+export type V2CustomerListResult = PaginatedResult<V2Customer>;
 
-export interface V2CustomerListQuery {
-  page?: number;
-  pageSize?: number;
+export interface V2CustomerListQuery extends V2PageQuery {
   keyword?: string;
   sourceOptionId?: string;
   tagOptionId?: string;
@@ -80,16 +74,9 @@ export interface V2Account {
   updatedAt: string;
 }
 
-export interface V2AccountListResult {
-  items: V2Account[];
-  total: number;
-  page: number;
-  pageSize: number;
-}
+export type V2AccountListResult = PaginatedResult<V2Account>;
 
-export interface V2AccountListQuery {
-  page?: number;
-  pageSize?: number;
+export interface V2AccountListQuery extends V2PageQuery {
   keyword?: string;
   countryOptionId?: string;
   statusOptionId?: string;

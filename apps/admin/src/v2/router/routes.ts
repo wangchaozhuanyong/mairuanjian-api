@@ -1,13 +1,14 @@
 import { reactive, readonly } from 'vue';
 import type { Component } from 'vue';
 import type { RouteRecordRaw } from 'vue-router';
-import { preloadElementPlusComponents, V2_WORKSPACE_COMPONENTS } from '@/plugins/element-plus';
+import { markV2RoutePrefetch, type V2RoutePrefetchIntent } from '@/runtime/performance';
 import { v2ModuleDefinitions } from '@/v2/config/modules';
+import type { V2ViewLoader } from '@/v2/features/feature';
 
 export type V2RouteLoadState = 'idle' | 'pending' | 'ready' | 'error';
 
 type V2RouteModule = { default: Component };
-type V2RouteLoader = () => Promise<V2RouteModule>;
+type V2RouteLoader = V2ViewLoader;
 
 interface V2RouteLoaderRecord {
   loader: V2RouteLoader;
@@ -20,6 +21,7 @@ const layoutLoader = createTrackedLoader('layout', () => import('@/v2/layouts/V2
 
 const mutableV2RouteNavigationState = reactive({
   path: '',
+  stablePath: '',
   state: 'idle' as V2RouteLoadState,
   error: null as unknown
 });
@@ -48,49 +50,15 @@ function createTrackedLoader(key: string, importer: V2RouteLoader): V2RouteLoade
   return record.loader;
 }
 
-function createWorkspaceLoader(key: string, importer: V2RouteLoader) {
-  return createTrackedLoader(key, async () => {
-    const [, module] = await Promise.all([
-      preloadElementPlusComponents(V2_WORKSPACE_COMPONENTS),
-      importer()
-    ]);
-    return module;
-  });
-}
-
-const moduleLoaders = {
-  'topup-workbench': createWorkspaceLoader(
-    'topup-workbench',
-    () => import('@/v2/views/V2TopupWorkbenchView.vue')
-  ),
-  'topup-records': createWorkspaceLoader(
-    'topup-records',
-    () => import('@/v2/views/V2TopupRecordsView.vue')
-  ),
-  accounts: createWorkspaceLoader('accounts', () => import('@/v2/views/V2AccountsView.vue')),
-  'activation-records': createWorkspaceLoader(
-    'activation-records',
-    () => import('@/v2/views/V2ActivationsView.vue')
-  ),
-  customers: createWorkspaceLoader('customers', () => import('@/v2/views/V2CustomersView.vue')),
-  'exchange-rates': createWorkspaceLoader(
-    'exchange-rates',
-    () => import('@/v2/views/V2ExchangeRatesView.vue')
-  ),
-  'order-entry': createWorkspaceLoader(
-    'order-entry',
-    () => import('@/v2/views/V2OrderEntryView.vue')
-  ),
-  orders: createWorkspaceLoader('orders', () => import('@/v2/views/V2OrdersView.vue')),
-  options: createWorkspaceLoader('options', () => import('@/v2/views/V2OptionsView.vue')),
-  'renewal-workbench': createWorkspaceLoader(
-    'renewal-workbench',
-    () => import('@/v2/views/V2RenewalsView.vue')
-  )
-} satisfies Record<string, V2RouteLoader>;
+const moduleLoaders = new Map<string, V2RouteLoader>(
+  v2ModuleDefinitions.map((module) => [
+    module.key,
+    createTrackedLoader(module.key, module.loadView)
+  ])
+);
 
 function getModuleView(key: string): V2RouteLoader {
-  const loader = moduleLoaders[key as keyof typeof moduleLoaders];
+  const loader = moduleLoaders.get(key);
   if (loader) return loader;
   throw new Error(`未配置的 V2 业务页面：${key}`);
 }
@@ -100,10 +68,17 @@ function getModuleKeyByPath(path: string) {
   return v2ModuleDefinitions.find((module) => module.route === normalizedPath)?.key;
 }
 
-export async function prefetchV2Route(path: string) {
+export async function prefetchV2Route(path: string, intent: V2RoutePrefetchIntent = 'hover') {
   const moduleKey = getModuleKeyByPath(path);
   if (!moduleKey) return;
-  await Promise.all([layoutLoader(), getModuleView(moduleKey)()]);
+  markV2RoutePrefetch(path, intent, 'start');
+  try {
+    await Promise.all([layoutLoader(), getModuleView(moduleKey)()]);
+    markV2RoutePrefetch(path, intent, 'ready');
+  } catch (error) {
+    markV2RoutePrefetch(path, intent, 'error');
+    throw error;
+  }
 }
 
 export function isV2RouteReady(path: string) {
@@ -123,6 +98,9 @@ export function setV2RouteNavigationState(
   mutableV2RouteNavigationState.path = path;
   mutableV2RouteNavigationState.state = state;
   mutableV2RouteNavigationState.error = error;
+  if (state === 'ready') {
+    mutableV2RouteNavigationState.stablePath = path;
+  }
 }
 
 export const v2Routes: RouteRecordRaw[] = [
@@ -149,7 +127,8 @@ export const v2Routes: RouteRecordRaw[] = [
             group: module.group,
             status: 'ready',
             permission: 'permission' in module ? module.permission : undefined,
-            v2ModuleKey: module.key
+            v2ModuleKey: module.key,
+            keepAlive: 'keepAlive' in module && module.keepAlive === true
           }
         })
       )

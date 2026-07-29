@@ -1,60 +1,25 @@
-import {
-  BadRequestException,
-  ConflictException,
-  Injectable,
-  NotFoundException
-} from '@nestjs/common';
+import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { IdBusinessV2AccountLockScope, Prisma as PrismaNamespace } from '@prisma/client';
 import type { IdBusinessV2OrderStatus, Prisma } from '@prisma/client';
 import { randomUUID } from 'node:crypto';
 import type { AuthenticatedUser } from '../../auth/auth.types';
 import { PrismaService } from '../../common/prisma/prisma.service';
-
-interface LockedOrderRow {
-  id: string;
-  orderNo: string;
-  serviceOptionId: string;
-  accountId: string | null;
-  receivedAmount: PrismaNamespace.Decimal;
-  platformFeeAmount: PrismaNamespace.Decimal;
-  accountCostAmount: PrismaNamespace.Decimal;
-  balanceAmount: PrismaNamespace.Decimal;
-  balanceCostAmount: PrismaNamespace.Decimal;
-  refundCostAmount: PrismaNamespace.Decimal | null;
-  profitAmount: PrismaNamespace.Decimal | null;
-  status: IdBusinessV2OrderStatus;
-}
-
-interface LockedAccountRow {
-  id: string;
-  appleIdMasked: string;
-  currentBalance: PrismaNamespace.Decimal;
-  balanceCostAmount: PrismaNamespace.Decimal;
-  purchaseCost: PrismaNamespace.Decimal;
-  countryOptionId: string;
-  statusCode: string;
-}
-
-interface ReserveAccountForOrderInput {
-  orderId: string;
-  accountId: string;
-  expiresAt: Date | string;
-  lockScope?: IdBusinessV2AccountLockScope;
-  reason?: string | null;
-}
-
-interface PrepareOrderConsumptionInput {
-  orderId: string;
-  idempotencyKey: string;
-}
-
-const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-const IDEMPOTENCY_KEY_PATTERN = /^[A-Za-z0-9._:-]{8,100}$/;
-const RESERVABLE_ORDER_STATUSES = new Set<IdBusinessV2OrderStatus>([
-  'draft',
-  'pending',
-  'processing'
-]);
+import {
+  assertReservableOrder,
+  assertReservationReplayMatches,
+  buildConsumptionIdempotencyKey,
+  isUniqueConstraintError,
+  normalizeIdempotencyKey,
+  normalizeRequiredReason,
+  normalizeReservationInput,
+  normalizeUuid,
+  toLockSummary,
+  toReservationResponse,
+  type LockedAccountRow,
+  type LockedOrderRow,
+  type PrepareOrderConsumptionInput,
+  type ReserveAccountForOrderInput
+} from './id-business-v2-order-lock-support';
 const CONSUMABLE_ORDER_STATUSES = new Set<IdBusinessV2OrderStatus>(['pending', 'processing']);
 const ACTIVE_RENEWAL_OPERATION_STATUSES = [
   'waiting_worker',
@@ -69,14 +34,14 @@ export class IdBusinessV2OrderLockService {
   constructor(private readonly prisma: PrismaService) {}
 
   async reserveAccountForOrder(input: ReserveAccountForOrderInput, operator?: AuthenticatedUser) {
-    const normalized = this.normalizeReservationInput(input);
+    const normalized = normalizeReservationInput(input);
 
     try {
       return await this.prisma.$transaction((tx) =>
         this.reserveAccountForOrderInTransaction(tx, normalized, operator)
       );
     } catch (error) {
-      if (this.isUniqueConstraintError(error)) {
+      if (isUniqueConstraintError(error)) {
         throw new ConflictException('ID 或订单刚被其他请求锁定，请重新匹配后再试');
       }
       throw error;
@@ -88,10 +53,10 @@ export class IdBusinessV2OrderLockService {
     input: ReserveAccountForOrderInput,
     operator?: AuthenticatedUser
   ) {
-    const normalized = this.normalizeReservationInput(input);
+    const normalized = normalizeReservationInput(input);
     const now = new Date();
     const order = await this.lockOrder(tx, normalized.orderId);
-    this.assertReservableOrder(order);
+    assertReservableOrder(order);
     if (order.accountId && order.accountId !== normalized.accountId) {
       throw new ConflictException('订单已经绑定其他 ID，不能重复锁定');
     }
@@ -113,8 +78,8 @@ export class IdBusinessV2OrderLockService {
       }
     });
     if (existingForOrder) {
-      this.assertReservationReplayMatches(existingForOrder, normalized, order.serviceOptionId);
-      return this.toReservationResponse(order, account, existingForOrder, true);
+      assertReservationReplayMatches(existingForOrder, normalized, order.serviceOptionId);
+      return toReservationResponse(order, account, existingForOrder, true);
     }
 
     const conflictingLock = await tx.idBusinessV2AccountLock.findFirst({
@@ -173,7 +138,7 @@ export class IdBusinessV2OrderLockService {
         }
       });
     } catch (error) {
-      if (this.isUniqueConstraintError(error)) {
+      if (isUniqueConstraintError(error)) {
         throw new ConflictException('ID 或订单刚被其他请求锁定，请重新匹配后再试');
       }
       throw error;
@@ -192,12 +157,12 @@ export class IdBusinessV2OrderLockService {
     }
 
     await this.writeLockAuditLog(tx, order, account, lock, operator);
-    return this.toReservationResponse(order, account, lock, false);
+    return toReservationResponse(order, account, lock, false);
   }
 
   async releaseOrderLock(orderIdValue: string, reasonValue: string, operator?: AuthenticatedUser) {
-    const orderId = this.normalizeUuid(orderIdValue, '订单');
-    const reason = this.normalizeRequiredReason(reasonValue, '释放原因');
+    const orderId = normalizeUuid(orderIdValue, '订单');
+    const reason = normalizeRequiredReason(reasonValue, '释放原因');
 
     return this.prisma.$transaction((tx) =>
       this.releaseOrderLockInTransaction(tx, orderId, reason, operator)
@@ -210,8 +175,8 @@ export class IdBusinessV2OrderLockService {
     reasonValue: string,
     operator?: AuthenticatedUser
   ) {
-    const orderId = this.normalizeUuid(orderIdValue, '订单');
-    const reason = this.normalizeRequiredReason(reasonValue, '释放原因');
+    const orderId = normalizeUuid(orderIdValue, '订单');
+    const reason = normalizeRequiredReason(reasonValue, '释放原因');
     const order = await this.lockOrder(tx, orderId);
     const activeLock = await tx.idBusinessV2AccountLock.findFirst({
       where: {
@@ -235,7 +200,7 @@ export class IdBusinessV2OrderLockService {
         orderId,
         released: false,
         alreadyEnded: Boolean(latestLock),
-        lock: latestLock ? this.toLockSummary(latestLock) : null
+        lock: latestLock ? toLockSummary(latestLock) : null
       };
     }
 
@@ -279,7 +244,7 @@ export class IdBusinessV2OrderLockService {
       orderId,
       released: status === 'released',
       alreadyEnded: false,
-      lock: this.toLockSummary(lock)
+      lock: toLockSummary(lock)
     };
   }
 
@@ -288,10 +253,10 @@ export class IdBusinessV2OrderLockService {
     input: PrepareOrderConsumptionInput,
     operator?: AuthenticatedUser
   ) {
-    const orderId = this.normalizeUuid(input.orderId, '订单');
-    const idempotencyKey = this.buildConsumptionIdempotencyKey(
+    const orderId = normalizeUuid(input.orderId, '订单');
+    const idempotencyKey = buildConsumptionIdempotencyKey(
       orderId,
-      this.normalizeIdempotencyKey(input.idempotencyKey)
+      normalizeIdempotencyKey(input.idempotencyKey)
     );
     const order = await this.lockOrder(tx, orderId);
     const existingEntry = await tx.idBusinessV2BalanceLedger.findUnique({
@@ -571,38 +536,6 @@ export class IdBusinessV2OrderLockService {
     }
   }
 
-  private assertReservableOrder(order: LockedOrderRow) {
-    if (!RESERVABLE_ORDER_STATUSES.has(order.status)) {
-      throw new ConflictException('当前订单状态不能锁定 ID');
-    }
-  }
-
-  private assertReservationReplayMatches(
-    lock: {
-      accountId: string;
-      serviceOptionId: string | null;
-      lockScope: IdBusinessV2AccountLockScope;
-      expiresAt: Date;
-      reason: string | null;
-    },
-    input: Required<Pick<ReserveAccountForOrderInput, 'orderId' | 'accountId'>> & {
-      expiresAt: Date;
-      lockScope: IdBusinessV2AccountLockScope;
-      reason: string | null;
-    },
-    serviceOptionId: string
-  ) {
-    if (
-      lock.accountId !== input.accountId ||
-      lock.lockScope !== input.lockScope ||
-      lock.serviceOptionId !== (input.lockScope === 'by_service' ? serviceOptionId : null) ||
-      lock.expiresAt.getTime() !== input.expiresAt.getTime() ||
-      lock.reason !== input.reason
-    ) {
-      throw new ConflictException('订单已有不同的活动锁，不能用新内容覆盖');
-    }
-  }
-
   private async writeLockAuditLog(
     tx: Prisma.TransactionClient,
     order: LockedOrderRow,
@@ -639,150 +572,5 @@ export class IdBusinessV2OrderLockService {
         remark: `V2 订单锁定 ID：${order.orderNo} / ${account.appleIdMasked}`
       }
     });
-  }
-
-  private toReservationResponse(
-    order: LockedOrderRow,
-    account: LockedAccountRow,
-    lock: {
-      id: string;
-      serviceOptionId: string | null;
-      lockScope: IdBusinessV2AccountLockScope;
-      status: string;
-      lockedAt: Date;
-      expiresAt: Date;
-      reason: string | null;
-    },
-    idempotentReplay: boolean
-  ) {
-    return {
-      order: {
-        id: order.id,
-        orderNo: order.orderNo,
-        serviceOptionId: order.serviceOptionId
-      },
-      account: {
-        id: account.id,
-        appleIdMasked: account.appleIdMasked,
-        currentBalance: account.currentBalance.toString(),
-        balanceCostAmount: account.balanceCostAmount.toString()
-      },
-      lock: this.toLockSummary(lock),
-      idempotentReplay
-    };
-  }
-
-  private toLockSummary(lock: {
-    id: string;
-    serviceOptionId: string | null;
-    lockScope: IdBusinessV2AccountLockScope;
-    status: string;
-    lockedAt: Date;
-    expiresAt: Date;
-    endedAt?: Date | null;
-    endReason?: string | null;
-    reason: string | null;
-  }) {
-    return {
-      id: lock.id,
-      serviceOptionId: lock.serviceOptionId,
-      lockScope: lock.lockScope,
-      status: lock.status,
-      lockedAt: lock.lockedAt,
-      expiresAt: lock.expiresAt,
-      endedAt: lock.endedAt ?? null,
-      endReason: lock.endReason ?? null,
-      reason: lock.reason
-    };
-  }
-
-  private normalizeReservationInput(input: ReserveAccountForOrderInput) {
-    const orderId = this.normalizeUuid(input.orderId, '订单');
-    const accountId = this.normalizeUuid(input.accountId, 'ID');
-    const expiresAt = this.normalizeFutureDate(input.expiresAt, '锁定到期时间');
-    const lockScope = this.normalizeLockScope(input.lockScope);
-    const reason = this.normalizeOptionalReason(input.reason);
-    return {
-      orderId,
-      accountId,
-      expiresAt,
-      lockScope,
-      reason
-    };
-  }
-
-  private normalizeUuid(value: unknown, label: string) {
-    const normalized = typeof value === 'string' ? value.trim() : '';
-    if (!UUID_PATTERN.test(normalized)) {
-      throw new BadRequestException(`${label}格式无效`);
-    }
-    return normalized;
-  }
-
-  private normalizeFutureDate(value: unknown, label: string) {
-    const date =
-      value instanceof Date
-        ? new Date(value.getTime())
-        : typeof value === 'string'
-          ? new Date(value)
-          : new Date(Number.NaN);
-    if (Number.isNaN(date.getTime()) || date.getTime() <= Date.now()) {
-      throw new BadRequestException(`${label}必须是未来的有效时间`);
-    }
-    return date;
-  }
-
-  private normalizeLockScope(value: unknown): IdBusinessV2AccountLockScope {
-    if (value === undefined || value === null || value === '') {
-      return IdBusinessV2AccountLockScope.by_service;
-    }
-    if (
-      value === IdBusinessV2AccountLockScope.by_service ||
-      value === IdBusinessV2AccountLockScope.global
-    ) {
-      return value;
-    }
-    throw new BadRequestException('锁定范围无效');
-  }
-
-  private normalizeOptionalReason(value: unknown) {
-    if (value === undefined || value === null) return null;
-    if (typeof value !== 'string') {
-      throw new BadRequestException('锁定原因格式无效');
-    }
-    const normalized = value.trim();
-    if (normalized.length > 500) {
-      throw new BadRequestException('锁定原因不能超过 500 个字符');
-    }
-    return normalized || null;
-  }
-
-  private normalizeRequiredReason(value: unknown, label: string) {
-    const normalized = typeof value === 'string' ? value.trim() : '';
-    if (normalized.length < 2 || normalized.length > 500) {
-      throw new BadRequestException(`${label}必须为 2 至 500 个字符`);
-    }
-    return normalized;
-  }
-
-  private normalizeIdempotencyKey(value: unknown) {
-    const normalized = typeof value === 'string' ? value.trim() : '';
-    if (!IDEMPOTENCY_KEY_PATTERN.test(normalized)) {
-      throw new BadRequestException('幂等键必须是 8 至 100 位字母、数字或 ._:-');
-    }
-    return normalized;
-  }
-
-  private buildConsumptionIdempotencyKey(orderId: string, value: string) {
-    return `order_consumption:${orderId}:${value}`;
-  }
-
-  private isUniqueConstraintError(error: unknown) {
-    return (
-      typeof error === 'object' &&
-      error !== null &&
-      'code' in error &&
-      (error as { code?: unknown }).code === 'P2002'
-    );
   }
 }

@@ -1,7 +1,7 @@
 import { Module } from '@nestjs/common';
 import { FieldEncryptionService } from '../../common/crypto/field-encryption.service';
-import { IdBusinessV2BalancesModule } from '../balances/id-business-v2-balances.module';
-import { IdBusinessV2OptionsModule } from '../options/id-business-v2-options.module';
+import { IdBusinessV2BalancesModule } from '../balances/public-api';
+import { IdBusinessV2OptionsModule } from '../options/public-api';
 import { IdBusinessV2OrderConsumptionService } from './id-business-v2-order-consumption.service';
 import { IdBusinessV2OrderCompletionService } from './id-business-v2-order-completion.service';
 import { IdBusinessV2OrderEntryService } from './id-business-v2-order-entry.service';

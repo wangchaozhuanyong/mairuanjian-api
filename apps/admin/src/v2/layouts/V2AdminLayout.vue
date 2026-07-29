@@ -70,9 +70,11 @@
               :key="item.key"
               class="v2-navigation__item"
               :to="item.route"
-              @pointerenter="prefetchNavigationItem(item.route)"
-              @focus="prefetchNavigationItem(item.route)"
-              @pointerdown="beginNavigation(item.route)"
+              @pointerenter="queueNavigationPrefetch(item.route, 'hover', $event)"
+              @pointerleave="cancelNavigationPrefetch(item.route)"
+              @focus="queueNavigationPrefetch(item.route, 'focus')"
+              @blur="cancelNavigationPrefetch(item.route)"
+              @pointerdown="beginNavigation(item.route, $event)"
               @click="closeMobileMenu"
             >
               <span class="v2-navigation__item-dot" aria-hidden="true" />
@@ -126,6 +128,11 @@
               :key="item.key"
               type="button"
               role="option"
+              @pointerenter="queueNavigationPrefetch(item.route, 'search', $event)"
+              @pointerleave="cancelNavigationPrefetch(item.route)"
+              @focus="queueNavigationPrefetch(item.route, 'focus')"
+              @blur="cancelNavigationPrefetch(item.route)"
+              @pointerdown="beginNavigation(item.route, $event)"
               @mousedown.prevent="openSearchResult(item.route)"
             >
               <span>{{ item.title }}</span>
@@ -220,8 +227,17 @@
           </section>
           <RouterView v-slot="{ Component: ViewComponent, route: viewRoute }">
             <KeepAlive :max="V2_PAGE_CACHE_LIMIT">
-              <component :is="ViewComponent" :key="String(viewRoute.name ?? viewRoute.path)" />
+              <component
+                :is="ViewComponent"
+                v-if="viewRoute.meta.keepAlive"
+                :key="String(viewRoute.name ?? viewRoute.path)"
+              />
             </KeepAlive>
+            <component
+              :is="ViewComponent"
+              v-if="!viewRoute.meta.keepAlive"
+              :key="String(viewRoute.name ?? viewRoute.path)"
+            />
           </RouterView>
         </div>
       </main>
@@ -249,6 +265,7 @@ import {
   Sunny
 } from '@element-plus/icons-vue';
 import AppButton from '@/components/ui/AppButton.vue';
+import type { V2RoutePrefetchIntent } from '@/runtime/performance';
 import { useAuthStore } from '@/stores/auth';
 import { hasUserPermission } from '@/utils/permissions';
 import { v2ModuleDefinitions, v2NavigationSections } from '@/v2/config/modules';
@@ -259,12 +276,20 @@ import {
   v2RouteNavigationState
 } from '@/v2/router/routes';
 import { clearV2QueryCache, v2QueryActivity } from '@/v2/composables/useV2Query';
+import { createV2RoutePrefetchController } from '@/v2/runtime/routePrefetch';
 import '@/v2/styles/v2.css';
 
-const V2_PAGE_CACHE_LIMIT = v2ModuleDefinitions.length;
+const V2_PAGE_CACHE_LIMIT = Math.max(
+  1,
+  v2ModuleDefinitions.filter((module) => 'keepAlive' in module && module.keepAlive === true).length
+);
 const route = useRoute();
 const router = useRouter();
 const authStore = useAuthStore();
+const routePrefetch = createV2RoutePrefetchController({
+  currentPath: () => route.path,
+  load: prefetchV2Route
+});
 const mobileMenuOpen = ref(false);
 const sidebarCollapsed = ref(false);
 const openSectionKey = ref<string | null>(null);
@@ -285,8 +310,7 @@ const navigationSectionIcons: Record<string, Component> = {
 const isRoutePending = computed(() => v2RouteNavigationState.state === 'pending');
 const isRouteError = computed(() => v2RouteNavigationState.state === 'error');
 const queryActivityLabel = computed(() => {
-  if (v2QueryActivity.refreshingCount > 0) return '后台更新中';
-  if (v2QueryActivity.lastErrorAt) return '上次更新失败';
+  if (v2QueryActivity.refreshingCount > 0 || v2QueryActivity.lastErrorAt) return '';
   if (!v2QueryActivity.refreshedAt) return '';
   return `更新于 ${new Intl.DateTimeFormat('zh-CN', {
     hour: '2-digit',
@@ -296,7 +320,6 @@ const queryActivityLabel = computed(() => {
 });
 const scrollPositions = new Map<string, number>();
 let keyboardNavigation = false;
-let idlePrefetchHandle: number | null = null;
 const visibleNavigationSections = computed(() =>
   v2NavigationSections
     .map((section) => ({
@@ -375,7 +398,10 @@ function closeGlobalSearch() {
 async function openSearchResult(path: string) {
   globalSearchOpen.value = false;
   globalSearchQuery.value = '';
-  if (route.path !== path) await router.push(path);
+  if (route.path !== path) {
+    beginNavigation(path);
+    await router.push(path);
+  }
 }
 
 function openFirstSearchResult() {
@@ -428,54 +454,26 @@ function handleKeydown(event: KeyboardEvent) {
   }
 }
 
-function prefetchNavigationItem(path: string) {
-  void prefetchV2Route(path).catch(() => {
-    // Speculative prefetch failures are retried and surfaced only if the user opens that route.
-  });
+function queueNavigationPrefetch(
+  path: string,
+  intent: V2RoutePrefetchIntent,
+  event?: PointerEvent
+) {
+  routePrefetch.schedule(path, intent, event?.pointerType);
 }
 
-function beginNavigation(path: string) {
+function cancelNavigationPrefetch(path: string) {
+  routePrefetch.cancel(path);
+}
+
+function beginNavigation(path: string, event?: PointerEvent) {
   if (route.path !== path) setV2RouteNavigationState(path, 'pending');
-  prefetchNavigationItem(path);
+  routePrefetch.schedule(path, 'pointerdown', event?.pointerType);
 }
 
-function canPrefetchOnIdle() {
-  const connection = (
-    navigator as Navigator & {
-      connection?: { saveData?: boolean; effectiveType?: string };
-    }
-  ).connection;
-  return !connection?.saveData && !['slow-2g', '2g'].includes(connection?.effectiveType ?? '');
-}
-
-function scheduleIdlePrefetch() {
-  if (!canPrefetchOnIdle()) return;
-  const candidates = v2ModuleDefinitions
-    .map((module) => module.route)
-    .filter((path) => path !== route.path);
-  const run = () => {
-    for (const path of new Set(candidates)) prefetchNavigationItem(path);
-  };
-  const idleWindow = window as Window & {
-    requestIdleCallback?: (callback: () => void, options?: { timeout: number }) => number;
-    cancelIdleCallback?: (handle: number) => void;
-  };
-  if (typeof idleWindow.requestIdleCallback === 'function') {
-    idlePrefetchHandle = idleWindow.requestIdleCallback(run, { timeout: 2_000 });
-  } else {
-    idlePrefetchHandle = globalThis.setTimeout(run, 800);
-  }
-}
-
-async function retryCurrentRoute() {
-  setV2RouteNavigationState(route.fullPath, 'pending');
-  try {
-    await prefetchV2Route(route.path);
-    await router.replace({ path: route.path, query: route.query, hash: route.hash });
-    setV2RouteNavigationState(route.fullPath, 'ready');
-  } catch (error) {
-    setV2RouteNavigationState(route.fullPath, 'error', error);
-  }
+function retryCurrentRoute() {
+  const attemptedPath = v2RouteNavigationState.path || route.fullPath;
+  window.location.assign(attemptedPath);
 }
 
 async function logout() {
@@ -486,19 +484,9 @@ async function logout() {
 
 onMounted(() => {
   window.addEventListener('keydown', handleKeydown);
-  scheduleIdlePrefetch();
 });
 onBeforeUnmount(() => {
+  routePrefetch.dispose();
   window.removeEventListener('keydown', handleKeydown);
-  if (idlePrefetchHandle !== null) {
-    const idleWindow = window as Window & {
-      cancelIdleCallback?: (handle: number) => void;
-    };
-    if (typeof idleWindow.cancelIdleCallback === 'function') {
-      idleWindow.cancelIdleCallback(idlePrefetchHandle);
-    } else {
-      globalThis.clearTimeout(idlePrefetchHandle);
-    }
-  }
 });
 </script>

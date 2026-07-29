@@ -1,6 +1,5 @@
-import { http, request } from '@/api/client';
+import { http, request, type ApiRequestOptions } from '@/api/client';
 import { withV2QueryInvalidation } from '@/v2/composables/useV2Query';
-import { latestV2Request } from '@/v2/api/requestControl';
 import type {
   ConsumeV2OrderInput,
   ConsumeV2OrderResult,
@@ -22,47 +21,52 @@ import type {
 import type { V2OptionSelector } from '@/v2/types/options';
 
 export const idBusinessV2OrdersApi = {
-  list(params: V2OrderListQuery) {
-    return latestV2Request('orders:list', (signal) =>
-      request<V2OrderListResult>(http.get('/id-business-v2/orders', { params, signal }))
+  list(params: V2OrderListQuery, options: ApiRequestOptions = {}) {
+    return request<V2OrderListResult>(
+      http.get('/id-business-v2/orders', { params, signal: options.signal })
     );
   },
-  bootstrap(params: V2OrderListQuery) {
-    return latestV2Request('orders:bootstrap', (signal) =>
-      request<{
-        list: V2OrderListResult;
-        options: {
-          services: V2OptionSelector[];
-          settlementPlatforms: V2OptionSelector[];
-        };
-        generatedAt: string;
-      }>(http.get('/id-business-v2/orders/bootstrap', { params, signal }))
+  bootstrap(params: V2OrderListQuery, options: ApiRequestOptions = {}) {
+    return request<{
+      list: V2OrderListResult;
+      options: {
+        services: V2OptionSelector[];
+        settlementPlatforms: V2OptionSelector[];
+      };
+      generatedAt: string;
+    }>(
+      http.get('/id-business-v2/orders/bootstrap', {
+        params,
+        signal: options.signal
+      })
     );
   },
   get(id: string) {
     return request<V2Order>(http.get(`/id-business-v2/orders/${id}`));
   },
-  getEntryOptions(customerKeyword?: string) {
-    return latestV2Request('orders:entry-options', (signal) =>
-      request<V2OrderEntryOptions>(
-        http.get('/id-business-v2/orders/entry-options', {
-          params: {
-            customerKeyword
-          },
-          signal
-        })
-      )
+  getEntryOptions(customerKeyword?: string, options: ApiRequestOptions = {}) {
+    return request<V2OrderEntryOptions>(
+      http.get('/id-business-v2/orders/entry-options', {
+        params: {
+          customerKeyword
+        },
+        signal: options.signal
+      })
     );
   },
-  findMatchingCandidates(params: {
-    serviceOptionId: string;
-    balanceAmount: string;
-    limit?: number;
-  }) {
-    return latestV2Request('orders:matching-candidates', (signal) =>
-      request<V2OrderMatchingResult>(
-        http.get('/id-business-v2/orders/matching-candidates', { params, signal })
-      )
+  findMatchingCandidates(
+    params: {
+      serviceOptionId: string;
+      balanceAmount: string;
+      limit?: number;
+    },
+    options: ApiRequestOptions = {}
+  ) {
+    return request<V2OrderMatchingResult>(
+      http.get('/id-business-v2/orders/matching-candidates', {
+        params,
+        signal: options.signal
+      })
     );
   },
   create(payload: CreateV2OrderInput) {
@@ -122,5 +126,6 @@ const ORDER_MUTATION_SCOPES = [
   'balance-records',
   'activations',
   'renewals',
-  'order-entry-options'
+  'order-entry-options',
+  'order-entry-matching'
 ];

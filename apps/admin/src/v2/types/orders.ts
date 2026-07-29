@@ -66,16 +66,9 @@ export interface V2Order {
   };
 }
 
-export interface V2OrderListResult {
-  items: V2Order[];
-  total: number;
-  page: number;
-  pageSize: number;
-}
+export type V2OrderListResult = PaginatedResult<V2Order>;
 
-export interface V2OrderListQuery {
-  page?: number;
-  pageSize?: number;
+export interface V2OrderListQuery extends V2PageQuery {
   keyword?: string;
   customerId?: string;
   serviceOptionId?: string;
@@ -304,3 +297,4 @@ export interface DeleteV2OrderResult {
   deleted: true;
   idempotentReplay: boolean;
 }
+import type { PaginatedResult, V2PageQuery } from '@apple-business/shared';

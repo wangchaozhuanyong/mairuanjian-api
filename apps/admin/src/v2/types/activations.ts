@@ -1,3 +1,4 @@
+import type { PaginatedResult, V2PageQuery } from '@apple-business/shared';
 import type { V2OrderStatus } from '@/v2/types/orders';
 
 export type V2ActivationStoredStatus = 'active' | 'expired' | 'cancelled' | 'abnormal';
@@ -59,9 +60,7 @@ export interface V2Activation {
   updatedAt: string;
 }
 
-export interface V2ActivationListQuery {
-  page?: number;
-  pageSize?: number;
+export interface V2ActivationListQuery extends V2PageQuery {
   keyword?: string;
   customerId?: string;
   serviceOptionId?: string;
@@ -76,10 +75,6 @@ export interface V2ActivationListQuery {
   sortOrder?: 'asc' | 'desc';
 }
 
-export interface V2ActivationListResult {
-  items: V2Activation[];
-  total: number;
-  page: number;
-  pageSize: number;
+export interface V2ActivationListResult extends PaginatedResult<V2Activation> {
   evaluatedAt: string;
 }

@@ -5,7 +5,7 @@ import { PrismaService } from '../../common/prisma/prisma.service';
 import {
   IdBusinessV2ActivationStatusService,
   type IdBusinessV2ActivationDueStatus
-} from '../activations/id-business-v2-activation-status.service';
+} from '../activations/public-api';
 
 export type IdBusinessV2RenewalDueStatus = Extract<
   IdBusinessV2ActivationDueStatus,

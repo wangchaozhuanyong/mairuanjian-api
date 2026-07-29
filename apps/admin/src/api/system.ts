@@ -61,7 +61,6 @@ import type {
   CodePlatformOrder,
   CodeProfitReport,
   CodeService,
-  CurrentUser,
   Customer,
   DataCenterOverview,
   DataCleanupJob,
@@ -158,13 +157,6 @@ export const NAVIGATION_NOTIFICATION_BADGES_CHANGED_EVENT =
 export const NAVIGATION_ITEM_BADGES_CHANGED_EVENT = 'apple-business:navigation-item-badges-changed';
 
 const NAVIGATION_MUTATION_METHODS = new Set(['post', 'put', 'patch', 'delete']);
-
-interface LoginResponse {
-  accessToken: string;
-  refreshToken?: string;
-  expiresAt?: string;
-  user: CurrentUser;
-}
 
 function notifyNavigationNotificationBadgesChanged() {
   if (typeof window === 'undefined') {
@@ -1806,18 +1798,6 @@ export interface SubmitAppleAutomationTaskManualInputPayload {
 export interface BulkDeleteAppleAutomationTasksPayload {
   ids: string[];
 }
-
-export const authApi = {
-  login(username: string, password: string, mfaCode?: string) {
-    return request<LoginResponse>(http.post('/auth/login', { username, password, mfaCode }));
-  },
-  me() {
-    return request<CurrentUser>(http.get('/auth/me'));
-  },
-  logout() {
-    return request<{ loggedOut: boolean }>(http.post('/auth/logout'));
-  }
-};
 
 export const usersApi = {
   list(params: UserQuery) {

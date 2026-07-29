@@ -1,6 +1,6 @@
 import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { IdBusinessV2ActivationStatusService } from '../activations/id-business-v2-activation-status.service';
+import { IdBusinessV2ActivationStatusService } from '../activations/public-api';
 import { IdBusinessV2RenewalCancelService } from './id-business-v2-renewal-cancel.service';
 
 const activationId = '11111111-1111-4111-8111-111111111111';

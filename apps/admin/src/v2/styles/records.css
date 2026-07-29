@@ -50,6 +50,14 @@
   flex-wrap: wrap;
 }
 
+.v2-account-row-actions {
+  width: 100%;
+}
+
+.v2-record-action-danger {
+  color: var(--el-color-danger);
+}
+
 .v2-records-security-note {
   display: flex;
   min-height: 30px;
@@ -63,18 +71,6 @@
 .v2-records-security-note .el-icon {
   color: var(--v2-accent);
   font-size: 14px;
-}
-
-.v2-sr-only {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  margin: -1px;
-  padding: 0;
-  border: 0;
-  clip: rect(0, 0, 0, 0);
-  white-space: nowrap;
 }
 
 .v2-account-import-summary {
@@ -192,12 +188,12 @@
 .v2-record-form-grid {
   display: grid;
   min-width: 0;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: 1fr;
   gap: 0 12px;
 }
 
 .v2-record-form-grid--three {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: 1fr;
 }
 
 .v2-form-drawer__body .el-select,
@@ -310,6 +306,11 @@
 
   .v2-record-actions {
     flex-wrap: wrap;
+  }
+
+  .v2-records-mobile-item footer .v2-account-row-actions {
+    width: 100%;
+    justify-content: flex-start;
   }
 
   .v2-records-pagination {

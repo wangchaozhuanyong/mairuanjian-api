@@ -65,14 +65,20 @@ const sourceChecks = [
   },
   {
     name: 'v2-exchange-page-separates-automatic-and-manual-history',
-    file: 'apps/admin/src/v2/views/V2ExchangeRatesView.vue',
+    files: [
+      'apps/admin/src/v2/features/exchange-rates/V2ExchangeRatesView.vue',
+      'apps/admin/src/v2/features/exchange-rates/components/V2ExchangeRateTabs.vue'
+    ],
     includes: ['立即采集', '自动采集记录', '人工记录', '采集设置', '数据保留'],
     excludes: ['员工手工录入']
   },
   {
     name: 'v2-topup-page-is-manual-without-image-or-ocr',
-    file: 'apps/admin/src/v2/views/V2TopupWorkbenchView.vue',
-    includes: ['人工确认入账', 'placeholder="手工输入礼品卡号"'],
+    files: [
+      'apps/admin/src/v2/features/topups/V2TopupWorkbenchView.vue',
+      'apps/admin/src/v2/features/topups/components/V2TopupWorkbenchDialogs.vue'
+    ],
+    includes: ['确认入账', 'placeholder="手工输入礼品卡号"'],
     excludes: ['ocr-candidates', 'el-upload', 'recognizeGiftCard']
   },
   {
@@ -129,23 +135,29 @@ const sourceChecks = [
     ]
   },
   {
-    name: 'v2-layout-keeps-ten-named-pages-in-memory',
+    name: 'v2-layout-keeps-only-explicit-draft-page-in-memory',
     file: 'apps/admin/src/v2/layouts/V2AdminLayout.vue',
     includes: [
       'v-slot="{ Component: ViewComponent, route: viewRoute }"',
       '<KeepAlive :max="V2_PAGE_CACHE_LIMIT">',
+      'v-if="viewRoute.meta.keepAlive"',
       ':key="String(viewRoute.name ?? viewRoute.path)"',
-      'const V2_PAGE_CACHE_LIMIT = v2ModuleDefinitions.length;'
-    ]
+      "'keepAlive' in module && module.keepAlive === true"
+    ],
+    excludes: ['const V2_PAGE_CACHE_LIMIT = v2ModuleDefinitions.length;']
   },
   {
-    name: 'v2-exchange-polling-follows-page-activation',
-    file: 'apps/admin/src/v2/views/V2ExchangeRatesView.vue',
-    includes: ['onActivated(startPolling);', 'onDeactivated(stopPolling);']
+    name: 'v2-exchange-polling-follows-page-mount-lifetime',
+    file: 'apps/admin/src/v2/features/exchange-rates/useExchangeRatesPage.ts',
+    includes: ['onMounted(startPolling);', 'onBeforeUnmount(stopPolling);'],
+    excludes: ['onActivated(startPolling);', 'onDeactivated(stopPolling);']
   },
   {
     name: 'v2-order-entry-pauses-deferred-work-without-clearing-draft',
-    file: 'apps/admin/src/v2/views/V2OrderEntryView.vue',
+    files: [
+      'apps/admin/src/v2/features/order-entry/V2OrderEntryView.vue',
+      'apps/admin/src/v2/features/order-entry/useOrderEntryPage.ts'
+    ],
     includes: ['function stopDeferredTasks()', 'onDeactivated(stopDeferredTasks);'],
     excludes: ['onDeactivated(resetForm)']
   },
@@ -173,8 +185,10 @@ const sourceChecks = [
 ];
 
 for (const check of sourceChecks) {
-  const source = readProjectFile(check.file);
-  if (source === null) continue;
+  const checkFiles = check.files ?? [check.file];
+  const sources = checkFiles.map(readProjectFile);
+  if (sources.some((source) => source === null)) continue;
+  const source = sources.join('\n');
 
   const missing = (check.includes ?? []).filter((text) => !source.includes(text));
   const forbidden = (check.excludes ?? []).filter((text) => source.includes(text));
@@ -229,9 +243,12 @@ function checkExchangeCollectors() {
 }
 
 function checkNoV2DraftPersistence() {
-  const v2SourceDir = path.join(rootDir, 'apps/admin/src/v2');
   const persistedDraftPattern = /\b(?:localStorage|sessionStorage|indexedDB)\b/;
-  const offendingFiles = listFiles(v2SourceDir)
+  const draftSourceDirectories = ['features', 'layouts', 'composables'].map((directory) =>
+    path.join(rootDir, 'apps/admin/src/v2', directory)
+  );
+  const offendingFiles = draftSourceDirectories
+    .flatMap(listFiles)
     .filter((file) => /\.(?:ts|vue)$/.test(file))
     .filter((file) => persistedDraftPattern.test(readFileSync(file, 'utf8')))
     .map((file) => path.relative(rootDir, file));

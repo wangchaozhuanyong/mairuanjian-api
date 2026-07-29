@@ -153,9 +153,7 @@ export interface V2ExchangeRateRuntime {
   };
 }
 
-export interface V2ExchangeRateRunListQuery {
-  page?: number;
-  pageSize?: number;
+export interface V2ExchangeRateRunListQuery extends V2PageQuery {
   keyword?: string;
   status?: '' | 'running' | 'success' | 'failed';
   triggerType?: '' | 'manual' | 'scheduled' | 'system';
@@ -165,16 +163,9 @@ export interface V2ExchangeRateRunListQuery {
   sortOrder?: 'asc' | 'desc';
 }
 
-export interface V2ExchangeRateRunListResult {
-  items: V2ExchangeRateRun[];
-  total: number;
-  page: number;
-  pageSize: number;
-}
+export type V2ExchangeRateRunListResult = PaginatedResult<V2ExchangeRateRun>;
 
-export interface V2ExchangeRateListQuery {
-  page?: number;
-  pageSize?: number;
+export interface V2ExchangeRateListQuery extends V2PageQuery {
   keyword?: string;
   recordedFrom?: string;
   recordedTo?: string;
@@ -182,12 +173,7 @@ export interface V2ExchangeRateListQuery {
   sortOrder?: 'asc' | 'desc';
 }
 
-export interface V2ExchangeRateListResult {
-  items: V2ExchangeRateEntry[];
-  total: number;
-  page: number;
-  pageSize: number;
-}
+export type V2ExchangeRateListResult = PaginatedResult<V2ExchangeRateEntry>;
 
 export interface CreateV2ExchangeRateEntryInput {
   binanceMerchantBuyRateToRmb: string;
@@ -203,3 +189,4 @@ export interface UpdateV2ExchangeRateSettingsInput {
   intervalMinutes: number;
   targetAmountRmb: string;
 }
+import type { PaginatedResult, V2PageQuery } from '@apple-business/shared';

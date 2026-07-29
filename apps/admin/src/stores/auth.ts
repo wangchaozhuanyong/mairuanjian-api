@@ -1,31 +1,62 @@
 import { defineStore } from 'pinia';
-import { authApi } from '@/api/system';
 import {
   clearStoredAuthSession,
   CURRENT_USER_STORAGE_KEY,
+  isAuthSessionExpired,
+  isAuthSessionExpiredError,
   markAuthSessionFresh,
+  notifyAuthIdentityChanged,
   TOKEN_STORAGE_KEY
 } from '@/auth/session';
-import {
-  clearSupabaseSession,
-  getSupabaseSession,
-  isSupabaseAuthConfigured,
-  setSupabaseSession,
-  subscribeSupabaseSession
-} from '@/auth/supabase';
+import { isSupabaseAuthConfigured } from '@/auth/supabase-config';
+import { markAppPerformance, measureAppPerformance } from '@/runtime/performance';
 import type { CurrentUser } from '@/types/system';
 
 const CURRENT_USER_REFRESH_INTERVAL_MS = 60_000;
+
+export type SessionStatus = 'idle' | 'checking' | 'ready' | 'anonymous' | 'error';
 
 interface AuthState {
   token: string;
   user: CurrentUser | null;
   userLoadedAt: number;
   userRefreshing: boolean;
+  sessionStatus: SessionStatus;
 }
 
 let currentUserPromise: Promise<void> | null = null;
+let currentUserAttemptId = 0;
+let sessionReadyPromise: Promise<SessionStatus> | null = null;
+let sessionReadyAttemptId = 0;
+let sessionGeneration = 0;
 let supabaseSessionSubscribed = false;
+let supabaseAuthModulePromise: Promise<typeof import('@/auth/supabase')> | null = null;
+let authApiModulePromise: Promise<typeof import('@/api/auth')> | null = null;
+
+function loadAuthApiModule() {
+  authApiModulePromise ??= import('@/api/auth').catch((error) => {
+    authApiModulePromise = null;
+    throw error;
+  });
+  return authApiModulePromise;
+}
+
+function loadSupabaseAuthModule() {
+  supabaseAuthModulePromise ??= import('@/auth/supabase').catch((error) => {
+    supabaseAuthModulePromise = null;
+    throw error;
+  });
+  return supabaseAuthModulePromise;
+}
+
+function invalidateSessionWork(reason: Parameters<typeof notifyAuthIdentityChanged>[0]) {
+  sessionGeneration += 1;
+  currentUserAttemptId += 1;
+  sessionReadyAttemptId += 1;
+  currentUserPromise = null;
+  sessionReadyPromise = null;
+  notifyAuthIdentityChanged(reason);
+}
 
 function readStoredCurrentUser() {
   try {
@@ -71,7 +102,8 @@ export const useAuthStore = defineStore('auth', {
       token,
       user: storedUser,
       userLoadedAt: storedUser ? Date.now() : 0,
-      userRefreshing: false
+      userRefreshing: false,
+      sessionStatus: 'idle'
     };
   },
   getters: {
@@ -84,58 +116,171 @@ export const useAuthStore = defineStore('auth', {
       Date.now() - state.userLoadedAt > CURRENT_USER_REFRESH_INTERVAL_MS
   },
   actions: {
-    async initializeSession() {
-      if (!isSupabaseAuthConfigured()) return;
+    async ensureSessionReady(options: { force?: boolean } = {}) {
+      if (
+        !options.force &&
+        (this.sessionStatus === 'ready' || this.sessionStatus === 'anonymous')
+      ) {
+        return this.sessionStatus;
+      }
+      if (sessionReadyPromise) return sessionReadyPromise;
 
-      if (!supabaseSessionSubscribed) {
-        supabaseSessionSubscribed = true;
-        subscribeSupabaseSession((_event, session) => {
-          if (!session) {
-            this.clearLocalSession({ supabase: false });
-            return;
+      const generation = sessionGeneration;
+      const attemptId = ++sessionReadyAttemptId;
+      this.sessionStatus = 'checking';
+      markAppPerformance('v2:auth-check-start');
+
+      sessionReadyPromise = (async (): Promise<SessionStatus> => {
+        try {
+          if (isSupabaseAuthConfigured()) {
+            const supabaseAuth = await loadSupabaseAuthModule();
+
+            if (!supabaseSessionSubscribed) {
+              supabaseSessionSubscribed = true;
+              supabaseAuth.subscribeSupabaseSession((event, session) => {
+                if (!session) {
+                  this.clearLocalSession({
+                    reason: 'session-cleared',
+                    supabase: false
+                  });
+                  return;
+                }
+
+                const changedUser = Boolean(this.user?.id) && this.user?.id !== session.user.id;
+                if (changedUser) {
+                  this.clearLocalSession({
+                    reason: 'identity-switched',
+                    supabase: false
+                  });
+                }
+                this.syncAccessToken(session.access_token);
+
+                if (
+                  event === 'SIGNED_IN' &&
+                  this.sessionStatus !== 'checking' &&
+                  (!this.user || changedUser)
+                ) {
+                  this.sessionStatus = 'idle';
+                  void this.ensureSessionReady({ force: true });
+                }
+              });
+            }
+
+            const session = await supabaseAuth.getSupabaseSession();
+            if (generation !== sessionGeneration) return this.sessionStatus;
+            if (!session) {
+              this.clearLocalSession({
+                reason: 'session-cleared',
+                supabase: false
+              });
+              return 'anonymous';
+            }
+            this.syncAccessToken(session.access_token);
           }
-          this.syncAccessToken(session.access_token);
-        });
-      }
 
-      const session = await getSupabaseSession();
-      if (!session) {
-        this.clearLocalSession({ supabase: false });
-        return;
-      }
-      this.syncAccessToken(session.access_token);
+          if (generation !== sessionGeneration) return this.sessionStatus;
+          if (!this.token) {
+            this.sessionStatus = 'anonymous';
+            return this.sessionStatus;
+          }
+
+          await this.loadCurrentUser({ force: true });
+          if (generation !== sessionGeneration) return this.sessionStatus;
+          if (!this.user) throw new Error('登录身份没有通过服务端校验。');
+
+          this.sessionStatus = 'ready';
+          return this.sessionStatus;
+        } catch (error) {
+          if (generation !== sessionGeneration) return this.sessionStatus;
+
+          if (isAuthSessionExpired() || isAuthSessionExpiredError(error)) {
+            this.clearLocalSession({
+              reason: 'session-expired',
+              supabase: false
+            });
+            return 'anonymous';
+          }
+
+          this.sessionStatus = 'error';
+          return this.sessionStatus;
+        } finally {
+          const shouldFinishPerformance =
+            attemptId === sessionReadyAttemptId || sessionReadyPromise === null;
+          if (attemptId === sessionReadyAttemptId) {
+            sessionReadyPromise = null;
+          }
+          if (shouldFinishPerformance) {
+            markAppPerformance('v2:auth-check-end');
+            measureAppPerformance(
+              'v2:auth-check-duration',
+              'v2:auth-check-start',
+              'v2:auth-check-end'
+            );
+          }
+        }
+      })();
+
+      return sessionReadyPromise;
+    },
+    async initializeSession() {
+      return this.ensureSessionReady();
     },
     async login(username: string, password: string, mfaCode?: string) {
-      const data = await authApi.login(username, password, mfaCode);
-      if (isSupabaseAuthConfigured()) {
-        if (!data.refreshToken) {
-          throw new Error('登录成功，但服务端没有返回可续期的登录会话。');
+      this.sessionStatus = 'checking';
+      try {
+        const { authApi } = await loadAuthApiModule();
+        const data = await authApi.login(username, password, mfaCode);
+
+        invalidateSessionWork(
+          this.user && this.user.id !== data.user.id ? 'identity-switched' : 'login'
+        );
+        clearStoredAuthSession();
+        this.token = '';
+        this.user = null;
+        this.userLoadedAt = 0;
+
+        if (isSupabaseAuthConfigured()) {
+          if (!data.refreshToken) {
+            throw new Error('登录成功，但服务端没有返回可续期的登录会话。');
+          }
+          const supabaseAuth = await loadSupabaseAuthModule();
+          await supabaseAuth.setSupabaseSession(data.accessToken, data.refreshToken);
         }
-        await setSupabaseSession(data.accessToken, data.refreshToken);
+        this.syncAccessToken(data.accessToken);
+        this.user = data.user;
+        this.userLoadedAt = Date.now();
+        this.sessionStatus = 'ready';
+        persistCurrentUser(data.user);
+      } catch (error) {
+        this.sessionStatus = this.token ? 'error' : 'anonymous';
+        throw error;
       }
-      this.syncAccessToken(data.accessToken);
-      this.user = data.user;
-      this.userLoadedAt = Date.now();
-      persistCurrentUser(data.user);
     },
     async loadCurrentUser(options: { force?: boolean } = {}) {
       if (!this.token) {
         return;
       }
 
-      if (currentUserPromise && !options.force) {
-        return currentUserPromise;
-      }
+      if (currentUserPromise) return currentUserPromise;
+      if (!options.force && this.user && !this.shouldRefreshCurrentUser) return;
 
+      const generation = sessionGeneration;
+      const attemptId = ++currentUserAttemptId;
       currentUserPromise = (async () => {
         this.userRefreshing = true;
         try {
-          this.user = await authApi.me();
+          const { authApi } = await loadAuthApiModule();
+          const currentUser = await authApi.me();
+          if (generation !== sessionGeneration) return;
+
+          this.user = currentUser;
           this.userLoadedAt = Date.now();
           persistCurrentUser(this.user);
         } finally {
-          this.userRefreshing = false;
-          currentUserPromise = null;
+          if (attemptId === currentUserAttemptId) {
+            this.userRefreshing = false;
+            currentUserPromise = null;
+          }
         }
       })();
 
@@ -146,15 +291,27 @@ export const useAuthStore = defineStore('auth', {
       localStorage.setItem(TOKEN_STORAGE_KEY, accessToken);
       markAuthSessionFresh();
     },
-    clearLocalSession(options: { supabase?: boolean } = {}) {
-      currentUserPromise = null;
+    clearLocalSession(
+      options: {
+        reason?: 'logout' | 'session-cleared' | 'session-expired' | 'identity-switched';
+        supabase?: boolean;
+      } = {}
+    ) {
+      const hadIdentity = Boolean(this.token || this.user);
+      if (hadIdentity) {
+        invalidateSessionWork(options.reason ?? 'session-cleared');
+      }
+
       this.token = '';
       this.user = null;
       this.userLoadedAt = 0;
       this.userRefreshing = false;
+      this.sessionStatus = 'anonymous';
       clearStoredAuthSession();
       if ((options.supabase ?? true) && isSupabaseAuthConfigured()) {
-        void clearSupabaseSession().catch(() => undefined);
+        void loadSupabaseAuthModule()
+          .then((supabaseAuth) => supabaseAuth.clearSupabaseSession())
+          .catch(() => undefined);
       }
     },
     async logout(options: { remote?: boolean } = {}) {
@@ -162,13 +319,18 @@ export const useAuthStore = defineStore('auth', {
 
       try {
         if (shouldNotifyRemote && this.token) {
+          const { authApi } = await loadAuthApiModule();
           await authApi.logout();
         }
       } finally {
         if (isSupabaseAuthConfigured()) {
-          await clearSupabaseSession().catch(() => undefined);
+          const supabaseAuth = await loadSupabaseAuthModule();
+          await supabaseAuth.clearSupabaseSession().catch(() => undefined);
         }
-        this.clearLocalSession({ supabase: false });
+        this.clearLocalSession({
+          reason: 'logout',
+          supabase: false
+        });
       }
     }
   }

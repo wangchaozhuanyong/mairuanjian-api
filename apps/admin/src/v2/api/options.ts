@@ -1,11 +1,10 @@
-import { http, request } from '@/api/client';
+import { http, request, type ApiRequestOptions } from '@/api/client';
 import {
   fetchV2Query,
   invalidateV2Queries,
   primeV2Query,
   type V2QueryContext
 } from '@/v2/composables/useV2Query';
-import { latestV2Request } from '@/v2/api/requestControl';
 import type {
   CreateV2OptionInput,
   UpdateV2OptionInput,
@@ -18,28 +17,43 @@ import type {
   V2OptionTypesResult
 } from '@/v2/types/options';
 
-interface V2OptionListRequestOptions {
+interface V2OptionListRequestOptions extends ApiRequestOptions {
   force?: boolean;
+  useSharedCache?: boolean;
 }
 
 export const idBusinessV2OptionsApi = {
   list(params: V2OptionListQuery, options: V2OptionListRequestOptions = {}) {
+    if (options.useSharedCache === false) {
+      return request<V2OptionListResult>(
+        http.get('/id-business-v2/options', {
+          params,
+          signal: options.signal
+        })
+      );
+    }
     return fetchV2Query(
       {
         scope: 'options',
         key: getOptionListCacheKey(params),
         tier: 'reference',
         query: ({ signal }: V2QueryContext) =>
-          request<V2OptionListResult>(http.get('/id-business-v2/options', { params, signal }))
+          request<V2OptionListResult>(
+            http.get('/id-business-v2/options', {
+              params,
+              signal
+            })
+          )
       },
       { force: options.force }
     );
   },
-  async bootstrap(params: V2OptionListQuery) {
-    const result = await latestV2Request('options:bootstrap', (signal) =>
-      request<V2OptionBootstrapResult>(
-        http.get('/id-business-v2/options/bootstrap', { params, signal })
-      )
+  async bootstrap(params: V2OptionListQuery, options: ApiRequestOptions = {}) {
+    const result = await request<V2OptionBootstrapResult>(
+      http.get('/id-business-v2/options/bootstrap', {
+        params,
+        signal: options.signal
+      })
     );
     const updatedAt = Date.now();
     primeV2Query({
@@ -116,7 +130,15 @@ const OPTION_MUTATION_SCOPES = [
   'orders',
   'balances',
   'balance-records',
-  'renewals'
+  'renewals',
+  'orders-options',
+  'renewals-options',
+  'accounts-options',
+  'customers-options',
+  'balances-options',
+  'balance-record-options',
+  'options-page',
+  'order-entry-matching'
 ];
 
 const DEFAULT_OPTION_PAGE_SIZE = 20;
