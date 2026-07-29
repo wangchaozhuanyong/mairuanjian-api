@@ -20,7 +20,7 @@ const routes = [
   },
   { key: 'order-entry', path: '/v2/workbench/order-entry', title: '订单录入' },
   { key: 'topups', path: '/v2/workbench/topups', title: '加卡' },
-  { key: 'accounts', path: '/v2/accounts', title: 'ID 录入', searchLabel: '搜索ID资料' },
+  { key: 'accounts', path: '/v2/accounts', title: 'ID录入', searchLabel: '搜索ID资料' },
   { key: 'orders', path: '/v2/orders', title: '订单管理', searchLabel: '搜索订单' },
   { key: 'customers', path: '/v2/customers', title: '客户记录', searchLabel: '搜索客户' },
   {
@@ -227,11 +227,46 @@ async function main() {
           };
         })
         .filter((item) => item.left < -1 || item.right > globalThis.innerWidth + 1);
+      const clippedAccountActions = [
+        ...globalThis.document.querySelectorAll('.v2-account-row-actions')
+      ]
+        .filter((element) => {
+          const rect = element.getBoundingClientRect();
+          return rect.width > 0 && rect.height > 0;
+        })
+        .map((element) => {
+          const rect = element.getBoundingClientRect();
+          const cell = element.closest('.cell');
+          const cellRect = cell?.getBoundingClientRect() ?? rect;
+          const buttons = [...element.querySelectorAll('button')].map((button) => {
+            const buttonRect = button.getBoundingClientRect();
+            return {
+              title: button.getAttribute('title') || button.textContent?.trim().slice(0, 40) || '',
+              left: buttonRect.left,
+              right: buttonRect.right
+            };
+          });
+          return {
+            clientWidth: element.clientWidth,
+            scrollWidth: element.scrollWidth,
+            cellLeft: cellRect.left,
+            cellRight: cellRect.right,
+            buttons
+          };
+        })
+        .filter(
+          (item) =>
+            item.scrollWidth > item.clientWidth + 1 ||
+            item.buttons.some(
+              (button) => button.left < item.cellLeft - 1 || button.right > item.cellRight + 1
+            )
+        );
       return {
         viewportWidth: globalThis.innerWidth,
         documentWidth: globalThis.document.documentElement.scrollWidth,
         bodyWidth: globalThis.document.body.scrollWidth,
-        invalidButtons
+        invalidButtons,
+        clippedAccountActions
       };
     });
     assert.ok(
@@ -243,6 +278,11 @@ async function main() {
       metrics.invalidButtons,
       [],
       `${viewportName} ${routeKey} 存在越出视口的可见按钮`
+    );
+    assert.deepEqual(
+      metrics.clippedAccountActions,
+      [],
+      `${viewportName} ${routeKey} 存在被固定单元格裁切的 ID 操作`
     );
   }
 
@@ -267,7 +307,7 @@ async function main() {
       page,
       (response, url) =>
         url.pathname === '/api/auth/login' && response.request().method() === 'POST',
-      () => page.getByRole('button', { name: '登录', exact: true }).click()
+      () => page.getByRole('button', { name: /登录/ }).click()
     );
     await page.waitForFunction(() => !globalThis.location.pathname.startsWith('/login'), null, {
       timeout: 20_000
@@ -317,7 +357,7 @@ async function main() {
   }
 
   async function createAccountThroughUi(page, selectors) {
-    await openPage(page, '/v2/accounts', 'ID 录入');
+    await openPage(page, '/v2/accounts', 'ID录入');
     await page.getByRole('button', { name: '新增 ID', exact: true }).click();
     const drawer = page.locator('.el-drawer:visible');
     await drawer.waitFor();
@@ -691,6 +731,74 @@ async function main() {
     await context.close();
   }
 
+  async function verifyAccountActionViewports(browser, storageState) {
+    const viewports = [
+      { name: 'wide', width: 1992, height: 900 },
+      { name: 'tablet', width: 1024, height: 768 },
+      { name: 'mobile', width: 390, height: 844 }
+    ];
+
+    for (const viewport of viewports) {
+      const context = await browser.newContext({
+        viewport: { width: viewport.width, height: viewport.height },
+        storageState
+      });
+      const page = await context.newPage();
+      await attachErrorCapture(page);
+      await openPage(page, '/v2/accounts', 'ID录入');
+      await assertLayout(page, 'accounts-actions', viewport.name);
+
+      const actionGroup =
+        viewport.width <= 900
+          ? page.locator('.v2-records-mobile-list .v2-account-row-actions').first()
+          : page.locator('.v2-records-table .v2-account-row-actions').first();
+      await actionGroup.waitFor({ state: 'visible', timeout: 20_000 });
+      assert.equal(
+        await actionGroup.getByRole('button', { name: '敏感资料', exact: true }).count(),
+        1,
+        `${viewport.name} 缺少敏感资料核心操作`
+      );
+      assert.equal(
+        await actionGroup.getByRole('button', { name: '编辑', exact: true }).count(),
+        1,
+        `${viewport.name} 缺少编辑核心操作`
+      );
+
+      const moreButton = actionGroup.getByRole('button', {
+        name: '更多 ID 操作',
+        exact: true
+      });
+      await moreButton.focus();
+      await moreButton.press('Enter');
+      const menu = page.locator('.el-dropdown-menu:visible').last();
+      await menu.getByText('停用 ID', { exact: true }).waitFor();
+      await menu.getByText('删除 ID', { exact: true }).waitFor();
+      await page.keyboard.press('Escape');
+      await menu.waitFor({ state: 'hidden' });
+      assert.equal(
+        await moreButton.evaluate((element) => globalThis.document.activeElement === element),
+        true,
+        `${viewport.name} 关闭更多菜单后焦点未返回触发按钮`
+      );
+
+      if (viewport.width <= 900) {
+        const targetHeights = await actionGroup
+          .locator('button')
+          .evaluateAll((buttons) => buttons.map((button) => button.getBoundingClientRect().height));
+        assert.equal(
+          targetHeights.every((height) => height >= 44),
+          true,
+          `mobile ID 操作按钮触控高度不足 44px：${targetHeights.join(',')}`
+        );
+      }
+
+      const shot = `qa-artifacts/v2805-accounts-actions-${viewport.name}.png`;
+      await page.screenshot({ path: shot, fullPage: true });
+      screenshots.push(shot);
+      await context.close();
+    }
+  }
+
   async function verifyPermissionState(browser) {
     const role = await prisma.role.findUniqueOrThrow({ where: { code: 'technician' } });
     const technicianPassword = `V2805-${suffix}-Technician!`;
@@ -707,7 +815,7 @@ async function main() {
     await page.goto(`${adminBaseUrl}/login?redirect=${encodeURIComponent('/v2/accounts')}`);
     await page.locator('[name="username"]').fill(technician.username);
     await page.locator('[name="password"]').fill(technicianPassword);
-    await page.getByRole('button', { name: '登录', exact: true }).click();
+    await page.getByRole('button', { name: /登录/ }).click();
     await page.waitForFunction(() => globalThis.location.pathname === '/403', null, {
       timeout: 20_000
     });
@@ -725,7 +833,7 @@ async function main() {
     const previewResponse = await fetch(`${adminBaseUrl}/`);
     assert.equal(previewResponse.status, 200, 'V2805 生产预览未就绪');
     const previewHtml = await previewResponse.text();
-    assert.match(previewHtml, /\/assets\/index-[A-Za-z0-9_-]+\.js/, '未加载生产哈希资源');
+    assert.match(previewHtml, /\/assets\/[A-Za-z0-9_-]+-[A-Za-z0-9_-]+\.js/, '未加载生产哈希资源');
     assert.equal(previewHtml.includes('/@vite/client'), false, 'V2805 错误使用开发客户端');
 
     const login = await api('/auth/login', {
@@ -774,6 +882,8 @@ async function main() {
 
       await createCustomerThroughUi(page);
       const account = await createAccountThroughUi(page, selectors);
+      const storageState = await desktopContext.storageState();
+      await verifyAccountActionViewports(browser, storageState);
       await topupThroughUi(page, account, selectors);
       const completedOrder = await createOrderThroughUi(page, selectors);
       await completeAndRefundThroughUi(page, completedOrder.orderNo);
@@ -785,7 +895,6 @@ async function main() {
       await verifyDesktopRoutes(page);
       await verifyFailureRecovery(desktopContext);
 
-      const storageState = await desktopContext.storageState();
       await verifyMobileRoutes(browser, storageState);
       await verifyPermissionState(browser);
       await desktopContext.close();
@@ -829,7 +938,7 @@ async function main() {
           routes: {
             desktop: routes.map((route) => route.path),
             mobile: routes.map((route) => route.path),
-            viewportChecks: ['1440x900', '390x844'],
+            viewportChecks: ['1992x900', '1440x900', '1024x768', '390x844'],
             screenshots: screenshots.length
           },
           workflows: {

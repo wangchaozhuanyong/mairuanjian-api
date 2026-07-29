@@ -50,6 +50,14 @@
   flex-wrap: wrap;
 }
 
+.v2-account-row-actions {
+  width: 100%;
+}
+
+.v2-record-action-danger {
+  color: var(--el-color-danger);
+}
+
 .v2-records-security-note {
   display: flex;
   min-height: 30px;
@@ -310,6 +318,11 @@
 
   .v2-record-actions {
     flex-wrap: wrap;
+  }
+
+  .v2-records-mobile-item footer .v2-account-row-actions {
+    width: 100%;
+    justify-content: flex-start;
   }
 
   .v2-records-pagination {

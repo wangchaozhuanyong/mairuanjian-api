@@ -176,53 +176,18 @@
           <el-table-column prop="updatedAt" label="更新时间" min-width="165" sortable="custom">
             <template #default="{ row }">{{ page.formatDate(row.updatedAt) }}</template>
           </el-table-column>
-          <el-table-column label="操作" width="296" fixed="right">
+          <el-table-column label="操作" width="232" fixed="right">
             <template #default="{ row }">
-              <div class="v2-record-actions">
-                <AppButton
-                  v-if="
-                    page.canRevealAppleId ||
-                    (row.hasPassword && page.canRevealPassword) ||
-                    (row.hasPhone && page.canRevealPhone) ||
-                    (row.hasSecurityInfo && page.canRevealSecurity)
-                  "
-                  size="small"
-                  variant="ghost"
-                  @click="page.openSensitiveAccess(row)"
-                >
-                  敏感资料
-                </AppButton>
-                <AppButton
-                  v-if="page.canUpdate"
-                  size="small"
-                  variant="ghost"
-                  @click="page.openEdit(row)"
-                >
-                  <el-icon><Edit /></el-icon>
-                  编辑
-                </AppButton>
-                <AppButton
-                  v-if="page.canUpdate"
-                  size="small"
-                  :variant="row.recordStatus === 'active' ? 'soft' : 'success'"
-                  @click="page.toggleStatus(row)"
-                >
-                  <el-icon>
-                    <VideoPause v-if="row.recordStatus === 'active'" />
-                    <VideoPlay v-else />
-                  </el-icon>
-                  {{ row.recordStatus === 'active' ? '停用' : '启用' }}
-                </AppButton>
-                <AppButton
-                  v-if="page.canDelete"
-                  size="small"
-                  variant="danger"
-                  @click="page.openDelete(row)"
-                >
-                  <el-icon><Delete /></el-icon>
-                  删除
-                </AppButton>
-              </div>
+              <V2AccountRowActions
+                :record-status="row.recordStatus"
+                :can-view-sensitive="canOpenSensitiveAccess(row)"
+                :can-update="page.canUpdate"
+                :can-delete="page.canDelete"
+                @view-sensitive="page.openSensitiveAccess(row)"
+                @edit="page.openEdit(row)"
+                @toggle-status="page.toggleStatus(row)"
+                @delete="page.openDelete(row)"
+              />
             </template>
           </el-table-column>
         </el-table>
@@ -275,40 +240,16 @@
               </div>
             </dl>
             <footer>
-              <div class="v2-record-actions">
-                <AppButton
-                  v-if="page.canRevealAppleId"
-                  size="small"
-                  variant="ghost"
-                  @click="page.openReveal(item, 'appleId')"
-                >
-                  查看 ID
-                </AppButton>
-                <AppButton
-                  v-if="page.canUpdate"
-                  size="small"
-                  variant="ghost"
-                  @click="page.openEdit(item)"
-                >
-                  编辑
-                </AppButton>
-                <AppButton
-                  v-if="page.canUpdate"
-                  size="small"
-                  variant="soft"
-                  @click="page.toggleStatus(item)"
-                >
-                  {{ item.recordStatus === 'active' ? '停用' : '启用' }}
-                </AppButton>
-                <AppButton
-                  v-if="page.canDelete"
-                  size="small"
-                  variant="danger"
-                  @click="page.openDelete(item)"
-                >
-                  删除
-                </AppButton>
-              </div>
+              <V2AccountRowActions
+                :record-status="item.recordStatus"
+                :can-view-sensitive="canOpenSensitiveAccess(item)"
+                :can-update="page.canUpdate"
+                :can-delete="page.canDelete"
+                @view-sensitive="page.openSensitiveAccess(item)"
+                @edit="page.openEdit(item)"
+                @toggle-status="page.toggleStatus(item)"
+                @delete="page.openDelete(item)"
+              />
             </footer>
           </article>
           <div v-if="!page.items.length" class="v2-records-empty">
@@ -343,25 +284,26 @@
 
 <script setup lang="ts">
 import { reactive } from 'vue';
-import {
-  Delete,
-  Edit,
-  Lock,
-  MoreFilled,
-  Plus,
-  Refresh,
-  Search,
-  VideoPause,
-  VideoPlay
-} from '@element-plus/icons-vue';
+import { Lock, MoreFilled, Plus, Refresh, Search } from '@element-plus/icons-vue';
 import AppButton from '@/components/ui/AppButton.vue';
 import V2AsyncRegion from '@/v2/components/V2AsyncRegion.vue';
 import V2FilterDisclosure from '@/v2/components/V2FilterDisclosure.vue';
 import V2AccountDialogs from './components/V2AccountDialogs.vue';
+import V2AccountRowActions from './components/V2AccountRowActions.vue';
 import { useAccountsPage } from './useAccountsPage';
+import type { V2Account } from './contracts';
 import '@/v2/styles/records.css';
 
 const accountPage = useAccountsPage();
 const importFileInput = accountPage.importFileInput;
 const page = reactive(accountPage);
+
+function canOpenSensitiveAccess(item: V2Account) {
+  return (
+    page.canRevealAppleId ||
+    (item.hasPassword && page.canRevealPassword) ||
+    (item.hasPhone && page.canRevealPhone) ||
+    (item.hasSecurityInfo && page.canRevealSecurity)
+  );
+}
 </script>
